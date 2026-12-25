@@ -6,6 +6,7 @@
 //! visible rows, `widget` handles state and input, `paint` draws and describes.
 
 mod items;
+mod memory;
 mod model;
 mod motion;
 mod paint;
@@ -223,6 +224,7 @@ impl<T, K: Eq + Hash> TreeLoad<T, K> {
 
 /// What the widget needs to know besides the items themselves.
 struct Options {
+    several_keys: Option<widget::SeveralKeys>,
     behavior: CheckBehavior,
     check_visible_only: bool,
     activate_on_click: bool,
@@ -258,6 +260,8 @@ pub struct Tree<T: 'static, K: 'static> {
     icon: Option<IconOf<T>>,
     selected: Option<RwSignal<Option<K>>>,
     selected_many: Option<Box<dyn Many<K>>>,
+    /// Set with `selected_many`.
+    several_keys: Option<widget::SeveralKeys>,
     expanded: Option<RwSignal<HashSet<K>>>,
     checked: Option<RwSignal<CheckSet<K>>>,
     check_state: Option<StateOf<K>>,
@@ -268,6 +272,8 @@ pub struct Tree<T: 'static, K: 'static> {
     render: Option<RowBuilder<K>>,
     trailing: Option<RowBuilder<K>>,
     loader: Option<Loader<T, K>>,
+    /// Set with `loader` for children.
+    memory: Option<memory::NewMemory<K>>,
     on_check: Option<CheckHandler<K>>,
     on_activate: Option<KeyHandler<K>>,
     activate_on_click: bool,
@@ -313,6 +319,7 @@ pub fn tree<T: 'static, K: Clone + Eq + Hash + 'static>(
         icon: None,
         selected: None,
         selected_many: None,
+        several_keys: None,
         expanded: None,
         checked: None,
         check_state: None,
@@ -323,6 +330,7 @@ pub fn tree<T: 'static, K: Clone + Eq + Hash + 'static>(
         render: None,
         trailing: None,
         loader: None,
+        memory: None,
         on_check: None,
         on_activate: None,
         activate_on_click: false,
@@ -419,6 +427,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
         mut load: impl FnMut(&K, Reply<T>) + 'static,
     ) -> Self {
         self.lazy = Box::new(has);
+        self.memory = Some(memory::new);
         self.loader = Some(Box::new(move |key, request, dispatcher| {
             let dispatcher = dispatcher
                 .expect("load_children needs a tree whose host set a dispatcher")
@@ -470,6 +479,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     /// the rows on screen, by pointer or arrow keys.
     pub fn selected_many<C: SelectedKeys<K>>(mut self, s: impl Bind<C>) -> Self {
         self.selected_many = Some(C::many(s.bind()));
+        self.several_keys = Some(widget::several_keys);
         self
     }
     pub fn expanded(mut self, s: RwSignal<HashSet<K>>) -> Self {
@@ -618,6 +628,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Tree<T, K> {
             engine.start();
             let options = Options {
                 behavior: self.behavior,
+                several_keys: self.several_keys,
                 check_visible_only: self.check_visible_only,
                 activate_on_click: self.activate_on_click,
                 toggle_on_label_click: self.toggle_on_label_click,

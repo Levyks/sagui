@@ -43,12 +43,21 @@ Items of a lazy branch that is not loaded are not searched. Opening a matching l
 - A click on the chevron opens or closes, a click on the box checks, a click on the label selects. `.toggle_on_label_click()` also checks from the label.
 - `.on_activate(|key| ..)` runs for Enter and a double click on the label. `.activate_on_click()` makes it a single click.
 - `.expand_on_click()` makes a click on a branch's name, or Enter on it, open or close the branch, with or without a filter. Do not open branches by writing `expanded` from `on_activate`: it has no effect while a filter is on.
-- `.selected_many(set)` allows several rows. Ctrl adds or removes, Shift takes a range, by pointer or arrow keys.
+- `.selected_many(set)` allows several rows. Ctrl or Cmd adds or removes, Shift takes a range, by pointer or arrow keys.
 - `.icon(..)` adds an icon. `.trailing(|row| ..)` adds a view at the end of a row, such as a count: `row.checked_count` and `row.leaf_count` are the checked and all checkable leaves below.
 - `.group_roots()` sets top rows in semibold with a line between groups. `.lines(false)` hides the tree lines.
 - `.row(|row| ..)` replaces the label. Controls inside a row consume their own gestures.
 
-Keyboard: arrows, Page Up and Down, Home and End move. Left and Right close and open, or go to the parent and first child. Space checks. Enter selects and activates.
+Keyboard: arrows, Page Up and Down, Home and End move the focus and select nothing. Selecting is Space or Enter.
+
+| Key | One row | `.selected_many` |
+| --- | --- | --- |
+| Arrows, Page Up and Down, Home, End | move | move |
+| Shift with those | move | take a range |
+| Left, Right | close and open, or go to the parent and first child | the same |
+| Space | ticks the box | ticks the box, or without boxes adds or removes the row |
+| Enter | selects and activates | activates, keeping a selection that holds the row, else selects it |
+| Ctrl or Cmd with A | | selects every row on screen |
 
 ## Without rows
 
@@ -86,6 +95,8 @@ tree(folders, |folder| folder.id)
         },
     )
 ```
+
+What is selected or checked among children that `load_children` got stays so while the items are written again without them, but `CheckSet::set` does not reach those rows until their branch loads again.
 
 While it waits, the branch shows a loading row. A failure shows the message with Retry, which the pointer, the Right key or closing and opening the branch trigger. A branch that loads nothing shows "No items". Completions are rejected after the request is invalidated. A pending branch inherits the latest cascade intent.
 

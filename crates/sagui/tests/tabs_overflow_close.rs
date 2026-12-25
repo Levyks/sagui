@@ -259,3 +259,13 @@ fn the_scrollbar_of_a_long_menu_closes_nothing_though_it_lies_over_the_crosses()
     assert!(app.closed().is_empty(), "closed {:?}", app.closed());
     assert!(app.open_menu());
 }
+
+#[test]
+fn an_entry_selects_its_tab_after_the_tabs_moved_under_the_open_menu() {
+    let mut app = app(false, 0).open();
+    app.names.update(|names| names.reverse());
+    app.ui.pump_frame();
+    app.ui.by_role(Role::MenuItem).name("About").click();
+    app.ui.pump_frame();
+    assert_eq!(app.names.get()[app.selected.get()], "About");
+}

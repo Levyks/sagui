@@ -41,8 +41,6 @@ pub(crate) trait Rows<K> {
     fn cursor(&self) -> Option<usize>;
     /// Puts the cursor on a row, leaving the selection.
     fn set_cursor(&mut self, row: usize);
-    /// What a plain click does.
-    fn choose(&mut self, row: usize);
     /// Scrolls a row into view.
     fn reveal(&mut self, row: usize);
 
@@ -58,6 +56,10 @@ pub(crate) trait Rows<K> {
                 && moved
                     .iter()
                     .any(|&row| self.group(row) != self.group(target))
+    }
+    /// Whether a plain press ticks or unticks, which a drag must not do.
+    fn press_ticks(&self) -> bool {
+        false
     }
     /// The row and what goes with it: the selection, if it is part of it.
     fn moved_with(&self, row: usize) -> Vec<usize> {
@@ -145,8 +147,10 @@ pub(crate) struct RowDrag<K> {
     say: Option<String>,
     /// The first of the rows that just arrived, to scroll to.
     follow: Option<(K, DropEdge)>,
-    /// A selected row was pressed: a release without a drag clicks it.
-    clicked: Option<K>,
+    /// A press kept from the widget, with the row it was on: it is the widget's
+    /// when released without a drag.
+    held: Option<(K, Event)>,
+    replay: Option<Event>,
     dragging: bool,
 }
 
@@ -165,7 +169,8 @@ impl<K: Clone + Eq + Hash + 'static> RowDrag<K> {
             awaiting: None,
             say: None,
             follow: None,
-            clicked: None,
+            held: None,
+            replay: None,
             dragging: false,
         }
     }
@@ -267,11 +272,13 @@ impl<K: Clone + Eq + Hash + 'static> RowDrag<K> {
                 click_count,
                 modifiers,
             } if modifiers.is_empty() => {
-                self.clicked = None;
+                self.held = None;
                 let row = self.pick_up(rows, cx, *pos)?;
-                // Pressing a selection must not narrow it before it can be dragged.
-                if *click_count == 1 && rows.multiple() && rows.selected(row) {
-                    self.clicked = rows.key(row);
+                // Pressing a selection must not narrow it before it can be
+                // dragged, and a second press must not open what is then
+                // dragged: both wait for the release.
+                if *click_count > 1 || rows.press_ticks() || rows.multiple() && rows.selected(row) {
+                    self.held = rows.key(row).map(|key| (key, event.clone()));
                     rows.set_cursor(row);
                     cx.request_layout();
                     return Some(Propagation::Stop);
@@ -279,17 +286,16 @@ impl<K: Clone + Eq + Hash + 'static> RowDrag<K> {
                 None
             }
             Event::PointerUp { pos, .. } => {
-                let key = self.clicked.take()?;
-                let row = rows
-                    .grip(*pos)
+                let (key, press) = self.held.take()?;
+                rows.grip(*pos)
                     .filter(|&r| rows.position(&key) == Some(r))?;
-                rows.choose(row);
+                self.replay = Some(press);
                 cx.request_layout();
                 None
             }
             Event::LongPress { pos } => self.pick_up(rows, cx, *pos).map(|_| Propagation::Stop),
             Event::DragStart => {
-                self.clicked = None;
+                self.held = None;
                 self.dragging = true;
                 None
             }
@@ -357,6 +363,11 @@ impl<K: Clone + Eq + Hash + 'static> RowDrag<K> {
             }
             _ => None,
         }
+    }
+
+    /// The press the last event released, for the widget to handle as its own.
+    pub fn replay(&mut self) -> Option<Event> {
+        self.replay.take()
     }
 
     /// The rows were read again: note whether a reported move is in them.

@@ -105,7 +105,8 @@ fn a_row_is_dragged_to_a_new_place() {
     a.ui.drag(from, to);
     assert_eq!(*a.moves.borrow(), [moved(&[0], 2, DropEdge::After)]);
     assert_eq!(a.ids(), [1, 2, 0, 3, 4]);
-    assert_eq!(a.chosen.get(), HashSet::from([0]));
+    // The check column's ticks are the selection, which a drag does not change.
+    assert_eq!(a.chosen.get(), HashSet::new());
     assert!(a.said("Moved Ada to position 3 of 5"));
 }
 

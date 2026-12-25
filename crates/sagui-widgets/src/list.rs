@@ -1158,6 +1158,12 @@ impl Widget for ListPane {
             if let Some(taken) = reorder.event(model, &mut self.rows, cx, event, state) {
                 return taken;
             }
+            if let Some(press) = reorder.replay() {
+                // Without the plugin, which would hold it back again.
+                let reorder = self.reorder.take();
+                self.event(cx, &press, Rect::ZERO, state);
+                self.reorder = reorder;
+            }
         }
         if let Some(mut fold) = self.fold.take() {
             let taken = fold.event(self, cx, event, state);

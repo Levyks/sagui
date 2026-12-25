@@ -226,6 +226,12 @@ pub(crate) struct Core {
     /// `.row_height()`, over the theme's.
     pub row_height: Option<f64>,
     pub hover: Hover,
+    /// The line under a press that ended an edit moved: the pointer is still on
+    /// it. Where it was on screen, top and bottom, and where it is in the content.
+    pub pin: Option<(f64, f64, f64)>,
+    /// The row height `lines` was built with, when rows have their own: while it
+    /// holds, the application is not asked of every row again.
+    pub measured: Option<f64>,
     /// A divider being dragged: column, pointer start, width then, and which
     /// way widens it.
     pub resizing: Option<(usize, f64, f64, f64)>,
@@ -291,6 +297,7 @@ impl Core {
     }
 
     pub fn rebuild_display(&mut self) {
+        self.measured = None;
         if self.groups.is_empty() {
             self.display = None;
             return;
@@ -383,6 +390,16 @@ impl Core {
         self.body.y0 + self.lines.top(line) - self.scroll.y
     }
 
+    /// Where a point of the body is in the content.
+    pub fn content_y(&self, position: Point) -> f64 {
+        match self.pin {
+            Some((top, bottom, at)) if position.y >= top && position.y < bottom => {
+                at + position.y - top
+            }
+            _ => position.y - self.body.y0 + self.scroll.y,
+        }
+    }
+
     /// Moves the hover, redrawing only where it was and where it is.
     pub fn set_hover(&mut self, cx: &mut Cx<'_>, hover: Hover) {
         if self.hover == hover {
@@ -405,7 +422,7 @@ impl Core {
         if !self.body.contains(position) {
             return None;
         }
-        let y = position.y - self.body.y0 + self.scroll.y;
+        let y = self.content_y(position);
         (y < self.lines.total() && self.line_count() > 0).then(|| self.lines.at(y))
     }
 
@@ -587,6 +604,10 @@ pub(crate) trait Plugin {
     }
     fn has_pending(&self) -> bool {
         false
+    }
+    /// A press the plugin kept and now gives to the rows.
+    fn replay(&mut self) -> Option<Event> {
+        None
     }
     fn localize(&mut self, _localization: &Localization) {}
     fn pending(&mut self, _table: &mut Inner, _cx: &mut Cx<'_>) {}
@@ -775,14 +796,18 @@ impl Inner {
         let core = &mut self.core;
         let count = core.line_count();
         let base = core.look.row;
-        core.lines = if self.model.has_row_heights() {
-            Lines::each((0..count).map(|line| match core.line(line) {
+        if !self.model.has_row_heights() {
+            core.lines = Lines::uniform(count, base);
+        } else if core.measured == Some(base) {
+            // What wraps and what is open is added again below.
+            core.lines.grow(Vec::new());
+        } else {
+            core.lines = Lines::each((0..count).map(|line| match core.line(line) {
                 Line::Row(row) => self.model.row_height(row).unwrap_or(base).max(1.),
                 _ => base,
-            }))
-        } else {
-            Lines::uniform(count, base)
-        };
+            }));
+            core.measured = Some(base);
+        }
         let mut extra: FxHashMap<usize, f64> = FxHashMap::default();
         for (&token, &height) in &core.wrapped {
             if let Some(row) = self.model.row_of(token)
@@ -1615,10 +1640,24 @@ impl Widget for TableWidget {
             }
             return Propagation::Stop;
         }
+        let core = &mut self.inner.core;
+        match *event {
+            Event::PointerDown { click_count: 1, .. }
+            | Event::PointerWheel { .. }
+            | Event::DragStart
+            | Event::KeyDown { .. } => core.pin = None,
+            Event::PointerMove { pos, .. } => {
+                core.pin = core.pin.filter(|p| pos.y >= p.0 && pos.y < p.1);
+            }
+            _ => {}
+        }
         for plugin in &mut self.plugins {
             if let Some(result) = plugin.event(&mut self.inner, cx, event, state) {
                 return result;
             }
+        }
+        if let Some(press) = self.plugins.iter_mut().find_map(|p| p.replay()) {
+            return super::body::event(self, cx, &press);
         }
         if self.scrollbars(cx, event) {
             return Propagation::Stop;

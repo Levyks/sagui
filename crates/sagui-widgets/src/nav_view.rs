@@ -674,7 +674,9 @@ impl NavigationViewWidget {
                 }
                 return Propagation::Stop;
             }
-            Key::Char(c) if !modifiers.intersects(Modifiers::CTRL | Modifiers::ALT) => {
+            Key::Char(c)
+                if !modifiers.intersects(Modifiers::CTRL | Modifiers::ALT | Modifiers::META) =>
+            {
                 let found = self.typed_ahead(c);
                 self.forget.call();
                 found.or(self.active)

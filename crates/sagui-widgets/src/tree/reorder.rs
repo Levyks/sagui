@@ -11,7 +11,7 @@ use sagui_core::{
     geometry::{Point, Rect},
     localization::Localization,
     render::PaintCx,
-    tree::{Cx, NodeFlags, UiTree},
+    tree::{Cx, NodeFlags, UiTree, Widget},
 };
 use std::{hash::Hash, rc::Rc};
 
@@ -145,6 +145,9 @@ impl<K: Clone + Eq + Hash + 'static> Rows<K> for Nodes<'_, K> {
     fn multiple(&self) -> bool {
         self.tree.items.is_multiple()
     }
+    fn press_ticks(&self) -> bool {
+        self.tree.options.toggle_on_label_click && self.tree.has_checks()
+    }
     fn name(&self, row: usize) -> String {
         self.label(row).to_owned()
     }
@@ -197,9 +200,6 @@ impl<K: Clone + Eq + Hash + 'static> Rows<K> for Nodes<'_, K> {
     }
     fn set_cursor(&mut self, row: usize) {
         self.tree.current = Some(row);
-    }
-    fn choose(&mut self, row: usize) {
-        self.tree.click(row);
     }
     fn reveal(&mut self, row: usize) {
         if let Some(pos) = self.tree.row_position(row) {
@@ -348,7 +348,14 @@ impl<K: Clone + Eq + Hash + 'static> TreeReorder for Plugin<K> {
         state: NodeFlags,
     ) -> Option<Propagation> {
         let mut nodes = nodes!(self, tree, bounds);
-        self.drag.event(&mut nodes, cx, event, state)
+        let taken = self.drag.event(&mut nodes, cx, event, state);
+        if taken.is_none()
+            && let Some(press) = self.drag.replay()
+        {
+            // The tree has no plugin meanwhile, which would hold it back again.
+            tree.event(cx, &press, bounds, state);
+        }
+        taken
     }
 
     fn paint(&self, tree: &TreeWidget, cx: &mut PaintCx<'_>, bounds: Rect) {

@@ -203,6 +203,41 @@ pub(super) struct TreeWidget {
     retry_size: f64,
 }
 
+/// The keys of a tree that keeps several rows, as a list has them. Set by
+/// `selected_many`, so that other trees link none of it.
+pub(super) type SeveralKeys = fn(&mut TreeWidget, Key, Modifiers) -> bool;
+
+pub(super) fn several_keys(tree: &mut TreeWidget, key: Key, modifiers: Modifiers) -> bool {
+    if matches!(key, Key::Char('a' | 'A'))
+        && modifiers.intersects(Modifiers::CTRL | Modifiers::META)
+    {
+        // Every row on screen.
+        let shown: Vec<usize> = (0..tree.model.flat.len())
+            .filter(|&pos| tree.enabled_at(pos))
+            .map(|pos| tree.model.flat[pos])
+            .collect();
+        if let Some(&first) = shown.first() {
+            let on = tree.current.unwrap_or(first);
+            tree.items.select(on, true, Some(&shown));
+        }
+        return true;
+    }
+    let Some((i, pos)) = tree.current.and_then(|i| Some((i, tree.row_position(i)?))) else {
+        return false;
+    };
+    match key {
+        // Without a box to tick, Space takes the row in or out.
+        Key::Space if tree.mark(i).is_none() => tree.select(pos, Modifiers::CTRL),
+        // A plain Enter on a selected row keeps the others.
+        Key::Enter if modifiers.is_empty() && tree.items.is_selected(i) => {
+            tree.activate(i);
+            tree.expand_clicked(i);
+        }
+        _ => return false,
+    }
+    true
+}
+
 pub(super) fn insert(
     mut options: Options,
     items: Box<dyn TreeItems>,
@@ -659,7 +694,7 @@ impl TreeWidget {
             return;
         }
         let range = modifiers.contains(Modifiers::SHIFT);
-        let toggle = modifiers.contains(Modifiers::CTRL);
+        let toggle = modifiers.intersects(Modifiers::CTRL | Modifiers::META);
         let from = self.anchor.and_then(|k| self.row_position(k));
         let keys = from
             .filter(|_| range && self.items.is_multiple())
@@ -765,19 +800,6 @@ impl TreeWidget {
         self.link.user_scrolled(Point::new(0., y), max);
         self.hovered = None;
         true
-    }
-
-    /// What a plain click on a selected node does, once it was not a drag.
-    pub(super) fn click(&mut self, i: usize) {
-        self.anchor = Some(i);
-        self.items.select(i, false, None);
-        if self.options.toggle_on_label_click {
-            self.toggle_check(i);
-        }
-        if self.options.activate_on_click {
-            self.activate(i);
-        }
-        self.expand_clicked(i);
     }
 
     /// What `expand_on_click` adds to a click on a row's name.
@@ -1042,6 +1064,11 @@ impl TreeWidget {
     }
 
     fn key_down(&mut self, key: Key, modifiers: Modifiers) -> bool {
+        if let Some(several) = self.options.several_keys
+            && several(self, key, modifiers)
+        {
+            return true;
+        }
         let Some(mut p) = self.current.and_then(|i| self.row_position(i)) else {
             let failed = matches!(self.footer, Some(Note::Failed(_)));
             if failed && matches!(key, Key::Enter | Key::Space) {
@@ -1466,7 +1493,10 @@ impl Widget for TreeWidget {
             Action::Click if self.mark(i).is_some() => self.toggle_check(i),
             Action::Click => {
                 if let Ok(pos) = self.model.flat.binary_search(&i) {
-                    self.select(pos, Modifiers::empty());
+                    // As in a list: a screen reader has no Ctrl, so a multiple
+                    // selection is ticked one by one.
+                    let ctrl = self.items.is_multiple().then_some(Modifiers::CTRL);
+                    self.select(pos, ctrl.unwrap_or_default());
                 }
                 if self.options.activate_on_click {
                     self.activate(i);

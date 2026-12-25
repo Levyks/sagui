@@ -426,8 +426,7 @@ impl Widget for VirtualPane {
             if count.div_ceil(lanes) as f64 * height - gap <= bounds.height() + 0.5 {
                 lanes = columns(bounds.width());
             }
-            self.rows.lanes = lanes;
-            self.rows.set_uniform(count, height);
+            self.rows.set_lanes(lanes, count, height);
         } else {
             self.rows.gap = self.gap.unwrap_or(0.);
             match self.length {

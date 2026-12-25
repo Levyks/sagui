@@ -4,6 +4,7 @@
 
 use super::{
     CheckState, Load, Loads, Tree, TreeLoad, TreeRow,
+    memory::{Remember, identity},
     model::{Item, LoadState, Model, RowData},
 };
 use crate::{
@@ -106,17 +107,17 @@ pub(super) trait TreeItems {
 
 // Every `with` and `update` of a signal is compiled once per closure. These
 // make that once per value type, which is what a second kind of tree costs.
-#[inline(never)]
+#[inline(always)]
 fn read<T: 'static>(signal: RwSignal<T>, f: &mut dyn FnMut(&T)) {
     signal.with(|value| f(value));
 }
 
-#[inline(never)]
+#[inline(always)]
 fn write<T: 'static>(signal: RwSignal<T>, f: &mut dyn FnMut(&mut T)) {
     signal.update(|value| f(value));
 }
 
-#[inline(never)]
+#[inline(always)]
 fn revision<T: 'static>(signal: RwSignal<T>) -> u64 {
     signal.revision()
 }
@@ -133,6 +134,8 @@ pub(super) struct Keyed<T: 'static, K: 'static> {
     index: FxHashMap<K, usize>,
     /// The keys before the last walk.
     old: Vec<Option<K>>,
+    /// Set in a local tree that loads children.
+    memory: Option<Box<dyn Remember<K>>>,
 }
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
@@ -145,6 +148,10 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
             keys: Vec::new(),
             index: FxHashMap::default(),
             old: Vec::new(),
+            memory: config
+                .memory
+                .filter(|_| !engine.is_remote())
+                .map(|new| new()),
             engine: Rc::new(engine),
             config,
         }
@@ -196,11 +203,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
                     Some(Load::Ready(_)) => LoadState::Ready,
                     Some(Load::Failed(message)) => LoadState::Failed(message.clone()),
                 },
-                identity: {
-                    let mut h = std::collections::hash_map::DefaultHasher::new();
-                    key.hash(&mut h);
-                    std::hash::Hasher::finish(&h)
-                },
+                identity: identity(&key),
             },
         );
         self.keys.push(Some(key));
@@ -212,6 +215,11 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
         if model.close(index) {
             self.keys.push(None);
         }
+    }
+
+    /// Whether `key` has a row, or had one that a load can bring back.
+    fn present(&self, key: &K) -> bool {
+        self.index.contains_key(key) || self.memory.as_ref().is_some_and(|memory| memory.holds(key))
     }
 }
 
@@ -263,6 +271,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
                 }
             })
         });
+        if let Some(memory) = &mut self.memory {
+            memory.walked(model);
+        }
     }
     fn moved(&self, old: usize) -> Option<usize> {
         self.index.get(self.old.get(old)?.as_ref()?).copied()
@@ -386,16 +397,15 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
         if self.engine.is_remote() {
             return;
         }
-        let index = &self.index;
         let mut gone = false;
         read(self.selected, &mut |s| {
-            gone = s.as_ref().is_some_and(|key| !index.contains_key(key));
+            gone = s.as_ref().is_some_and(|key| !self.present(key));
         });
         if gone {
             write(self.selected, &mut |s| *s = None);
         }
         if let Some(multi) = &self.multi {
-            multi.retain(&|key| index.contains_key(key));
+            multi.retain(&|key| self.present(key));
         }
     }
     fn select(&mut self, i: usize, toggle: bool, range: Option<&[usize]>) {
@@ -445,16 +455,21 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
         };
         let mut stale = false;
         read(checks, &mut |set| {
-            stale = set.states.len() != self.index.len()
+            // Rows that are not loaded keep the mark they had.
+            let kept = self.memory.as_ref().map_or(0, |memory| memory.marks(set));
+            stale = set.states.len() != self.index.len() + kept
                 || states().any(|(key, mark)| set.states.get(key) != Some(&mark))
-                || prune && set.rules.keys().any(|key| !self.index.contains_key(key));
+                || prune && set.rules.keys().any(|key| !self.present(key));
         });
         if stale {
             write(checks, &mut |set| {
                 if prune {
-                    set.rules.retain(|key, _| self.index.contains_key(key));
+                    set.rules.retain(|key, _| self.present(key));
                 }
-                set.states.clear();
+                match &self.memory {
+                    Some(memory) => memory.keep_marks(set),
+                    None => set.states.clear(),
+                }
                 set.states.reserve(self.index.len());
                 set.states
                     .extend(states().map(|(key, mark)| (key.clone(), mark)));
@@ -479,6 +494,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
                         c.rules.remove(key);
                     }
                     Some(None) | None => {}
+                }
+                // A box that rules all under it rules the rows not loaded too.
+                if rule.is_some()
+                    && let Some(mark) = mark
+                    && self.config.behavior == super::CheckBehavior::Cascade
+                    && let Some(memory) = &self.memory
+                {
+                    memory.rule(c, key, mark);
                 }
                 if let Some(mark) = mark {
                     // Most items have a mark already, and keeping it spares

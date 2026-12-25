@@ -22,8 +22,9 @@ A new look, new data controls, Android and an inspector, with breaking changes. 
 **New controls**
 
 - `select`: search that ignores case and accents, several choices as chips, groups, disabled items, items made from typed text, your own rows, and remote sources with paging, loading, errors and retry. `select_of` takes any type that implements `Choice`.
-- `table`: typed `Column` values, horizontal scrolling, pinned columns, editing in cells, check boxes, sorting by several columns, resizing, reordering, hiding, groups, totals, expandable rows, search, copying to a spreadsheet, and rows that load from a server.
+- `table`: typed `Column` values, horizontal scrolling, pinned columns, editing in cells, check boxes, sorting by several columns, resizing, reordering, hiding, groups, totals, expandable rows, search, copying to a spreadsheet, and rows that load from a server. Rows may have heights of their own, asked when the data changes rather than on each frame.
 - `list` and `tree`: groups that close, check boxes, search, several selected rows, rows of different heights, connector lines, and drag to reorder, also from the keyboard.
+- A tree with `selected_many` has the keys of a list: arrows move and select nothing, Space adds or removes the row when there is no check box, Enter keeps a selection that holds the row, and Ctrl or Cmd with A selects every row on screen. What is selected or checked among children it got from `load_children` stays so when the items are written again.
 - `dialog` with `dialog_buttons`, and `toasts()` for notifications with a kind, an action and a duration.
 - `text_input(..).suggestions(..)`, `date_range_picker`, `time_input`, `range_slider`, `segmented`, `radio_group`, `badge`, `count_pill`, `breadcrumbs`, `empty_state`, `skeleton`, `virtual_list`, `virtual_grid`, `form_field`, `command_palette`, `icon_button`, `icon(..)` and `tooltip_view`.
 - `code_box` for code, JSON and XML, with highlighting, line numbers and a read-only form. Languages are values such as `syntax::JSON`, and you can define your own.

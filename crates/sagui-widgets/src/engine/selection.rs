@@ -364,7 +364,8 @@ impl<K: Clone + Eq + Hash + 'static> Selector<K> {
         } else {
             self.set_only(key.clone());
         }
-        if !range || self.anchor.is_none() {
+        // An anchor whose row is gone, not merely filtered out, is replaced.
+        if !range || self.anchor.as_ref().is_none_or(|k| !rows.contains(k)) {
             self.anchor = Some(key);
         }
     }

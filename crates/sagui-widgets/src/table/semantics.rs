@@ -213,7 +213,9 @@ pub(crate) fn action(widget: &mut TableWidget, cx: &mut Cx<'_>, key: &str, actio
                     if let Some((column, _)) = column {
                         table.core.column = column;
                     }
-                    table.model.choose(row, false, false);
+                    // As in a list: a screen reader has no Ctrl, so a multiple
+                    // selection is ticked one by one.
+                    table.model.choose(row, table.model.multiple(), false);
                 }
             }
         }
