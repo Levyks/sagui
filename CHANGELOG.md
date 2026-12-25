@@ -56,7 +56,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - Semibold Chinese, Japanese and Korean text looks semibold in GDI. Table headings stay inside their column.
 - An application with only the `winit` and `canvas` features also compiles for desktop targets, so its tests and rust-analyzer work.
 - Moving over the rows of a table, tree or list redraws two rows instead of the window, and in the software renderer a small redraw no longer costs more than a full one. `Cx::request_paint_in` does the same for your own widgets. Full redraws can differ from 0.4 by one-pixel rows or columns at clip edges.
-- `on_change` is called while a slider is dragged. It was not before.
+- Sliders have `on_change`, called while the thumb is dragged.
 - Check boxes, switches and radio buttons with a label are as tall as buttons and inputs, so they line up and are easier to hit. Row highlights stop before the scroll bar.
 - Pressing empty space or plain text takes the focus from a field, as in a browser. Tab goes on from there.
 - Outside a form, "required" shows only after the field was visited or changed.
@@ -69,7 +69,6 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - Scroll views, `virtual_list` and `virtual_grid` lay their content out beside the scroll bar instead of under it. `.overlay_scrollbars(true)` is the old way.
 - `h_align` places a child across its column, `v_align` across its row, and both within a grid cell. They had no effect there. `.centered(560.)` centres a view of limited width. `for_each` and `for_each_keyed` have `.gap(..)`.
 - The menu of tabs that do not fit can close them, by the cross, a middle click or Delete.
-- A double click does nothing if another row came under the pointer between the two clicks.
 - Toasts fade and slide in, and the others move over.
 - In wrapped text, a word too long for a line is split wherever it stands, without leaving an empty line after it. Lines also break after hyphens, inside paths and web addresses, and between Chinese and Japanese characters.
 
