@@ -86,10 +86,7 @@ mod tests {
     use super::*;
 
     fn hole(x0: f64, y0: f64, x1: f64, y1: f64, corner_radius: f64) -> NativeHole {
-        NativeHole {
-            rect: Rect::new(x0, y0, x1, y1),
-            corner_radius,
-        }
+        NativeHole::new(Rect::new(x0, y0, x1, y1), corner_radius)
     }
 
     #[test]

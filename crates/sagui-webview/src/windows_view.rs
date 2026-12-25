@@ -645,10 +645,12 @@ impl NativeView for Live {
 
     fn take_focus(&mut self, how: NativeFocus) {
         let Some(built) = &self.built else { return };
+        // handles every NativeFocus
         let reason = match how {
             NativeFocus::First => COREWEBVIEW2_MOVE_FOCUS_REASON_NEXT,
             NativeFocus::Last => COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS,
             NativeFocus::Restore => COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
+            _ => COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
         };
         // SAFETY: a COM call on the controller's thread.
         unsafe {

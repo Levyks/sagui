@@ -553,9 +553,7 @@ impl UiTree {
             delta_x,
             delta_y,
         };
-        if let Some((owner, pan)) = self.finger.pan_owner
-            && self.nodes.contains_key(owner)
-        {
+        if let Some((owner, pan)) = self.finger.pan_owner {
             return (pan.moved)(self, owner, &event);
         }
         // Virtualized or dynamic content may have been replaced since the pan began.
@@ -764,6 +762,9 @@ impl UiTree {
             match action {
                 PendingAction::Focus(target) => {
                     let keyboard = self.in_key_event;
+                    // Also when it changes nothing, such as blurring while a
+                    // move is between its two halves.
+                    self.focus_moves = self.focus_moves.wrapping_add(1);
                     self.set_focus_inner(target, keyboard);
                 }
                 PendingAction::Reveal(id) => {

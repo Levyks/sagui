@@ -27,6 +27,7 @@ const RING: f64 = 2.0;
 
 /// Part of a view that must not cover what is under it.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct NativeHole {
     pub rect: Rect,
     pub corner_radius: f64,
@@ -34,6 +35,7 @@ pub struct NativeHole {
 
 /// Where a native view goes. Rectangles are in window coordinates, in DIPs.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct NativePlacement {
     /// The whole view, also the parts scrolled out of sight.
     pub bounds: Rect,
@@ -51,8 +53,57 @@ pub struct NativePlacement {
     pub background: Color,
 }
 
+impl NativeHole {
+    /// A hole with corners of `corner_radius`.
+    ///
+    /// ```compile_fail
+    /// use sagui_core::geometry::Rect;
+    /// use sagui_core::tree::NativeHole;
+    /// let hole = NativeHole { rect: Rect::ZERO, corner_radius: 0. };
+    /// ```
+    pub fn new(rect: Rect, corner_radius: f64) -> Self {
+        Self {
+            rect,
+            corner_radius,
+        }
+    }
+}
+
+impl NativePlacement {
+    /// A view shown whole at `bounds`: no holes, visible, taking input, at a scale
+    /// of 1, on white. Change the fields that differ, to test
+    /// [`NativeView::place`] without a window.
+    ///
+    /// ```compile_fail
+    /// use sagui_core::geometry::Rect;
+    /// use sagui_core::color::Color;
+    /// use sagui_core::tree::NativePlacement;
+    /// let placement = NativePlacement {
+    ///     bounds: Rect::ZERO,
+    ///     clip: Rect::ZERO,
+    ///     holes: Vec::new(),
+    ///     visible: true,
+    ///     input: true,
+    ///     scale: 1.,
+    ///     background: Color::WHITE,
+    /// };
+    /// ```
+    pub fn new(bounds: Rect) -> Self {
+        Self {
+            bounds,
+            clip: bounds,
+            holes: Vec::new(),
+            visible: true,
+            input: true,
+            scale: 1.0,
+            background: Color::WHITE,
+        }
+    }
+}
+
 /// How focus came to a view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NativeFocus {
     /// Tab: start at the first thing inside.
     First,

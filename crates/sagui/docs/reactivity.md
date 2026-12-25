@@ -43,6 +43,18 @@ fn basket() -> impl View {
 - Create shared application state outside a replaceable subtree. Use `ReactiveScope::run` for an explicit lifetime outside a mounted builder. A raw signal allocated outside a scope otherwise lives on the UI thread. Dropping a copy of a handle does not release its value.
 - `show(condition, view)` retains the subtree and its draft state while hidden. `when(condition, build)` creates the child when true and disposes it when false. `switch(key, build)` remounts the selected branch when the key changes. Use `.boxed()` to return different view types from a match.
 - Use `for_each_keyed` with unique stable keys when retained row state matters. The row receives live index and item signals. Removing a key disposes that row. A later insertion with that key starts a new mount.
+- `dyn_view`, `when`, `switch` and `for_each` rebuild before the views inside them are brought up to date, so a text closure of a view that is going is not asked again. Memos and effects are different: all of them that read a changed signal run first, before any view is rebuilt, also those of a row or branch that is about to go. After `items.update(|v| v.pop())`, a `memo(move || items.with(|v| v[i].clone()))` made by the last row runs once more and panics with an index out of bounds. In a row's memos and effects, read with `.get(i)`:
+
+```rust
+use sagui::prelude::*;
+
+fn row(items: Signal<Vec<String>>, i: usize) -> impl View {
+    // `None` once the row is on its way out.
+    let name = memo(move || items.with(|v| v.get(i).cloned()));
+    text(move || name.get().unwrap_or_default())
+}
+```
+
 - `NodeRef::resolve(&tree)` rejects stale references and references from a different tree. For application tests, prefer semantic locators over saved node handles.
 
 ## Hiding and layering

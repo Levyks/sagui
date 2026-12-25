@@ -35,7 +35,8 @@ impl Cx<'_> {
 
     /// In [`Event::PointerPan`]: every further movement of this finger comes to this
     /// widget first, and [`Event::PanEnd`] when it lifts, or [`Event::PointerCancel`] if
-    /// the gesture is given up. Nothing flings afterwards.
+    /// the gesture is given up, or at once when the widget is removed, disabled, hidden
+    /// or covered by a modal popup. Nothing flings afterwards.
     pub fn capture_pan(&mut self) {
         self.pending_actions
             .push(PendingAction::CapturePan(&CAPTURED));
@@ -254,6 +255,12 @@ impl super::TreeLayoutCx<'_> {
         self.tree.is_phone()
     }
 }
+
+/// A captured pan whose widget was told it is over.
+static GIVEN_UP: CapturedPan = CapturedPan {
+    moved: |_, _, _| true,
+    ended: |_, _, _| {},
+};
 
 impl UiTree {
     /// Whether the window is narrow and its controls are of a size for touch: what
@@ -535,23 +542,37 @@ impl UiTree {
         true
     }
 
+    /// Cancels a captured pan, as [`cancel_pointer_capture`](Self::cancel_pointer_capture)
+    /// does a press. The finger is still spoken for, so it scrolls nothing else.
+    pub(super) fn give_up_pan(&mut self) {
+        if let Some((owner, pan)) = self.finger.pan_owner
+            && !std::ptr::eq(pan, &GIVEN_UP)
+        {
+            self.finger.pan_owner = Some((owner, &GIVEN_UP));
+            self.dispatch_direct(owner, &Event::PointerCancel);
+        }
+    }
+
     fn move_captured_pan(&mut self, owner: NodeId, event: &Event) -> bool {
+        if !self.can_interact(owner) {
+            self.give_up_pan();
+            return true;
+        }
         let taken = self.dispatch_direct(owner, event) == Propagation::Stop;
         self.process_reactive_updates();
         taken
     }
 
     fn end_captured_pan(&mut self, owner: NodeId, velocity: Option<(f64, f64)>) {
-        if self.nodes.contains_key(owner) {
-            let event = velocity.map_or(Event::PointerCancel, |(velocity_x, velocity_y)| {
-                Event::PanEnd {
-                    velocity_x,
-                    velocity_y,
-                }
-            });
-            self.dispatch_direct(owner, &event);
-            self.process_reactive_updates();
-        }
+        let velocity = velocity.filter(|_| self.can_interact(owner));
+        let event = velocity.map_or(Event::PointerCancel, |(velocity_x, velocity_y)| {
+            Event::PanEnd {
+                velocity_x,
+                velocity_y,
+            }
+        });
+        self.dispatch_direct(owner, &event);
+        self.process_reactive_updates();
     }
 
     fn let_pull_go(&mut self) {

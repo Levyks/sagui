@@ -296,6 +296,10 @@ pub struct Effect {
 impl Effect {
     /// Creates and immediately runs a reactive effect, tracking all signals read inside `f`.
     /// Whenever any tracked signal mutates, `flush_effects()` re-runs `f`.
+    ///
+    /// That happens before any view is rebuilt, so an effect made by a row or a
+    /// branch runs once more after the data behind it has gone: there, read a list
+    /// with `.get(i)`, not `[i]`.
     pub fn new(mut f: impl FnMut() + 'static) -> Self {
         let (_, deps) = track_reads(&mut f);
         Self::register(Box::new(f), deps)
@@ -559,6 +563,11 @@ pub type Signal<T> = RwSignal<T>;
 /// A value computed from signals, computed again only when one of them changes. The
 /// short form of [`Memo::new`].
 ///
+/// A memo is computed again as soon as a signal it reads changes, before any view
+/// is rebuilt. One made by a row or a branch therefore runs once more after the
+/// data behind it has gone: there, read a list with `.get(i)`, not `[i]`, and do
+/// not `unwrap` an option that the view is shown for.
+///
 /// ```
 /// use sagui_core::reactive::{memo, signal};
 /// let price = signal(3);
@@ -627,6 +636,8 @@ impl ReactiveScope {
         self.run(|| Memo::new(compute))
     }
 
+    /// [`Effect::new`] owned by this scope. It too runs before views are rebuilt:
+    /// read a list that may shrink with `.get(i)`.
     pub fn effect(&mut self, callback: impl FnMut() + 'static) -> Effect {
         self.run(|| Effect::new(callback))
     }
@@ -806,6 +817,7 @@ impl<T: 'static> WriteSignal<T> {
 
 impl<T: PartialEq + 'static> Memo<T> {
     /// Creates a cached derived signal that recomputes only when its read dependencies change.
+    /// See [`memo`] for what that means in a row of a list.
     pub fn new(mut compute: impl FnMut() -> T + 'static) -> Self {
         let (initial, deps) = track_reads(&mut compute);
         let epoch = current_epoch();

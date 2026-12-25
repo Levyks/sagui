@@ -325,6 +325,7 @@ impl PartialEq for DragData {
 
 /// A drag as a widget sees it in [`Event::DragOver`] and [`Event::Drop`].
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct DragEvent {
     /// The pointer, in window coordinates.
     pub pos: Point,
@@ -339,11 +340,50 @@ pub struct DragEvent {
 
 /// What a drop handler is told besides the payload.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct DropInfo {
     /// The pointer, relative to the top left corner of the target.
     pub position: Point,
     /// What the user asked for: move, copy or link.
     pub effect: DragDropEffects,
+}
+
+impl DragEvent {
+    /// `data` dragged over `pos` with no key held, by a source that allows
+    /// `effect` and nothing else. For testing a widget's handling of
+    /// [`Event::DragOver`] and [`Event::Drop`].
+    ///
+    /// ```compile_fail
+    /// use sagui_core::event::{DragData, DragDropEffects, DragEvent, Modifiers};
+    /// let event = DragEvent {
+    ///     pos: Default::default(),
+    ///     modifiers: Modifiers::empty(),
+    ///     allowed: DragDropEffects::MOVE,
+    ///     effect: DragDropEffects::MOVE,
+    ///     data: DragData::new(1),
+    /// };
+    /// ```
+    pub fn new(pos: Point, data: DragData, effect: DragDropEffects) -> Self {
+        Self {
+            pos,
+            modifiers: Modifiers::empty(),
+            allowed: effect,
+            effect,
+            data,
+        }
+    }
+}
+
+impl DropInfo {
+    /// What a drop handler is told, to call one in a test.
+    ///
+    /// ```compile_fail
+    /// use sagui_core::event::{DragDropEffects, DropInfo};
+    /// let info = DropInfo { position: Default::default(), effect: DragDropEffects::COPY };
+    /// ```
+    pub fn new(position: Point, effect: DragDropEffects) -> Self {
+        Self { position, effect }
+    }
 }
 
 /// How deep the band along an edge is that scrolls while a drag rests in it.

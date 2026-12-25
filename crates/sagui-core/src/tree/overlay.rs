@@ -32,6 +32,7 @@ impl PopupHandle {
 
 /// What a popup is placed against.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum Anchor {
     /// A widget. The popup follows it as it moves or resizes, and closes when it is
     /// scrolled or clipped completely out of view.
@@ -81,6 +82,7 @@ pub enum Align {
 
 /// Where keyboard focus is while a popup is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum PopupFocus {
     /// Focus stays on the opener. A key goes to the popup first (its `on_key`
     /// handler, then its root widget) and, if the popup does not take it, to the
@@ -101,6 +103,7 @@ pub enum PopupFocus {
 
 /// Which user gestures close a popup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Dismiss {
     /// Escape and a press outside it.
     #[default]
@@ -152,6 +155,8 @@ pub struct PopupOptions {
     beside_own: bool,
     sheet: Option<&'static Sheet>,
     tab_into: bool,
+    /// A drag preview: what opens goes under it instead of replacing it.
+    pub(super) stays: bool,
     on_close: Option<CloseHandler>,
     on_key: Option<KeyHandler>,
 }
@@ -173,6 +178,7 @@ impl Default for PopupOptions {
             beside_own: false,
             sheet: None,
             tab_into: false,
+            stays: false,
             on_close: None,
             on_key: None,
         }
@@ -387,6 +393,11 @@ impl<'a> Cx<'a> {
     ///
     /// The popup the caller is in stays open, and so do its ancestors; other popups
     /// close. Finish with [`PopupBuilder::open`].
+    ///
+    /// Signals, memos and effects made in an event handler belong to no view, and
+    /// stay after the popup closes. If `view` needs state of its own, make it while
+    /// the popup is built: `cx.popup(scoped_view(|_| my_view()))`, with
+    /// [`scoped_view`](crate::tree::scoped_view).
     pub fn popup<V: View + 'static>(&mut self, view: V) -> PopupBuilder<'_, 'a> {
         let anchor = self.node.map_or(Anchor::Point(Point::ORIGIN), Anchor::Node);
         PopupBuilder {
@@ -850,7 +861,7 @@ impl UiTree {
         let tooltips: SmallVec<[PopupHandle; 1]> = self
             .overlays
             .iter()
-            .filter(|o| o.is_passive())
+            .filter(|o| o.is_passive() && !o.options.stays)
             .map(|o| o.handle)
             .collect();
         self.close_overlays(&tooltips, CloseReason::Closed);
@@ -864,13 +875,15 @@ impl UiTree {
             let siblings: SmallVec<[PopupHandle; 2]> = self
                 .overlays
                 .iter()
-                .filter(|o| o.parent == parent && !o.options.modal)
+                .filter(|o| o.parent == parent && !o.options.modal && !o.options.stays)
                 .map(|o| o.handle)
                 .collect();
             self.close_overlays(&siblings, CloseReason::Closed);
         }
         // Something behind a modal popup opens behind it too.
-        let mut index = self.overlays.len();
+        let top = self.overlays.iter().position(|o| o.options.stays);
+        let top = top.unwrap_or(self.overlays.len());
+        let mut index = top;
         if !options.modal
             && let Some(floor) = modal_floor(&self.overlays)
             && owner.is_some()
@@ -884,7 +897,7 @@ impl UiTree {
             let visible = self.nodes[id].flags.contains(NodeFlags::FOCUS_VISIBLE);
             (id, visible)
         });
-        let move_inside = options.focus == PopupFocus::MoveInside && index == self.overlays.len();
+        let move_inside = options.focus == PopupFocus::MoveInside && index == top;
         self.overlays.insert(
             index,
             Overlay {
@@ -979,6 +992,18 @@ impl UiTree {
         for callback in callbacks {
             callback(reason);
         }
+    }
+
+    /// Closes the popups whose owner has just been removed, before anything in
+    /// them is brought up to date.
+    pub(super) fn close_popups_left_behind(&mut self) {
+        let gone: SmallVec<[PopupHandle; 2]> = self
+            .overlays
+            .iter()
+            .filter(|o| o.owner.is_some_and(|id| !self.nodes.contains_key(id)))
+            .map(|o| o.handle)
+            .collect();
+        self.close_overlays(&gone, CloseReason::OwnerGone);
     }
 
     /// Dismisses any popup whose owner or anchor became detached, hidden or disabled.
@@ -1505,6 +1530,7 @@ impl UiTree {
 
     /// Pushes a focus scope rooted at `scope_root` (traps Tab/Shift+Tab inside `scope_root`
     /// and remembers the previous focus target for restoration on `pop_focus_scope`).
+    /// A scope also goes when `scope_root` is removed, and needs no pop then.
     pub fn push_focus_scope(&mut self, scope_root: NodeId) {
         let prev = self.focused;
         self.focus_scopes.push((scope_root, prev));

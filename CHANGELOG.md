@@ -132,6 +132,13 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - Toasts fade and slide in, and the others move over.
 - In wrapped text, a word too long for a line is split wherever it stands, without leaving an empty line after it. Lines also break after hyphens, inside paths and web addresses, and between Chinese and Japanese characters.
 
+**Fixes to what 0.4.1 did**
+
+- One change of a signal no longer asks a view about data that its parent is about to remove it for: views are brought up to date ancestors first, a popup after its opener. This could panic, or not, depending on how many views came before. Memos and effects still run before any view is rebuilt; in a row of a list, read with `.get(i)`, see [Signals](crates/sagui/docs/reactivity.md).
+- `cx.focus` in a `FocusLost` handler wins, instead of leaving two widgets focused.
+- A focus scope goes with its root, instead of trapping Tab in a part of the window that is gone.
+- A theme or a style closure that computes a size which is not a number no longer panics.
+
 **Breaking**
 
 - `combo_box`, `list_box`, `grid_view` and `tree_view` are gone: use `select`, `list`, `table` and `tree`. `segmented_control` is `segmented`.

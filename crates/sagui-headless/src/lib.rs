@@ -694,3 +694,6 @@ mod control_fix_tests;
 mod read_only_tests;
 #[cfg(test)]
 mod text_model_tests;
+
+#[cfg(all(test, feature = "a11y"))]
+mod core_review_tests;

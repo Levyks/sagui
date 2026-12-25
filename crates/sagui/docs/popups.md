@@ -42,6 +42,11 @@ fn sizes(chosen: RwSignal<&'static str>) -> impl View {
 }
 ```
 
+If the popup needs a signal, memo or effect of its own, make it inside
+`scoped_view`, and it goes when the popup closes:
+`cx.popup(scoped_view(|_| my_view()))`. Made in the click handler itself, it
+belongs to no view and stays.
+
 `crates/sagui/examples/custom_picker.rs` is a complete picker with keyboard grid
 navigation, built with the prelude alone.
 
