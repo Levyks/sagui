@@ -1,5 +1,6 @@
 //! One number that matters, on a card: [`metric_card`].
 
+use crate::badge::BadgeTone;
 use crate::chrome;
 use crate::label::{IntoTextSource, TextSource};
 use crate::rich_text::{TextTrimming, trim_line};
@@ -17,6 +18,9 @@ use smallvec::SmallVec;
 type Build = Box<dyn FnOnce(&mut UiTree) -> NodeId>;
 type Click = Box<dyn FnMut(&mut Cx<'_>)>;
 
+/// The narrowest and the widest a chart beside the value is.
+const BESIDE: (f64, f64) = (72.0, 128.0);
+
 /// The view made by [`metric_card`].
 pub struct MetricCard {
     modifiers: sagui_core::tree::Modifiers,
@@ -24,7 +28,9 @@ pub struct MetricCard {
     value: TextSource,
     icon: Option<Icon>,
     lines: Vec<TextSource>,
+    tones: Vec<Option<BadgeTone>>,
     chart: Option<Build>,
+    beside: bool,
     click: Option<Click>,
 }
 
@@ -45,7 +51,9 @@ pub fn metric_card(name: impl IntoTextSource, value: impl IntoTextSource) -> Met
         value: value.into_text_source(),
         icon: None,
         lines: Vec::new(),
+        tones: Vec::new(),
         chart: None,
+        beside: false,
         click: None,
     }
 }
@@ -60,6 +68,24 @@ impl MetricCard {
     /// A muted line under the value. Call it once for each.
     pub fn line(mut self, text: impl IntoTextSource) -> Self {
         self.lines.push(text.into_text_source());
+        self.tones.push(None);
+        self
+    }
+
+    /// The colour of the line added last, in place of the muted one, for a
+    /// number to worry about. The text has to say it too.
+    ///
+    /// ```
+    /// use sagui_widgets::{BadgeTone, metric_card};
+    ///
+    /// metric_card("Consumers", "12")
+    ///     .line("1 at its limit")
+    ///     .line_tone(BadgeTone::Warning);
+    /// ```
+    pub fn line_tone(mut self, tone: BadgeTone) -> Self {
+        if let Some(last) = self.tones.last_mut() {
+            *last = Some(tone);
+        }
         self
     }
 
@@ -67,6 +93,21 @@ impl MetricCard {
     /// Give it a height.
     pub fn chart(mut self, view: impl View + 'static) -> Self {
         self.chart = Some(Box::new(move |tree| view.build(tree)));
+        self.beside = false;
+        self
+    }
+
+    /// Like [`chart`](Self::chart), with the chart at the end side of the value.
+    /// A card too narrow for both puts it under the text. A card has one chart.
+    ///
+    /// ```
+    /// use sagui_widgets::{metric_card, progress_bar};
+    ///
+    /// metric_card("Disk", "71%").chart_beside(progress_bar(0.71).height(8.0));
+    /// ```
+    pub fn chart_beside(mut self, view: impl View + 'static) -> Self {
+        self = self.chart(view);
+        self.beside = true;
         self
     }
 
@@ -101,6 +142,9 @@ impl View for MetricCard {
                 name_source: self.name,
                 value_source: self.value,
                 line_sources: self.lines,
+                tones: self.tones,
+                beside: self.beside,
+                fits_beside: false,
                 icon: self.icon,
                 click: self.click,
                 name: String::new(),
@@ -120,6 +164,10 @@ struct Card {
     name_source: TextSource,
     value_source: TextSource,
     line_sources: Vec<TextSource>,
+    tones: Vec<Option<BadgeTone>>,
+    beside: bool,
+    /// Whether the last layout had room for the chart beside the text.
+    fits_beside: bool,
     icon: Option<Icon>,
     click: Option<Click>,
     name: String,
@@ -237,21 +285,36 @@ impl Widget for Card {
         for line in &self.lines {
             widest = widest.max(chrome::measure(cx, &steady(line), t.caption).width);
         }
+        let gap = f64::from(theme.metrics.gap_label) * 2.0;
+        let inner = (constraints.max.width - pad * 2.0).max(0.0);
+        let room = inner - widest - gap;
+        self.fits_beside = self.beside && room >= BESIDE.0;
         self.chart = match children.first() {
             Some(&chart) => cx.measure_child(
                 chart,
                 BoxConstraints::loose(Size::new(
-                    (constraints.max.width - pad * 2.0).max(0.0),
+                    if self.fits_beside {
+                        room.min(BESIDE.1)
+                    } else {
+                        inner
+                    },
                     f64::INFINITY,
                 )),
             ),
             None => Size::ZERO,
         };
-        let width = (widest.max(self.chart.width) + pad * 2.0)
+        let content = if self.fits_beside {
+            widest + gap + self.chart.width
+        } else {
+            widest.max(self.chart.width)
+        };
+        let width = (content + pad * 2.0)
             .min(constraints.max.width)
             .max(constraints.min.width);
         let mut height = self.text_height(&theme) + pad * 2.0;
-        if !children.is_empty() {
+        if self.fits_beside {
+            height = height.max(self.chart.height + pad * 2.0);
+        } else if !children.is_empty() {
             height += self.chart.height + f64::from(theme.metrics.gap_label);
         }
         constraints.constrain(Size::new(width, height))
@@ -263,26 +326,46 @@ impl Widget for Card {
         let width = (bounds.width() - pad * 2.0).max(0.0);
         let t = theme.typography;
         let lead = lead(&theme, self.icon.is_some()).1;
+        let beside = if self.fits_beside {
+            self.chart.width + f64::from(theme.metrics.gap_label) * 2.0
+        } else {
+            0.0
+        };
+        let text_width = (width - beside).max(0.0);
         let trim = |text: &str, width: f64, style: TextStyle| {
             trim_line(text, width, TextTrimming::CharacterEllipsis, &|s| {
                 chrome::measure(cx, s, style).width
             })
         };
         self.shown = [
-            trim(&self.name, width - lead, t.label),
-            trim_line(&self.value, width, TextTrimming::CharacterEllipsis, &|s| {
-                value_size(cx, s, t.title).width
-            }),
+            trim(&self.name, text_width - lead, t.label),
+            trim_line(
+                &self.value,
+                text_width,
+                TextTrimming::CharacterEllipsis,
+                &|s| value_size(cx, s, t.title).width,
+            ),
         ]
         .into_iter()
-        .chain(self.lines.iter().map(|line| trim(line, width, t.caption)))
+        .chain(
+            self.lines
+                .iter()
+                .map(|line| trim(line, text_width, t.caption)),
+        )
         .collect();
         if let Some(&chart) = children.first() {
-            let y = bounds.y0 + pad + self.text_height(&theme) + f64::from(theme.metrics.gap_label);
-            let origin = Point::new(bounds.x0 + pad, y);
+            let (at, wide) = if self.fits_beside {
+                let free = bounds.height() - self.chart.height;
+                let at = Point::new(bounds.x1 - pad - self.chart.width, bounds.y0 + free * 0.5);
+                (at, self.chart.width)
+            } else {
+                let y =
+                    bounds.y0 + pad + self.text_height(&theme) + f64::from(theme.metrics.gap_label);
+                (Point::new(bounds.x0 + pad, y), width)
+            };
             cx.arrange_child(
                 chart,
-                Rect::from_origin_size(origin, Size::new(width, self.chart.height)),
+                Rect::from_origin_size(at, Size::new(wide, self.chart.height)),
             );
         }
     }
@@ -328,8 +411,12 @@ impl Widget for Card {
             let font = chrome::font(t.title).tabular();
             cx.draw_text_styled(next(), Point::new(x, top), size, font, ink);
             y += line_height(t.title);
-            for _ in &self.lines {
-                Self::line(cx, next(), Point::new(x, y), t.caption, muted);
+            for tone in self.tones.iter() {
+                let ink = match tone {
+                    Some(tone) if !state.contains(NodeFlags::DISABLED) => tone.colors(&theme).1,
+                    _ => muted,
+                };
+                Self::line(cx, next(), Point::new(x, y), t.caption, ink);
                 y += line_height(t.caption);
             }
         });

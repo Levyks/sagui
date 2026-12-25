@@ -16,6 +16,7 @@
 //! ```
 
 mod chart;
+mod legend;
 mod palette;
 mod scale;
 mod sparkline;

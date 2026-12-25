@@ -72,6 +72,7 @@ fn sort_is_read_set_and_extended_with_shift() {
         table(rows, |o: &Order| o.id)
             .columns([customer(), total(), city()])
             .state(state)
+            .accessible_label("Orders")
     });
     ui.by_role(Role::ColumnHeader).name("City").click();
     let at = header(&mut ui, "Total").center();
@@ -762,10 +763,12 @@ fn the_position_survives_the_view_being_built_again() {
 fn a_mounted_view_belongs_to_its_cell_for_accessibility() {
     let rows = orders(2);
     let mut ui = TestApp::builder().size(400, 200).mount(|| {
-        table(rows, |o: &Order| o.id).columns([
-            customer(),
-            Column::view("Act", |_: Row<Order>| button("Go")),
-        ])
+        table(rows, |o: &Order| o.id)
+            .columns([
+                customer(),
+                Column::view("Act", |_: Row<Order>| button("Go")),
+            ])
+            .accessible_label("Orders")
     });
     let tree = ui.semantics();
     let go = tree.iter().find(|n| n.name() == "Go").expect("a button");

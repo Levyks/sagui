@@ -379,6 +379,12 @@ impl<'a> Cx<'a> {
     }
 }
 
+/// Narrows the children of a row, with the sizes they measured, until their
+/// widths add up to at most the last argument. Children whose size is zero are
+/// left alone.
+#[doc(hidden)]
+pub type Squeeze = fn(&mut TreeLayoutCx<'_>, &[NodeId], &mut [Size], f64, BoxConstraints);
+
 /// Context passed into `Widget::measure` and `Widget::arrange`.
 pub struct TreeLayoutCx<'a> {
     current: NodeId,
@@ -493,6 +499,29 @@ impl<'a> TreeLayoutCx<'a> {
         let size = self.tree.measure_node(child, constraints);
         self.tree.in_line = before;
         size
+    }
+
+    /// [`measure_child`](Self::measure_child) for a child with a definite width
+    /// that its rows must keep to, as a view in a table cell. A row under it
+    /// that is too wide hands its children to `squeeze`, to measure them again
+    /// narrower. Only who calls this links the code that does it.
+    #[doc(hidden)]
+    pub fn measure_squeezed(
+        &mut self,
+        child: NodeId,
+        constraints: BoxConstraints,
+        squeeze: Squeeze,
+    ) -> Size {
+        let before = self.tree.squeeze.replace(squeeze);
+        let size = self.tree.measure_node(child, constraints);
+        self.tree.squeeze = before;
+        size
+    }
+
+    /// Set while measuring under [`measure_squeezed`](Self::measure_squeezed).
+    #[doc(hidden)]
+    pub fn squeeze(&self) -> Option<Squeeze> {
+        self.tree.squeeze
     }
 
     /// Whether this widget was measured by
@@ -1196,6 +1225,8 @@ pub struct UiTree {
     /// Whether what is being measured shares its line, see
     /// [`TreeLayoutCx::measure_in_line`].
     in_line: bool,
+    /// See [`TreeLayoutCx::measure_squeezed`].
+    squeeze: Option<Squeeze>,
     /// Where a finger rests and since when its long press is due.
     long_press: Option<(Point, Option<web_time::Duration>)>,
     /// The node files hovering over the window would go to.
@@ -1468,6 +1499,7 @@ impl UiTree {
             keep_pointer: false,
             autoscroll: None,
             in_line: false,
+            squeeze: None,
             long_press: None,
             file_target: None,
             dnd: None,

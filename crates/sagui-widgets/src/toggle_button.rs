@@ -8,7 +8,7 @@ use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, Bind, Binding};
-use sagui_core::render::PaintCx;
+use sagui_core::render::{Icon, PaintCx};
 use sagui_core::style::Theme;
 use sagui_core::tree::{Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
 
@@ -17,6 +17,7 @@ pub struct ToggleButton {
     text: TextSource,
     checked: Binding<bool>,
     options: InputOptions<bool>,
+    icon: Option<Icon>,
 }
 
 /// Push button that latches between pressed (checked) and unpressed states.
@@ -27,6 +28,7 @@ pub fn toggle_button(text: impl IntoTextSource, checked: impl Bind<bool>) -> Tog
         text: text.into_text_source(),
         checked: checked.bind(),
         options: Default::default(),
+        icon: None,
     }
 }
 
@@ -38,9 +40,25 @@ struct ToggleButtonWidget {
     cached_checked: bool,
     layout_changed: bool,
     text_size: Size,
+    icon: Option<Icon>,
 }
 
 impl ToggleButton {
+    /// A picture before the text, as on a [`button`](crate::button()). The name
+    /// stays the text.
+    ///
+    /// ```
+    /// use sagui_core::{reactive::signal, render::Icon};
+    /// use sagui_widgets::toggle_button;
+    /// fn live(pause: Icon) {
+    ///     let view = toggle_button("Live", signal(true)).icon(pause);
+    /// }
+    /// ```
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
     common_modifiers!();
     common_height!();
     common_width!();
@@ -59,6 +77,7 @@ impl View for ToggleButton {
             cached_checked: false,
             layout_changed: false,
             text_size: Size::ZERO,
+            icon: self.icon,
         };
         let id = self.options.insert(tree, checked, view);
         modifiers.apply(tree, id)
@@ -84,6 +103,13 @@ fn colors(theme: &Theme, checked: bool, state: NodeFlags) -> ButtonStyle {
 }
 
 impl ToggleButtonWidget {
+    /// What the icon and the space after it take.
+    fn icon_room(&self, theme: &Theme) -> f64 {
+        self.icon.map_or(0., |_| {
+            f64::from(theme.metrics.icon_size + theme.metrics.gap_label)
+        })
+    }
+
     fn flip(&mut self, cx: &mut Cx<'_>) {
         self.checked.update(|v| *v = !*v);
         cx.request_paint();
@@ -124,7 +150,7 @@ impl Widget for ToggleButtonWidget {
         let theme = *cx.theme();
         self.text_size = cx.measure_text(&self.text, f64::from(theme.typography.body.size));
         constraints.constrain(Size::new(
-            self.text_size.width + f64::from(theme.button.padding_x) * 2.0,
+            self.text_size.width + self.icon_room(&theme) + f64::from(theme.button.padding_x) * 2.0,
             (self.text_size.height + f64::from(theme.button.padding_y) * 2.0)
                 .max(theme.button.height.into()),
         ))
@@ -143,10 +169,21 @@ impl Widget for ToggleButtonWidget {
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
             crate::chrome::focus_ring(cx, bounds, theme.button.radius);
         }
+        let room = self.icon_room(&theme);
+        let left = bounds.x0 + (bounds.width() - self.text_size.width - room) * 0.5;
+        if let Some(icon) = self.icon {
+            let side = f64::from(theme.metrics.icon_size);
+            let top = bounds.center().y - side * 0.5;
+            cx.draw_icon(
+                icon,
+                Rect::new(left, top, left + side, top + side),
+                style.foreground,
+            );
+        }
         cx.draw_text(
             self.text.clone(),
             Point::new(
-                bounds.x0 + (bounds.width() - self.text_size.width) * 0.5,
+                left + room,
                 bounds.y0 + (bounds.height() - self.text_size.height) * 0.5,
             ),
             f64::from(theme.typography.body.size),

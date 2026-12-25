@@ -1,12 +1,18 @@
 //! Where the items of a data widget come from.
 use sagui_core::{
     id::SignalId,
-    reactive::{Memo, ReadSignal, RwSignal},
+    reactive::{Memo, ReadSignal, RwSignal, signal},
 };
 use std::rc::Rc;
 
-/// The items of a data widget: a local `Vec` signal or memo, or a
-/// [`remote`](crate::remote) loader.
+/// The items of a data widget: a local `Vec` signal or memo, a
+/// [`remote`](crate::remote) loader, or a plain `Vec` or array for items that do
+/// not change.
+///
+/// ```
+/// use sagui_widgets::list;
+/// let view = list(["Ada", "Grace"], |name| *name).label(|name| name);
+/// ```
 pub trait IntoSource<T: 'static> {
     #[doc(hidden)]
     fn into_source(self) -> Source<T>;
@@ -67,3 +73,16 @@ macro_rules! local_source {
     )+};
 }
 local_source!(RwSignal, ReadSignal, Memo);
+
+/// Items that do not change: a signal is made to hold them.
+impl<T: 'static> IntoSource<T> for Vec<T> {
+    fn into_source(self) -> Source<T> {
+        signal(self).into_source()
+    }
+}
+
+impl<T: 'static, const N: usize> IntoSource<T> for [T; N] {
+    fn into_source(self) -> Source<T> {
+        Vec::from(self).into_source()
+    }
+}

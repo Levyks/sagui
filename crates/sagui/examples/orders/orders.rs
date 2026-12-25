@@ -204,6 +204,7 @@ fn orders_table(state: State) -> Table<Order, u32> {
         .state(state.table)
         .selection(state.selection)
         .format_label(|o| format!("Order {}", o.id))
+        .accessible_label("Orders")
         .on_activate(move |id| state.open(id))
         .row_menu(move |o: &Order| {
             let (id, order) = (o.id, o.clone());

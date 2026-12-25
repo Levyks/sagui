@@ -1,6 +1,7 @@
 //! [`line_chart`]: one or several series over time, with axes and a tooltip.
 
 use crate::{
+    legend::{FNS, Legend, LegendFns},
     palette::series_color,
     scale::{Axis, Runs, extent, reduce, time_label, time_ticks},
     strings::{Strings, strings},
@@ -36,6 +37,8 @@ pub fn line_chart(times: impl IntoReactive<Vec<f64>>) -> LineChart {
         area: false,
         offset: 0.,
         format: None,
+        legend: None,
+        legend_values: false,
     }
 }
 
@@ -46,6 +49,8 @@ pub struct LineChart {
     area: bool,
     offset: f64,
     format: Option<Format>,
+    legend: Option<LegendFns>,
+    legend_values: bool,
 }
 
 struct SeriesSource {
@@ -91,6 +96,34 @@ impl LineChart {
         self
     }
 
+    /// Names the series, each with its colour, above the plot at the end side.
+    /// The names wrap in a narrow chart and take their room from the plot.
+    ///
+    /// ```
+    /// use sagui::prelude::*;
+    /// let view = sagui_charts::line_chart(vec![0.0, 60.0])
+    ///     .series("Inbound", vec![2.0, 3.0])
+    ///     .legend();
+    /// ```
+    pub fn legend(mut self) -> Self {
+        self.legend = Some(FNS);
+        self
+    }
+
+    /// Like [`legend`](Self::legend), with the latest value after each name,
+    /// written as [`format_value`](Self::format_value) says.
+    ///
+    /// ```
+    /// use sagui::prelude::*;
+    /// let view = sagui_charts::line_chart(vec![0.0, 60.0])
+    ///     .series("Inbound", vec![2.0, 3.0])
+    ///     .legend_values();
+    /// ```
+    pub fn legend_values(mut self) -> Self {
+        self.legend_values = true;
+        self.legend()
+    }
+
     /// Writes a value in the tooltip and for screen readers, such as with its
     /// unit. Default: at most two decimals, in the locale's form.
     pub fn format_value(mut self, format: impl Fn(f64) -> String + 'static) -> Self {
@@ -118,6 +151,8 @@ impl View for LineChart {
                 area: self.area,
                 offset: self.offset,
                 format: self.format,
+                legend: self.legend.map(|fns| (fns, Legend::default())),
+                legend_values: self.legend_values,
                 strings: strings("en"),
                 formats,
                 axis: Axis::new(None, false, 4.),
@@ -150,6 +185,8 @@ struct Chart {
     area: bool,
     offset: f64,
     format: Option<Format>,
+    legend: Option<(LegendFns, Legend)>,
+    legend_values: bool,
     strings: &'static Strings,
     formats: LocaleFormats,
     axis: Axis,
@@ -183,9 +220,14 @@ impl Chart {
         }
     }
 
+    /// How far below the top the plot and the tooltip begin.
+    fn top(&self) -> f64 {
+        TOP + self.legend.as_ref().map_or(0., |(_, l)| l.height)
+    }
+
     fn plot(&self, bounds: Rect) -> Rect {
         let x0 = bounds.x0 + self.gutter;
-        let y0 = bounds.y0 + TOP;
+        let y0 = bounds.y0 + self.top();
         Rect::new(
             x0,
             y0,
@@ -331,7 +373,7 @@ impl Chart {
         } else {
             (x - 12. - width).max(bounds.x0 + 2.)
         };
-        let top = bounds.y0 + TOP;
+        let top = bounds.y0 + self.top();
         let rect = Rect::new(left, top, left + width, top + height);
         cx.draw_floating(rect);
         cx.draw_text(time, Point::new(left + 8., top + 6.), size, muted);
@@ -444,7 +486,7 @@ impl Widget for Chart {
         limits.constrain(Size::new(width, 200.))
     }
 
-    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, _: &[NodeId], _: Rect) {
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, _: &[NodeId], bounds: Rect) {
         let size = f64::from(cx.theme().typography.caption.size);
         let width = |text: &str| cx.measure_text(text, size);
         self.line = width("0").height.ceil();
@@ -455,6 +497,25 @@ impl Widget for Chart {
             .fold(0., f64::max)
             .ceil()
             + 8.;
+        if let Some((fns, mut legend)) = self.legend.take() {
+            let texts = self
+                .series
+                .iter()
+                .map(|series| {
+                    let latest = series.values[..series.values.len().min(self.len())]
+                        .iter()
+                        .rfind(|v| v.is_finite());
+                    match latest {
+                        Some(&value) if self.legend_values => {
+                            format!("{}  {}", series.name, self.value_text(value))
+                        }
+                        _ => series.name.clone(),
+                    }
+                })
+                .collect();
+            (fns.arrange)(&mut legend, cx, texts, bounds.width(), self.line);
+            self.legend = Some((fns, legend));
+        }
         cx.request_paint();
     }
 
@@ -465,6 +526,11 @@ impl Widget for Chart {
         let plot = self.plot(bounds);
         let dashed = StrokeStyle::dashed(1., [3., 3.]);
         let font = FontSpec::default();
+        if let Some((fns, legend)) = &self.legend {
+            let colors: Vec<_> = self.series.iter().map(|s| s.source.color).collect();
+            let origin = Point::new(bounds.x0, bounds.y0 + 2.);
+            (fns.paint)(legend, cx, origin, &colors);
+        }
         for tick in self.axis.ticks() {
             let y = self.y_of(plot, tick);
             let line = PathGeometry::new()

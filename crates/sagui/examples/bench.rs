@@ -61,6 +61,7 @@ fn build_bench_scene() -> impl View {
                     label("Virtualized list (2,000 rows)").font_size(14.0),
                     list(items, String::clone)
                         .label(|row| row)
+                        .accessible_label("Items")
                         .selected(selected)
                         .size(360.0, 380.0),
                 ))

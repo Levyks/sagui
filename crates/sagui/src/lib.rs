@@ -666,7 +666,7 @@ pub mod prelude {
         ScrollbarTokens, SliderTokens, TableTokens, TabsTokens, TextStyle, Theme, ThemeMode,
         ThemeSource, ToastTokens, ToggleTokens, Typography, WindowBackdrop,
     };
-    pub use sagui_core::timer::{Debounced, debounce};
+    pub use sagui_core::timer::{Debounced, debounce, interval};
     pub use sagui_core::tree::DragSource;
     pub use sagui_core::tree::{
         Align, Anchor, CloseReason, Dismiss, PopupFocus, PopupHandle, PopupOptions, Side,

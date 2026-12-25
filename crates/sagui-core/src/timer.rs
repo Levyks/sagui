@@ -1,6 +1,6 @@
-//! Debounced callbacks on the tree clock. Real hosts and the headless virtual
+//! Debounced and repeating callbacks on the tree clock. Real hosts and the headless virtual
 //! clock drive the same queue, and an idle tree holds no armed timer at all.
-use crate::reactive::on_cleanup;
+use crate::reactive::{ReadSignal, on_cleanup};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use web_time::Duration;
@@ -21,11 +21,24 @@ struct Timer {
     queued: Cell<bool>,
     disposed: Cell<bool>,
     callback: RefCell<Option<Callback>>,
+    /// Set for an [`interval`]: it is armed again after each run, and waits
+    /// while this says that the window is hidden.
+    repeat: Option<Option<ReadSignal<bool>>>,
 }
 
 impl Timer {
+    fn paused(&self) -> bool {
+        matches!(self.repeat, Some(Some(hidden)) if hidden.get_untracked())
+    }
+
     fn fire(&self) {
-        self.arm.set(Arm::Off);
+        // Stamped after the run, so a late one is followed by a whole delay,
+        // never by the runs that were missed.
+        self.arm.set(if self.repeat.is_some() {
+            Arm::Called
+        } else {
+            Arm::Off
+        });
         // Taken out so the callback may call, cancel or flush its own handle.
         let Some(mut callback) = self.callback.borrow_mut().take() else {
             return;
@@ -58,6 +71,7 @@ impl Timers {
         for timer in self.0.borrow().iter() {
             if let Arm::At(at) = timer.arm.get()
                 && at <= now
+                && !timer.paused()
             {
                 let after = due.partition_point(|(other, _)| *other <= at);
                 due.insert(after, (at, timer.clone()));
@@ -79,7 +93,8 @@ impl Timers {
             .borrow()
             .iter()
             .filter_map(|timer| match timer.arm.get() {
-                Arm::At(at) => Some(at),
+                // A paused one must not wake the host again and again.
+                Arm::At(at) if !timer.paused() => Some(at),
                 _ => None,
             })
             .min()
@@ -127,6 +142,7 @@ impl Debounced {
             queued: Cell::new(false),
             disposed: Cell::new(false),
             callback: RefCell::new(Some(Box::new(callback))),
+            repeat: None,
         });
         Self { timer, timers }
     }
@@ -154,13 +170,54 @@ impl Debounced {
 ///
 /// Panics outside a mounted view.
 pub fn debounce(delay: Duration, callback: impl FnMut() + 'static) -> Debounced {
-    let timers = crate::host::timers().expect("create debounce() while a view is mounted");
+    start(delay, Box::new(callback), None, "debounce")
+}
+
+/// Runs `callback` every `duration`, for as long as the view that made it is
+/// there.
+///
+/// The time is measured on the tree's clock, from the first tick after the call,
+/// so headless tests drive it with virtual time. While the window is minimised
+/// or the page hidden it does not run; seen again, it runs once if it is due,
+/// however many periods passed. A late run is followed by a whole `duration`.
+///
+/// ```
+/// use sagui_core::{reactive::signal, timer::interval};
+/// use std::time::Duration;
+///
+/// // Called while a view is being built.
+/// fn clock() {
+///     let ticks = signal(0);
+///     interval(Duration::from_secs(1), move || ticks.update(|n| *n += 1));
+/// }
+/// ```
+///
+/// # Panics
+///
+/// Panics outside a mounted view.
+pub fn interval(duration: Duration, callback: impl FnMut() + 'static) {
+    let hidden = crate::host::window_hidden();
+    // Zero would run on every tick without end.
+    let duration = duration.max(Duration::from_millis(1));
+    start(duration, Box::new(callback), Some(hidden), "interval").call();
+}
+
+fn start(
+    delay: Duration,
+    callback: Callback,
+    repeat: Option<Option<ReadSignal<bool>>>,
+    what: &str,
+) -> Debounced {
+    let Some(timers) = crate::host::timers() else {
+        panic!("create {what}() while a view is mounted");
+    };
     let timer = Rc::new(Timer {
         delay,
         arm: Cell::new(Arm::Off),
         queued: Cell::new(false),
         disposed: Cell::new(false),
-        callback: RefCell::new(Some(Box::new(callback))),
+        callback: RefCell::new(Some(callback)),
+        repeat,
     });
     let owned = Rc::downgrade(&timer);
     let registered = on_cleanup(move || {
@@ -171,6 +228,6 @@ pub fn debounce(delay: Duration, callback: impl FnMut() + 'static) -> Debounced 
             drop(callback);
         }
     });
-    assert!(registered, "create debounce() while a view is mounted");
+    assert!(registered, "create {what}() while a view is mounted");
     Debounced { timer, timers }
 }
