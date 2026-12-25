@@ -53,6 +53,26 @@ App::new().theme(move || {
 })
 ```
 
+A button that switches between light and dark starts from what is on screen. Until the user has chosen, that is what the system is set to, so ask `system_dark()`. Otherwise the first click does nothing on a dark system.
+
+```rust
+fn theme_button(mode: RwSignal<ThemeMode>) -> impl View {
+    let system = system_dark();
+    let dark = memo(move || match mode.get() {
+        ThemeMode::System => system.get(),
+        mode => mode == ThemeMode::Dark,
+    });
+    let label = move || String::from(if dark.get() { "Light" } else { "Dark" });
+    button(label).on_click(move || {
+        mode.set(if dark.get_untracked() {
+            ThemeMode::Light
+        } else {
+            ThemeMode::Dark
+        });
+    })
+}
+```
+
 | `App::theme(..)` | `ThemeMode::System` (default) | `ThemeMode::Light` / `Dark` |
 | --- | --- | --- |
 | A theme | Follows the system | That mode |
