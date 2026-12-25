@@ -169,12 +169,12 @@ mod locate {
         // A required field says so once it was visited.
         ui.input("Name").click();
         ui.button("Go").click();
-        ui.by_text("This field is required").expect_visible();
+        ui.input("Name").expect_error("required");
 
         // The check box of the row has its name too, so ask for the cell.
         ui.by_text("Ada").expect_count(2);
-        let at = ui.cell("Ada").bounds().center();
-        ui.right_click_at(at);
+        ui.row("Ada").checkbox("Ada").click();
+        ui.cell("Ada").right_click();
         ui.menu_item("Delete").click();
         assert!(rows.get_untracked().is_empty());
     }
@@ -438,6 +438,16 @@ mod selects {
             let _ui = sagui::headless::TestApp::builder().mount(|| people(signal(None)));
         }
     }
+}
+
+/// crates/sagui/docs/data-controls.md
+#[test]
+fn a_query_for_a_loader() {
+    use sagui::widgets::{Query, Sort};
+    let query = Query::default()
+        .text("ad")
+        .sort(Sort::new("name").descending());
+    assert_eq!((query.text.as_str(), query.limit), ("ad", 50));
 }
 
 /// crates/sagui/docs/data-controls.md

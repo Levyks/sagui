@@ -247,6 +247,8 @@ fn people(value: Signal<Option<String>>) -> impl View {
 }
 ```
 
+A test calls a loader with a `Query` of its own: `Query::default()` is the first page of 50 rows, and `.text("ad").sort(Sort::new("name").descending())` changes it.
+
 With an async runtime, spawn on its handle instead. The reply is `Send`, and [this example](../examples/select_async.rs) does it with tokio:
 
 ```rust,ignore
