@@ -659,7 +659,7 @@ impl TreeWidget {
             return;
         }
         let range = modifiers.contains(Modifiers::SHIFT);
-        let toggle = modifiers.contains(Modifiers::CTRL);
+        let toggle = modifiers.intersects(Modifiers::CTRL | Modifiers::META);
         let from = self.anchor.and_then(|k| self.row_position(k));
         let keys = from
             .filter(|_| range && self.items.is_multiple())

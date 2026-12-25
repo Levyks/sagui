@@ -205,7 +205,9 @@ impl Plugin for Configure {
                 let column = table.core.header_cursor?;
                 let at = table.core.shown.iter().position(|&c| c == column)?;
                 match key {
-                    Key::Left | Key::Right if modifiers.intersects(Modifiers::CTRL) => {
+                    Key::Left | Key::Right
+                        if modifiers.intersects(Modifiers::CTRL | Modifiers::META) =>
+                    {
                         if Self::movable(table, column) && table.core.specs[column].movable {
                             let place = if key == Key::Left {
                                 at.saturating_sub(1)
