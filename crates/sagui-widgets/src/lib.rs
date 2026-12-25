@@ -371,6 +371,7 @@ mod virtual_rows;
 pub use virtual_list::{VirtualGrid, VirtualItems, VirtualList, virtual_grid, virtual_list};
 mod code_box;
 mod code_indent;
+mod code_marks;
 pub mod managed_dialogs;
 mod markup_link;
 pub mod menu;
@@ -520,6 +521,7 @@ pub mod search {
     pub use crate::fold::{fold, matches_words};
 }
 pub use code_box::{CodeBox, IntoCode, code_box};
+pub use code_marks::{CodeMark, MarkTone};
 pub use text_handle::{TextHandle, text_handle};
 
 use sagui_core::{id::NodeId, tree::UiTree};

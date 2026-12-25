@@ -1,9 +1,10 @@
 //! The multi-line text engine shared by [`multi_line_text_box`](crate::multi_line_text_box)
 //! and [`code_box`](crate::code_box): caret, selection, undo, scrolling and layout.
 //!
-//! What only code has (highlighting and line numbers) comes in through [`CodeLayer`], so
-//! that a plain text box does not link it.
+//! What only code has (highlighting, line numbers and marks) comes in through
+//! [`CodeLayer`], so that a plain text box does not link it.
 
+use crate::code_marks::{MarkRow, MarkSlot, MarkText};
 use crate::edit_command::{EditCommand, Motion, command_for};
 use crate::label::{IntoTextSource, TextSource};
 use crate::scroll::{Scrollbar, ScrollbarOutcome};
@@ -67,7 +68,14 @@ pub(crate) trait CodeLayer {
     fn localize(&mut self, localization: &Localization);
     #[cfg(feature = "a11y")]
     fn describe(&self, node: &mut sagui_core::accesskit::Node);
+    /// Paints the box instead of the frame of a field, while it is read-only.
+    fn frame(&self) -> Option<FramePaint>;
+    fn marks(&self) -> Option<&MarkSlot>;
+    fn marks_mut(&mut self) -> Option<&mut MarkSlot>;
 }
+
+/// The bounds and state of a box, painted in its own way.
+pub(crate) type FramePaint = fn(&mut PaintCx<'_>, Rect, NodeFlags, &InputRestyle);
 
 /// The code layer as it is handed to [`Area::build`], behind a thin pointer.
 ///
@@ -451,6 +459,9 @@ impl TextAreaWidget {
     fn rebuild_lines(&mut self, measure: &dyn Fn(&str, &FontSpec) -> Size) {
         let all = self.stale;
         let damage = self.buf.take_damage();
+        if let Some(marks) = self.code.as_mut().and_then(|code| code.marks_mut()) {
+            marks.0.follow(damage, &self.buf.cached_text);
+        }
         if !all && damage.is_none() {
             return;
         }
@@ -683,6 +694,32 @@ impl TextAreaWidget {
         }
     }
 
+    fn line_bytes(&self, line: usize) -> std::ops::Range<usize> {
+        self.layout.bytes_of(line, self.buf.cached_text.len())
+    }
+
+    /// The tooltips of the marks: `true` if the event was only for them.
+    fn marks_event(&mut self, cx: &mut Cx<'_>, event: &Event, bounds: Rect) -> bool {
+        let gutter = bounds.x0 + self.gutter_w();
+        let origin = Point::new(
+            self.text_left(bounds) - self.scroll_x,
+            bounds.y0 + self.padding.y0 - self.scroll_y,
+        );
+        let Some(marks) = self.code.as_mut().and_then(|code| code.marks_mut()) else {
+            return false;
+        };
+        let text = MarkText {
+            layout: &self.layout,
+            len: self.buf.cached_text.len(),
+            bounds,
+            gutter,
+            origin,
+            line_height: self.line_height,
+            dragging: self.buf.is_dragging(),
+        };
+        marks.0.event(cx, event, &text)
+    }
+
     /// Caret moved without editing: reveal it and repaint.
     fn after_move(&mut self, cx: &mut Cx<'_>, bounds: Rect) {
         self.scroll_caret_into_view(bounds);
@@ -810,12 +847,25 @@ impl TextAreaWidget {
         let theme = *cx.theme();
         let base_y = bounds.y0 + self.padding.y0 - self.scroll_y;
         let sel = self.buf.selection_chars().filter(|_| focused);
+        let marks = self.code.as_deref().and_then(|code| code.marks());
         for r in self.visible_rows(bounds) {
             let row = self.layout.rows[r];
             let line = &self.layout.lines[row.line];
             let y = base_y + r as f64 * self.line_height;
             // x of column `c` of this row.
             let ox = self.text_left(bounds) - self.scroll_x - line.xs[row.start];
+
+            let marked = marks.map(|_| MarkRow {
+                line,
+                row,
+                bytes: self.line_bytes(row.line),
+                last_of_line: self.is_last_row_of_line(r),
+                origin: Point::new(ox, y),
+                height: self.line_height,
+            });
+            if let (Some(marks), Some(marked)) = (marks, &marked) {
+                marks.0.paint_row(cx, marked, true);
+            }
 
             if let Some((s0, s1)) = sel {
                 let hi0 = s0.max(line.start + row.start);
@@ -886,6 +936,9 @@ impl TextAreaWidget {
                     self.draw_run(cx, line, a..b, Point::new(ox, y), font, ink);
                 }
             }
+            if let (Some(marks), Some(marked)) = (marks, &marked) {
+                marks.0.paint_row(cx, marked, false);
+            }
         }
 
         if focused && !self.read_only && !self.layout.rows.is_empty() {
@@ -902,6 +955,9 @@ impl TextAreaWidget {
     ) -> Propagation {
         let font_size = self.font_size;
         self.ensure_layout(&|s, f| cx.measure_text_styled(s, font_size, f), bounds);
+        if self.marks_event(cx, event, bounds) {
+            return Propagation::Stop;
+        }
         if self.handle_scrollbars(cx, event, bounds) {
             return Propagation::Stop;
         }
@@ -1073,6 +1129,11 @@ impl Widget for TextAreaWidget {
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         let caret = self.buf.caret;
         let (mut changed, mut deps) = self.buf.update_reactive();
+        if std::mem::take(&mut self.buf.written)
+            && let Some(marks) = self.code.as_mut().and_then(|code| code.marks_mut())
+        {
+            marks.0.replaced();
+        }
         if changed {
             self.upstream = false;
             self.goal_x = None;
@@ -1134,6 +1195,11 @@ impl Widget for TextAreaWidget {
             self.scroll_to = effect.scroll;
         }
         (changed, deps)
+    }
+
+    fn has_pending_change(&self) -> bool {
+        let marks = self.code.as_deref().and_then(|code| code.marks());
+        marks.is_some_and(|marks| marks.0.has_pending())
     }
 
     fn measure(
@@ -1219,19 +1285,25 @@ impl Widget for TextAreaWidget {
         let font = self.font();
         let invalid = self.invalid.get();
         let (read_only, restyle) = (self.read_only, &self.restyle);
-        crate::chrome::field_with(
-            cx,
-            bounds,
-            state,
-            invalid,
-            read_only,
-            restyle,
-            |cx, style| {
-                if let Some(code) = self.code.as_deref().filter(|_| self.line_numbers) {
-                    code.paint_gutter(cx, bounds, gutter_w, style);
-                }
-            },
-        );
+        let quiet = self.code.as_deref().and_then(|code| code.frame());
+        match quiet.filter(|_| read_only && !invalid) {
+            Some(frame) => frame(cx, bounds, state, restyle),
+            None => {
+                crate::chrome::field_with(
+                    cx,
+                    bounds,
+                    state,
+                    invalid,
+                    read_only,
+                    restyle,
+                    |cx, style| {
+                        if let Some(code) = self.code.as_deref().filter(|_| self.line_numbers) {
+                            code.paint_gutter(cx, bounds, gutter_w, style);
+                        }
+                    },
+                );
+            }
+        }
 
         // Content rect: bounds minus padding (rows never paint over the border/padding).
         let content = Rect::new(
@@ -1261,6 +1333,15 @@ impl Widget for TextAreaWidget {
                     }
                     let at = Point::new(bounds.x0 + self.padding.x0 * 0.5, y);
                     code.paint_number(cx, row.line, at, self.font_size);
+                    if let Some(marks) = code.marks() {
+                        // In the room right of the numbers.
+                        let x = bounds.x0 + gutter_w - self.padding.x0 * 0.6;
+                        let center = Point::new(x, y + self.line_height * 0.5);
+                        let size = (self.padding.x0 * 0.7).min(self.line_height * 0.4);
+                        marks
+                            .0
+                            .paint_sign(cx, self.line_bytes(row.line), center, size);
+                    }
                 }
             });
         }
@@ -1408,6 +1489,18 @@ impl Widget for TextAreaWidget {
                 && !self.disabled
             {
                 code.describe(&mut node);
+            }
+        }
+        if let Some(marks) = self.code.as_deref().and_then(|code| code.marks())
+            && !self.layout.lines.is_empty()
+        {
+            let line = self.line_bytes(self.line_of(self.buf.caret));
+            if let Some(mut said) = marks.0.describe(line) {
+                if let Some(hint) = node.description() {
+                    said.push('\n');
+                    said.push_str(hint);
+                }
+                node.set_description(said);
             }
         }
         Some(node)

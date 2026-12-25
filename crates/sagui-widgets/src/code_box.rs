@@ -1,8 +1,9 @@
 //! [`CodeBox`]: snippets, JSON, XML and other code, with highlighting and line numbers.
 
 use crate::code_indent::{Keys, Style};
+use crate::code_marks::{CodeMark, MarkSlot};
 use crate::syntax::{Language, LineState, PLAIN, Token, TokenKind, token_color};
-use crate::text_area::{Area, CodeLayer, CodeSlot, area_methods};
+use crate::text_area::{Area, CodeLayer, CodeSlot, FramePaint, area_methods};
 use crate::text_edit::{EditPolicy, Outcome, TextBuffer};
 use crate::text_lines::Span;
 use sagui_core::color::Color;
@@ -16,13 +17,17 @@ use sagui_core::reactive::{
 };
 use sagui_core::render::PaintCx;
 use sagui_core::style::{FontFamily, FontSpec, FontWeight, Theme};
-use sagui_core::tree::{UiTree, View};
+use sagui_core::tree::{NodeFlags, UiTree, View};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 /// What a [`code_box`] is made from: its text, and whether it can be written.
 #[doc(hidden)]
 pub struct CodeText {
     text: Binding<String>,
     shown: bool,
+    /// For a shown text: where `"\r\n"` was made into `"\n"`, for the marks.
+    returns: Option<Rc<RefCell<Vec<usize>>>>,
 }
 
 impl CodeText {
@@ -30,13 +35,15 @@ impl CodeText {
         Self {
             text: text.bind(),
             shown: false,
+            returns: None,
         }
     }
 
-    fn shown(get: impl Fn() -> String + 'static) -> Self {
+    fn shown(get: impl Fn() -> String + 'static, returns: Rc<RefCell<Vec<usize>>>) -> Self {
         Self {
             text: Binding::new(get, |_| {}),
             shown: true,
+            returns: Some(returns),
         }
     }
 }
@@ -79,8 +86,11 @@ macro_rules! into_code {
 
 /// Shown text is laid out as the viewer of a file would: no empty line after the last
 /// line break, and Windows line breaks are line breaks.
-fn tidy(mut text: String) -> String {
+fn tidy(mut text: String, returns: &RefCell<Vec<usize>>) -> String {
+    returns.borrow_mut().clear();
     if text.contains('\r') {
+        let found = text.match_indices("\r\n").map(|(at, _)| at);
+        returns.borrow_mut().extend(found);
         text = text.replace("\r\n", "\n");
     }
     if text.ends_with('\n') {
@@ -91,8 +101,17 @@ fn tidy(mut text: String) -> String {
 
 /// A text computed from signals: computed again only when one of them changes.
 fn computed(get: impl Fn() -> String + 'static) -> CodeText {
-    let text = Memo::new(move || tidy(get()));
-    CodeText::shown(move || text.get())
+    let returns = Rc::new(RefCell::new(Vec::new()));
+    let found = returns.clone();
+    let text = Memo::new(move || tidy(get(), &found));
+    CodeText::shown(move || text.get(), returns)
+}
+
+/// A text that never changes.
+fn fixed(text: String) -> CodeText {
+    let returns = Rc::default();
+    let text = tidy(text, &returns);
+    CodeText::shown(move || text.clone(), returns)
 }
 
 into_code! {
@@ -101,14 +120,8 @@ into_code! {
     [S: 'static] SignalSlice<S, String> => CodeText::editable;
     [] ValidatedSignal<String> => CodeText::editable;
     [] &ValidatedSignal<String> => CodeText::editable;
-    [] &str => |text| {
-        let text = tidy(text.to_owned());
-        CodeText::shown(move || text.clone())
-    };
-    [] String => |text| {
-        let text = tidy(text);
-        CodeText::shown(move || text.clone())
-    };
+    [] &str => |text| fixed(text.to_owned());
+    [] String => fixed;
     [] Memo<String> => |text| computed(move || text.get());
     [] ReadSignal<String> => |text| computed(move || text.get());
     [F: Fn() -> String + 'static] F => |get| computed(get);
@@ -154,10 +167,13 @@ pub fn code_box(text: impl IntoCode) -> CodeBox {
         code: Code {
             language_prop: ReactiveProp::Static(PLAIN),
             language: PLAIN,
+            frame: None,
+            ranges: None,
+            returns: text.returns,
             numbers_prop: ReactiveProp::Static(true),
             numbers: false,
-            marks_prop: None,
-            marks: None,
+            overlay_prop: None,
+            overlay: None,
             indents_prop: ReactiveProp::Static(true),
             indents: true,
             keys: Default::default(),
@@ -188,7 +204,47 @@ impl CodeBox {
 
     /// Also colours `{{name}}` template variables, in any language.
     pub fn highlight_placeholders(mut self, enabled: impl IntoReactive<bool>) -> Self {
-        self.code.marks_prop = Some((enabled.into_reactive(), mark_placeholders));
+        self.code.overlay_prop = Some((enabled.into_reactive(), mark_placeholders));
+        self
+    }
+
+    /// Marks ranges of the text, such as the errors a check found. Each mark underlines
+    /// its range or puts a background behind it, shows a sign beside the line number
+    /// and may have a tooltip, which screen readers hear on the line of the caret.
+    ///
+    /// The ranges are bytes of the text as the application has it. While the user types,
+    /// the marks move with their text, until the application gives a list that differs
+    /// or writes the text itself. A range that does not fit the text is cut to it.
+    ///
+    /// ```
+    /// use sagui_core::reactive::signal;
+    /// use sagui_widgets::{CodeMark, MarkTone, code_box};
+    /// let source = signal(String::from("{\"on\": ture}"));
+    /// let view = code_box(source).marks(move || {
+    ///     let found = source.with(|text| text.find("ture"));
+    ///     found
+    ///         .map(|at| CodeMark::new(at..at + 4, MarkTone::Error).tooltip("Unknown word"))
+    ///         .into_iter()
+    ///         .collect::<Vec<_>>()
+    /// });
+    /// ```
+    pub fn marks(mut self, marks: impl IntoReactive<Vec<CodeMark>>) -> Self {
+        let source = marks.into_reactive();
+        let returns = self.code.returns.clone();
+        self.code.ranges = Some(crate::code_marks::layer(source, returns));
+        self
+    }
+
+    /// A quiet look for a box that is only shown, such as a payload inside a card: a
+    /// soft tint with no border, and no strip behind the line numbers. A box that can
+    /// be typed in keeps its frame.
+    ///
+    /// ```
+    /// use sagui_widgets::code_box;
+    /// let view = code_box("{\"id\": 7}").quiet().rows(1, 8);
+    /// ```
+    pub fn quiet(mut self) -> Self {
+        self.code.frame = Some(quiet_frame);
         self
     }
 
@@ -231,6 +287,9 @@ impl CodeBox {
 impl View for CodeBox {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
+        if let Some(marks) = &mut self.code.ranges {
+            marks.0.mount();
+        }
         let code = Box::new(CodeSlot(Box::new(self.code)));
         let id = self.area.build(tree, self.options, Some(code));
         modifiers.apply(tree, id)
@@ -245,8 +304,11 @@ struct Code {
     language: Language,
     numbers_prop: ReactiveProp<bool>,
     numbers: bool,
-    marks_prop: Option<(ReactiveProp<bool>, Overlay)>,
-    marks: Option<Overlay>,
+    overlay_prop: Option<(ReactiveProp<bool>, Overlay)>,
+    overlay: Option<Overlay>,
+    frame: Option<FramePaint>,
+    ranges: Option<Box<MarkSlot>>,
+    returns: Option<Rc<RefCell<Vec<usize>>>>,
     indents_prop: ReactiveProp<bool>,
     indents: bool,
     keys: Keys,
@@ -257,14 +319,27 @@ struct Code {
 impl CodeLayer for Code {
     fn update(&mut self) -> (bool, bool) {
         let mut relines = self.language_prop.update(&mut self.language);
-        if let Some((prop, overlay)) = &self.marks_prop {
+        if let Some((prop, overlay)) = &self.overlay_prop {
             let next = prop.eval().then_some(*overlay);
-            relines |= next.is_some() != self.marks.is_some();
-            self.marks = next;
+            relines |= next.is_some() != self.overlay.is_some();
+            self.overlay = next;
         }
         let numbers = self.numbers_prop.update(&mut self.numbers);
         let indents = self.indents_prop.update(&mut self.indents);
-        (relines, relines || numbers || indents)
+        let marks = self.ranges.as_mut().is_some_and(|m| m.0.update());
+        (relines, relines || numbers || indents || marks)
+    }
+
+    fn frame(&self) -> Option<FramePaint> {
+        self.frame
+    }
+
+    fn marks(&self) -> Option<&MarkSlot> {
+        self.ranges.as_deref()
+    }
+
+    fn marks_mut(&mut self) -> Option<&mut MarkSlot> {
+        self.ranges.as_deref_mut()
     }
 
     fn preview_key(&mut self, key: Key, modifiers: Modifiers, editable: bool) -> bool {
@@ -300,6 +375,9 @@ impl CodeLayer for Code {
         localization
             .message(Message::CodeBoxLeave)
             .clone_into(&mut self.leave_hint);
+        if let Some(marks) = &mut self.ranges {
+            marks.0.localize(localization);
+        }
     }
 
     #[cfg(feature = "a11y")]
@@ -312,7 +390,7 @@ impl CodeLayer for Code {
     fn highlight(&self, line: &str, state: &mut LineState) -> Vec<Span> {
         let mut tokens = Vec::new();
         *state = self.language.highlight(line, *state, &mut tokens);
-        if let Some(overlay) = self.marks {
+        if let Some(overlay) = self.overlay {
             overlay(line, &mut tokens);
         }
         spans(line, tokens)
@@ -360,6 +438,36 @@ impl CodeLayer for Code {
             FontSpec::new(FontFamily::Monospace, FontWeight::Normal),
             color,
         );
+    }
+}
+
+/// The frame of [`CodeBox::quiet`] while the box is read-only.
+fn quiet_frame(
+    cx: &mut PaintCx<'_>,
+    bounds: Rect,
+    state: NodeFlags,
+    restyle: &crate::textbox::InputRestyle,
+) {
+    let theme = cx.theme();
+    let colors = theme.colors;
+    let mut style = crate::textbox::InputStyle {
+        background: if state.contains(NodeFlags::DISABLED) {
+            colors.disabled_fill
+        } else {
+            colors.hover
+        },
+        border: Color::TRANSPARENT,
+        radius: theme.input.radius.into(),
+    };
+    if let Some(restyle) = restyle {
+        style = restyle(style, theme, state, false);
+    }
+    let shape = RoundedRect::from_rect(bounds, style.radius);
+    cx.fill_rounded_rect(shape, style.background);
+    if state.contains(NodeFlags::FOCUS_VISIBLE) {
+        cx.stroke_rounded_rect(shape, colors.focus_ring, 2.0);
+    } else if style.border.a > 0 {
+        cx.stroke_rounded_rect(shape, style.border, 1.0);
     }
 }
 

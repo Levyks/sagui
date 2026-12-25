@@ -168,11 +168,19 @@ pub enum Message {
     PageUnsupported,
     /// How the keyboard leaves a code box, where Tab indents.
     CodeBoxLeave,
+    /// The kind of a marked range of code, said by screen readers.
+    MarkError,
+    /// As [`MarkError`](Self::MarkError).
+    MarkWarning,
+    /// As [`MarkError`](Self::MarkError).
+    MarkInformation,
+    /// As [`MarkError`](Self::MarkError).
+    MarkHighlight,
 }
 
 impl Message {
     /// Every message, for a locale pack or a test that has to cover them all.
-    pub const ALL: [Self; 89] = [
+    pub const ALL: [Self; 93] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -262,6 +270,10 @@ impl Message {
         Self::OpenInBrowser,
         Self::PageUnsupported,
         Self::CodeBoxLeave,
+        Self::MarkError,
+        Self::MarkWarning,
+        Self::MarkInformation,
+        Self::MarkHighlight,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -274,6 +286,10 @@ impl Message {
             Self::OpenInBrowser => Some("Open in browser"),
             Self::PageUnsupported => Some("Web pages cannot be shown here"),
             Self::CodeBoxLeave => Some("Press Escape, then Tab to leave"),
+            Self::MarkError => Some("Error"),
+            Self::MarkWarning => Some("Warning"),
+            Self::MarkInformation => Some("Information"),
+            Self::MarkHighlight => Some("Highlight"),
             Self::Delete => Some("Delete"),
             Self::SelectAll => Some("Select all"),
             Self::NoItems => Some("No items"),
@@ -764,6 +780,10 @@ pub mod packs {
                 (HexColor, "Hex color"),
                 (InvalidColor, "Enter a color such as #2563EB"),
                 (ColorSwatches, "Preset colors"),
+                (MarkError, "Error"),
+                (MarkWarning, "Warning"),
+                (MarkInformation, "Information"),
+                (MarkHighlight, "Highlight"),
             ],
             None,
         )
@@ -913,6 +933,10 @@ pub mod packs {
                 (HexColor, "Cor hexadecimal"),
                 (InvalidColor, "Informe uma cor como #2563EB"),
                 (ColorSwatches, "Cores predefinidas"),
+                (MarkError, "Erro"),
+                (MarkWarning, "Aviso"),
+                (MarkInformation, "Informação"),
+                (MarkHighlight, "Destaque"),
             ],
             None,
         )
@@ -1066,6 +1090,10 @@ pub mod packs {
                 (HexColor, "Color hexadecimal"),
                 (InvalidColor, "Introduce un color como #2563EB"),
                 (ColorSwatches, "Colores predefinidos"),
+                (MarkError, "Error"),
+                (MarkWarning, "Advertencia"),
+                (MarkInformation, "Información"),
+                (MarkHighlight, "Resaltado"),
             ],
             None,
         )
@@ -1201,6 +1229,10 @@ pub mod packs {
                 (HexColor, "十六进制颜色"),
                 (InvalidColor, "请输入颜色，例如 #2563EB"),
                 (ColorSwatches, "预设颜色"),
+                (MarkError, "错误"),
+                (MarkWarning, "警告"),
+                (MarkInformation, "信息"),
+                (MarkHighlight, "高亮"),
             ],
             None,
         )
@@ -1367,6 +1399,10 @@ pub mod packs {
                 (HexColor, "Hex-Farbe"),
                 (InvalidColor, "Farbe wie #2563EB eingeben"),
                 (ColorSwatches, "Vorgegebene Farben"),
+                (MarkError, "Fehler"),
+                (MarkWarning, "Warnung"),
+                (MarkInformation, "Hinweis"),
+                (MarkHighlight, "Markierung"),
             ],
             None,
         )
@@ -1518,6 +1554,10 @@ pub mod packs {
                 (HexColor, "Couleur hexadécimale"),
                 (InvalidColor, "Saisissez une couleur comme #2563EB"),
                 (ColorSwatches, "Couleurs prédéfinies"),
+                (MarkError, "Erreur"),
+                (MarkWarning, "Avertissement"),
+                (MarkInformation, "Information"),
+                (MarkHighlight, "Surlignage"),
             ],
             None,
         )
@@ -1659,6 +1699,10 @@ pub mod packs {
                 (HexColor, "16進カラー"),
                 (InvalidColor, "#2563EB のように入力してください"),
                 (ColorSwatches, "プリセットの色"),
+                (MarkError, "エラー"),
+                (MarkWarning, "警告"),
+                (MarkInformation, "情報"),
+                (MarkHighlight, "ハイライト"),
             ],
             None,
         )
