@@ -981,6 +981,18 @@ impl UiTree {
         }
     }
 
+    /// Closes the popups whose owner has just been removed, before anything in
+    /// them is brought up to date.
+    pub(super) fn close_popups_left_behind(&mut self) {
+        let gone: SmallVec<[PopupHandle; 2]> = self
+            .overlays
+            .iter()
+            .filter(|o| o.owner.is_some_and(|id| !self.nodes.contains_key(id)))
+            .map(|o| o.handle)
+            .collect();
+        self.close_overlays(&gone, CloseReason::OwnerGone);
+    }
+
     /// Dismisses any popup whose owner or anchor became detached, hidden or disabled.
     fn close_orphaned_popups(&mut self) {
         if self.overlays.is_empty() {

@@ -2138,6 +2138,24 @@ impl UiTree {
         self.needs_paint = true;
     }
 
+    /// How many [`owners`](Self::owners) `id` has, counted without listing them.
+    fn depth(&self, id: NodeId) -> usize {
+        let mut depth = 0;
+        let mut next = Some(id);
+        // A widget inside its own popup would go round for ever.
+        while let Some(node) = next.and_then(|id| self.nodes.get(id))
+            && depth <= self.nodes.len()
+        {
+            depth += 1;
+            let here = next;
+            next = node.parent.or_else(|| {
+                let popup = self.overlays.iter().find(|o| Some(o.node) == here)?;
+                popup.owner
+            });
+        }
+        depth
+    }
+
     /// `id`, its ancestors and, past the root of a popup, the widget that
     /// opened the popup and its ancestors in turn.
     fn owners(&self, id: NodeId) -> SmallVec<[NodeId; 16]> {
@@ -2367,17 +2385,40 @@ impl UiTree {
             return;
         }
 
-        let mut affected: FxHashMap<NodeId, [bool; 3]> = FxHashMap::default();
+        // One entry for each subscription, joined by node below. A hash map would
+        // hand the nodes out in an order that means nothing.
+        let mut affected: Vec<(usize, NodeId, [bool; 3])> = Vec::new();
         for signal in dirty {
             if let Some(subscribers) = self.signal_subs.get(&signal) {
                 for subscriber in subscribers {
-                    affected.entry(subscriber.node).or_default()[subscriber.phase as usize] = true;
+                    let mut phases = [false; 3];
+                    phases[subscriber.phase as usize] = true;
+                    affected.push((0, subscriber.node, phases));
                 }
             }
         }
+        // Ancestors first, the openers of popups counted: what is about to be
+        // removed is not asked to read what its going is about. A node does not
+        // move to another parent, so the order holds for the whole pass. A popup
+        // whose opener is removed during it is closed there and then.
+        if affected.len() > 1 {
+            for (depth, id, _) in &mut affected {
+                *depth = self.depth(*id);
+            }
+            affected.sort_unstable_by_key(|&(depth, id, _)| (depth, id));
+            affected.dedup_by(|next, kept| {
+                let same = kept.1 == next.1;
+                if same {
+                    for (phase, other) in kept.2.iter_mut().zip(next.2) {
+                        *phase |= other;
+                    }
+                }
+                same
+            });
+        }
 
         let mut notifications = SmallVec::<[NodeId; 4]>::new();
-        for (node_id, [props, widget, paint]) in affected {
+        for (_, node_id, [props, widget, paint]) in affected {
             if paint {
                 self.mark_node_paint_dirty(node_id);
             }
@@ -2455,6 +2496,9 @@ impl UiTree {
             }
             let (changed, new_deps, invalidation, dynamic_changed) =
                 result.unwrap_or_else(|panic| resume_unwind(panic));
+            if dynamic_changed {
+                self.close_popups_left_behind();
+            }
             let mut widget_layout_dirty = false;
             if let Some(node) = self.nodes.get_mut(node_id)
                 && (changed || dynamic_changed)
