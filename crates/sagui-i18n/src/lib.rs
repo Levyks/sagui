@@ -12,22 +12,51 @@
 //! items = { one = "{count} item", other = "{count} items" }
 //! ```
 //!
-//! ```ignore
-//! sagui_i18n::load! { en: "locales/en.toml", pt_br: "locales/pt-BR.toml" }
+//! ```
+//! use sagui::prelude::*;
 //!
-//! let t = translations();
-//! text(t.greetings.hello);            // follows the language
-//! text(t.greetings.welcome(name));    // and the signal `name`
-//! text(t.cart.items(count));          // in the right plural form
-//! toast(t.greetings.hello.get());     // as it is now
+//! sagui_i18n::load! {
+//!     en: "examples/locales/en.toml",
+//!     pt_br: "examples/locales/pt-BR.toml",
+//! }
+//!
+//! fn cart(name: RwSignal<String>, count: RwSignal<i32>) -> impl View {
+//!     let t = translations();
+//!     col![
+//!         text(t.greetings.hello),         // follows the language
+//!         text(t.greetings.welcome(name)), // and the signal
+//!         text(t.cart.items(count)),       // in the right plural form
+//!     ]
+//! }
 //! ```
 //!
-//! The language is the one of the application: `App::localization` or
-//! `App::localization_signal`. A language without a file shows the default one.
+//! The language is that of the window: `App::localization` or
+//! `App::localization_signal`. One without a file shows the default. Where a plain
+//! `String` is wanted, such as for a toast, a message gives the text as it is now.
+//!
+//! The [guide](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/translations.md)
+//! has the rest: plurals, unfinished languages, languages sagui has no pack for.
 mod argument;
 mod plural;
 
 pub use argument::{Argument, Count, Value};
+/// Reads the language files, relative to the package, and declares `translations()`.
+///
+/// ```
+/// mod texts {
+///     sagui_i18n::load! {
+///         en: "examples/locales/en.toml",
+///         pt_br: "examples/locales/pt-BR.toml",
+///     }
+/// }
+/// let t = texts::translations();
+/// assert_eq!(t.cart.items(1).get(), "1 item");
+/// assert_eq!(t.cart.items(2).get(), "2 items");
+/// ```
+///
+/// A name is a language tag with `_` for `-`. What a file lacks, has too much or gets
+/// wrong is a compile error. `fr: partial("locales/fr.toml")` may lack messages: they
+/// show the default language, and a warning lists them.
 pub use sagui_i18n_macros::load;
 
 use argument::Read;
@@ -47,6 +76,8 @@ pub mod __private {
     pub enum Message {
         Text(&'static str),
         Plural(&'static [(Form, &'static str)]),
+        /// Not translated yet: the default language has it.
+        Missing,
     }
 
     /// One message in every language, the default one first.
@@ -173,7 +204,13 @@ impl Entry {
 
     fn render(&self, language: usize, decimal: char, values: &[(&'static str, Read)]) -> String {
         let values: Vec<_> = values.iter().map(|(name, read)| (*name, read())).collect();
+        let language = match self.texts[language] {
+            Message::Missing => 0,
+            _ => language,
+        };
         let template = match &self.texts[language] {
+            // The macro lets no default language lack one.
+            Message::Missing => return String::new(),
             Message::Text(text) => text,
             Message::Plural(forms) => {
                 let count = values.iter().find(|(name, _)| *name == "count");

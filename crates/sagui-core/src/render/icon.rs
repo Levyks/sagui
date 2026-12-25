@@ -1,6 +1,6 @@
 //! Vector icons as a compact opcode stream.
 
-use super::{PaintCx, PathGeometry};
+use super::{FillRule, PaintCx, PathGeometry};
 use crate::color::{Color, StrokeLineCap, StrokeLineJoin, StrokeStyle};
 use crate::geometry::{Point, Rect, Vec2};
 
@@ -9,7 +9,7 @@ const GRID: f64 = 24.0;
 /// Stroke width in DIP of an icon drawn 16 DIP large. It scales with the size.
 const STROKE_AT_16: f64 = 1.5;
 
-/// A stroked vector icon on a 24-unit grid.
+/// A vector icon on a 24-unit grid, stroked unless its data says otherwise.
 ///
 /// The data is a stream of operations. Each starts with one byte: the low four
 /// bits are 0 move (1 point), 1 line (1 point), 2 quadratic curve (control,
@@ -18,6 +18,12 @@ const STROKE_AT_16: f64 = 1.5;
 /// point by up to half a device pixel so that straight strokes stay sharp.
 /// Set the bit on every point that shares the coordinate, or leave all clear.
 /// The points follow as `x, y` byte pairs in tenths of a unit, `0..=240`.
+///
+///
+/// Two more operations, followed by one byte and no points, change how what
+/// comes after them is painted. 5 strokes it, the byte being the width in
+/// tenths of a unit, where 20 is the normal width. 6 fills it, with the nonzero
+/// rule for 0 and the even-odd rule for 1.
 ///
 /// Data that ends early or has an unknown operation is drawn up to that point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,7 +47,7 @@ fn snap(at: f64, width: f64) -> f64 {
     if low.abs() <= high.abs() { low } else { high }
 }
 
-fn decode(data: &[u8], origin: Point, unit: f64, width: f64, scale: f64) -> PathGeometry {
+fn decode(data: &[u8], origin: Point, unit: f64, width: f64, scale: f64) -> (PathGeometry, &[u8]) {
     let mut path = PathGeometry::new();
     // No operation that adds to the path averages under two bytes.
     path.ops.reserve_exact(data.len() / 2);
@@ -93,12 +99,12 @@ fn decode(data: &[u8], origin: Point, unit: f64, width: f64, scale: f64) -> Path
         };
         off = next;
     }
-    path
+    (path, rest)
 }
 
 impl PaintCx<'_> {
-    /// Strokes `icon` in the largest square centred in `rect`, with round caps
-    /// and joins. The stroke is 1.5 DIP wide at 16 DIP and scales with the
+    /// Draws `icon` in the largest square centred in `rect`, strokes with round
+    /// caps and joins. The stroke is 1.5 DIP wide at 16 DIP and scales with the
     /// size. Straight strokes are snapped to device pixels, assuming the
     /// window's origin is on one.
     pub fn draw_icon(&mut self, icon: Icon, rect: Rect, color: Color) {
@@ -106,13 +112,46 @@ impl PaintCx<'_> {
         if !(size > 0.0 && size.is_finite()) {
             return;
         }
-        let width = STROKE_AT_16 * size / 16.0;
+        let normal = STROKE_AT_16 * size / 16.0;
         let origin = rect.center() - Vec2::new(size, size) * 0.5;
-        let path = decode(icon.data, origin, size / GRID, width, self.dpi_scale());
-        let mut style = StrokeStyle::solid(width);
-        style.cap = StrokeLineCap::Round;
-        style.join = StrokeLineJoin::Round;
-        self.stroke_path(path, color, style);
+        let mut data = icon.data;
+        // The width of a stroke, or the rule of a fill.
+        let (mut width, mut fill) = (normal, None);
+        let mut first = true;
+        loop {
+            // A fill has no width to snap: its edges go on pixel boundaries.
+            let snapped = if fill.is_some() { 0.0 } else { width };
+            let (path, rest) = decode(data, origin, size / GRID, snapped, self.dpi_scale());
+            let next = match *rest {
+                [kind @ (5 | 6), value, ref tail @ ..] => Some((kind, value, tail)),
+                _ => None,
+            };
+            // Plain data is one stroke, even when it is empty.
+            if !path.ops.is_empty() || (first && next.is_none()) {
+                if let Some(rule) = fill {
+                    self.fill_path(path.fill_rule(rule), color);
+                } else {
+                    let mut style = StrokeStyle::solid(width);
+                    style.cap = StrokeLineCap::Round;
+                    style.join = StrokeLineJoin::Round;
+                    self.stroke_path(path, color, style);
+                }
+            }
+            let Some((kind, value, tail)) = next else {
+                break;
+            };
+            if kind == 5 {
+                (width, fill) = (normal * f64::from(value) / 20.0, None);
+            } else {
+                fill = Some(if value == 0 {
+                    FillRule::NonZero
+                } else {
+                    FillRule::EvenOdd
+                });
+            }
+            data = tail;
+            first = false;
+        }
     }
 }
 
@@ -198,6 +237,31 @@ mod tests {
         assert_eq!(ops.len(), 1);
         let (ops, _) = draw(&[9, 1, 1], Rect::new(0.0, 0.0, 16.0, 16.0), 1.0);
         assert!(ops.is_empty());
+    }
+
+    #[test]
+    fn a_style_operation_changes_what_follows() {
+        const MIXED: &[u8] = &[
+            0, 0, 0, 1, 240, 0, // a stroke of the normal width
+            5, 10, 0, 0, 10, 1, 240, 10, // one half as wide
+            6, 1, 0, 0, 20, 1, 240, 20, 1, 240, 40, 4, // an even-odd fill
+        ];
+        let mut list = RenderList::new();
+        PaintCx::new(&mut list, 1.0).draw_icon(
+            Icon::from_data(MIXED),
+            Rect::new(0.0, 0.0, 16.0, 16.0),
+            Color::WHITE,
+        );
+        let [
+            RenderCommand::StrokePath { style: normal, .. },
+            RenderCommand::StrokePath { style: thin, .. },
+            RenderCommand::FillPath { path, .. },
+        ] = list.commands()
+        else {
+            panic!("{:?}", list.commands())
+        };
+        assert_eq!((normal.width, thin.width), (1.5, 0.75));
+        assert_eq!(path.fill_rule, FillRule::EvenOdd);
     }
 
     #[test]

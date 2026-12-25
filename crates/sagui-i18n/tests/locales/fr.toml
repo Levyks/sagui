@@ -1,0 +1,3 @@
+# Half done: the test uses it as a partial language.
+[greetings]
+hello = "Bonjour !"

@@ -38,6 +38,8 @@ impl GdiCanvas {
     pub fn draw_image_rgba(&mut self, _rect: RectF, _img_w: u32, _img_h: u32, _rgba: &[u8]) {}
     pub fn draw_text(&mut self, _text: &str, _x: f32, _y: f32, _font_size: f32, _color: Rgba) {}
     #[allow(clippy::too_many_arguments)]
+    pub fn set_text_spacing(&mut self, _letter: i16, _tabular: bool) {}
+
     pub fn draw_text_styled(
         &mut self,
         _text: &str,
@@ -86,6 +88,8 @@ impl GdiTextMeasurer {
     pub fn baseline(&self, _font_size: f32, _family: &str, _weight: u16) -> Option<f32> {
         None
     }
+    pub fn set_text_spacing(&self, _letter: i16, _tabular: bool) {}
+
     pub fn measure_text_styled(
         &self,
         text: &str,
@@ -95,4 +99,9 @@ impl GdiTextMeasurer {
     ) -> SizeF {
         self.measure_text(text, font_size)
     }
+}
+
+/// There is no GDI here to hand a font to.
+pub fn add_memory_font(_family: &str, _bytes: &[u8]) -> bool {
+    false
 }

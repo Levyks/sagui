@@ -17,7 +17,7 @@ use tiny_skia::{
 pub use {softbuffer, tiny_skia};
 
 pub use sagui_core::render::text_service::{
-    FontData, SwashTextMeasurer, load_bold_system_font, load_default_system_font,
+    FontData, SwashTextMeasurer, bundle_font, load_bold_system_font, load_default_system_font,
     load_monospace_system_font,
 };
 use sagui_core::render::text_service::{ITALIC_SKEW_DEGREES, color_glyph, outline_glyph};
@@ -431,7 +431,7 @@ impl SoftwareRenderer {
         let scale = self.dpi_scale as f32;
         let px_size = (font_size as f32 * scale).max(1.0);
 
-        let ascent = font.metrics(&[]).scale(px_size).ascent;
+        let ascent = font.metrics(font_data.coords()).scale(px_size).ascent;
 
         let pw = self.pixmap.width() as i32;
         let ph = self.pixmap.height() as i32;
@@ -464,6 +464,7 @@ impl SoftwareRenderer {
                     let mut scaler = self
                         .scale_cx
                         .builder(drawn.face.as_ref())
+                        .normalized_coords(drawn.face.coords())
                         .size(size_key as f32)
                         .hint(true)
                         .build();
@@ -487,7 +488,8 @@ impl SoftwareRenderer {
             if let Some(glyph) = glyph_opt {
                 let gw = glyph.width;
                 let gh = glyph.height;
-                let gx0 = (cursor_x.round() as i32).saturating_add(glyph.left);
+                let pen = cursor_x + drawn.offset * self.dpi_scale;
+                let gx0 = (pen.round() as i32).saturating_add(glyph.left);
                 let gy0 = (baseline_y.round() as i32).saturating_sub(glyph.top);
                 if gx0 >= clip_x1
                     || gy0 >= clip_y1

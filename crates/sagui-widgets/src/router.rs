@@ -60,6 +60,9 @@ fn entry<R>(route: R) -> Rc<Entry<R>> {
     Rc::new(Entry { key, route })
 }
 
+/// How many pages a history holds. Older ones are forgotten.
+const LIMIT: usize = 100;
+
 type Allow<R> = Rc<dyn Fn(Leaving<R>) -> bool>;
 
 struct Guard<R: 'static> {
@@ -283,7 +286,8 @@ impl<R: Clone + PartialEq + 'static> Router<R> {
     }
 
     /// Shows the page of the current route, built by `page`. Pages of the history
-    /// stay as they were left, up to [`RouterView::keep`] of them. Back, Alt+Left,
+    /// stay as they were left, up to [`RouterView::keep`] of them. The history
+    /// holds the last 100 pages. Back, Alt+Left,
     /// Alt+Right and the back and forward buttons of a mouse move through them.
     #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
     pub fn view<V: View>(self, page: impl Fn(R) -> V + 'static) -> RouterView<R> {
@@ -391,12 +395,9 @@ impl<R: Clone + PartialEq + 'static> Router<R> {
             }
             if !allowed {
                 // The browser has moved already: back to the page that stays.
-                if let Change::Jump { to, here: true } = &change {
+                if let Change::Jump { here: true, .. } = &change {
                     side.rolled_back.set(ticket);
-                    self.tell(RouteStep::Go {
-                        by: history.index as isize - to.index as isize,
-                        key: from.key,
-                    });
+                    self.tell(RouteStep::Go { key: from.key });
                 }
                 return;
             }
@@ -406,12 +407,15 @@ impl<R: Clone + PartialEq + 'static> Router<R> {
 
     fn apply(self, change: Change<R>) {
         let mut history = self.history();
-        let old = history.index;
         let step = match change {
             Change::Go(route) => {
                 history.entries.truncate(history.index + 1);
                 history.entries.push(entry(route));
                 history.index += 1;
+                if history.entries.len() > LIMIT {
+                    history.entries.remove(0);
+                    history.index -= 1;
+                }
                 Step::Push
             }
             Change::Replace(route) => {
@@ -430,15 +434,12 @@ impl<R: Clone + PartialEq + 'static> Router<R> {
                 if here { Step::None } else { Step::Travel }
             }
         };
-        let (index, key) = (history.index, history.current().key);
+        let key = history.current().key;
         self.state.set(history);
         match step {
             Step::Push => self.tell_trail(RouteStep::Push),
             Step::Replace => self.tell_trail(RouteStep::Replace),
-            Step::Travel => self.tell(RouteStep::Go {
-                by: index as isize - old as isize,
-                key,
-            }),
+            Step::Travel => self.tell(RouteStep::Go { key }),
             Step::None => {}
         }
     }

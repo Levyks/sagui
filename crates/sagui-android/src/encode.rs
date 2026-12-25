@@ -14,7 +14,7 @@ use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 /// Checked by the Java side when it starts.
-pub const FORMAT: i32 = 2;
+pub const FORMAT: i32 = 3;
 
 /// How much longer the content gets at most.
 const STRETCH: f64 = 0.14;

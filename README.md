@@ -100,7 +100,7 @@ fn increments() {
 | [Getting started](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/getting-started.md) | ten-minute tutorial: signals, memos, effects, keyed collections, layout rules |
 | [Migration to 0.5](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/migrating-to-0.5.md) | upgrading from 0.4: compile errors by old name and silent changes |
 | [Migration to 0.4](https://github.com/Levyks/sagui/blob/main/docs/migration-0.4.md) | breaking changes, typed styles, shared actions and worker communication |
-| [Async](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/async.md) | loading, actions, streams, tokio and how to test them |
+| [Async](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/async-work.md) | loading, actions, streams, tokio and how to test them |
 | [Forms](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/forms.md) | validation, reset, live field projections and optional derives |
 | [Theming](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/theming.md) | presets, accent, density, system light/dark, tokens and text presets |
 | [Data controls](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/data-controls.md) | typed tables, lists, selection and virtualization |
@@ -126,6 +126,7 @@ fn increments() {
 | [System services](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/system.md) | links, sharing, files, permissions and notifications on each platform |
 | [Accessibility](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/accessibility.md) | UIA/screen-reader integration — what works, what doesn't yet |
 | [Localization](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/localization.md) | live locale switching, custom catalogs, formatting rules |
+| [Translations](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/translations.md) | the texts of your application with `sagui-i18n`: typed, checked at build time, with plurals |
 | [Benchmarks](https://github.com/Levyks/sagui/blob/main/docs/benchmarks.md) | full tables + measurement methodology |
 | Documentation site | [the guides with live examples of every control](https://github.com/Levyks/sagui/tree/main/site), as it is built from this repository |
 

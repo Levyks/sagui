@@ -57,6 +57,11 @@ pub use sagui_widgets as widgets;
 #[cfg(feature = "icons")]
 pub use sagui_icons as icons;
 
+/// An [`Icon`](core::render::Icon) from an SVG file of the application, read while
+/// compiling: `sagui::icon_svg!("icons/logo.svg")`.
+#[cfg(feature = "derive")]
+pub use sagui_derive::icon_svg;
+
 #[cfg(all(feature = "winit", not(target_os = "android")))]
 pub use sagui_winit as winit;
 
@@ -247,6 +252,56 @@ pub use sagui_widgets::search;
 #[doc(hidden)]
 pub use sagui_widgets::use_text_tools;
 
+/// Fonts that an application brings with it.
+pub trait AppFontExt {
+    /// Makes the TTF or OTF file in `bytes` a face of the family `name`, which
+    /// `FontFamily::Named(name)`, [`App::ui_font`] and [`App::mono_font`] then
+    /// find in every renderer. Call it once for each file: regular, bold and
+    /// italic files given one name make one family. `name` need not be the name
+    /// inside the file.
+    ///
+    /// The font is kept until the process ends. The rendering guide says what
+    /// each renderer does with weights and variable fonts.
+    ///
+    /// ```no_run
+    /// use sagui::prelude::*;
+    ///
+    /// # fn main() {
+    /// # let (regular, bold) = (Vec::new(), Vec::new());
+    /// // Usually `include_bytes!("../fonts/Inter-Regular.ttf").to_vec()`.
+    /// let app = App::new()
+    ///     .font("Inter", regular)
+    ///     .font("Inter", bold)
+    ///     .ui_font("Inter");
+    /// # }
+    /// ```
+    fn font(self, name: impl Into<String>, bytes: impl Into<std::sync::Arc<[u8]>>) -> Self;
+}
+
+impl AppFontExt for App {
+    fn font(self, name: impl Into<String>, bytes: impl Into<std::sync::Arc<[u8]>>) -> Self {
+        let (name, bytes) = (name.into(), bytes.into());
+        // The host knows which renderers this build has.
+        #[cfg(all(feature = "winit", not(target_os = "android")))]
+        sagui_winit::register_font(&name, bytes.clone());
+        #[cfg(all(feature = "android", target_os = "android"))]
+        sagui_android::register_font(&name, &bytes);
+        // Renderers used without a host, as for headless pictures.
+        #[cfg(all(
+            feature = "sw",
+            not(all(feature = "winit", not(target_os = "android")))
+        ))]
+        sagui_sw::bundle_font(&name, bytes.clone());
+        #[cfg(all(
+            feature = "wgpu",
+            not(all(feature = "winit", not(target_os = "android")))
+        ))]
+        sagui_wgpu::bundle_font(&name, bytes.clone());
+        let _ = (name, bytes);
+        self
+    }
+}
+
 /// Convenience extension on `App` to run with the default enabled `PlatformHost`.
 #[cfg(all(feature = "winit", not(target_os = "android")))]
 pub trait AppRunExt {
@@ -339,8 +394,9 @@ pub trait AppRoutesExt {
     /// Makes the pages of `router` reachable from outside: the browser's address,
     /// Back, Forward and reload follow it, a link opens it on Android, and on the
     /// desktop it takes a path from the arguments of a start, also of a second one
-    /// with `App::single_instance`. `unknown` gives the route of a path that no
-    /// route has. See `docs/navigation.md`.
+    /// with `App::single_instance`. `unknown` gives the route of an address or a
+    /// link that no route has; on the desktop such an argument is left alone. See
+    /// `docs/navigation.md`.
     ///
     /// ```
     /// use sagui::prelude::*;
@@ -510,6 +566,7 @@ pub mod widget_prelude {
 }
 
 pub mod prelude {
+    pub use crate::AppFontExt as _;
     pub use crate::AppRoutesExt as _;
     pub use crate::ClipboardFiles;
     pub use crate::form;
@@ -653,6 +710,7 @@ pub mod prelude {
     };
     pub use sagui_widgets::{info_bar, master_detail, metric_card, status_dot};
     pub use sagui_widgets::{layers as stack, spacer};
+    pub use sagui_widgets::{nav_route, nav_routes};
     pub use sagui_widgets::{pull_to_refresh, zoomable};
 
     #[cfg(feature = "devtools")]

@@ -13,6 +13,8 @@ export const guides = [
     ['tree', 'Trees', 'Checks, filters and lazy branches.'],
     ['popups', 'Popups and dialogs', 'Menus, pickers, dialogs, command palette.'],
     ['navigation-and-feedback', 'Navigation and feedback', 'Panes, tabs, toasts, badges and empty places.'],
+    ['navigation', 'Routes', 'Pages with a history, links and addresses.'],
+    ['async-work', 'Async', 'Loading, actions and streams, with or without a runtime.'],
     ['controls', 'Menus, colour and pictures', 'Context menus, tool bars, pickers, custom paint.'],
     ['custom-widgets', 'Writing a widget', 'Measure, paint, events, focus and accessibility.'],
     ['drag-and-drop', 'Drag and drop', 'Between views, and files from outside.'],
@@ -21,6 +23,7 @@ export const guides = [
     ['system', 'System services', 'Notifications, sharing, files and folders.'],
     ['icons', 'Icons', 'The optional set, and your own.'],
     ['localization', 'Localization', 'Languages, dates and numbers.'],
+    ['translations', 'Translations', 'Your own texts in every language, checked by the compiler.'],
   ] },
   { title: 'Inspect and AI', items: [
     ['inspector', 'Inspector', 'Look into a running application.'],

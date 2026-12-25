@@ -7,8 +7,13 @@
 #[cfg(windows)]
 mod emoji;
 #[cfg(windows)]
+mod fonts;
+#[cfg(windows)]
+pub use fonts::register_font;
+#[cfg(windows)]
 mod win32 {
     use super::emoji::{EmojiRange, emoji_ranges};
+    use super::fonts::collection_of;
     use rustc_hash::FxHashMap;
     use sagui_core::color::{Brush, Color, StrokeLineCap, StrokeLineJoin, StrokeStyle};
     use sagui_core::geometry::{Point, Rect, Size};
@@ -17,6 +22,7 @@ mod win32 {
         TextMeasurer,
     };
     use sagui_core::style::{FontFamily, FontSpec, FontWeight};
+    use std::borrow::Cow;
     use std::cell::RefCell;
     use std::hash::{Hash, Hasher};
     use windows::Foundation::Numerics::Vector2 as D2D_POINT_2F;
@@ -45,11 +51,12 @@ mod win32 {
         ID2D1SolidColorBrush, ID2D1StrokeStyle,
     };
     use windows::Win32::Graphics::DirectWrite::{
-        DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_ITALIC,
-        DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL,
-        DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_HIT_TEST_METRICS, DWRITE_LINE_METRICS,
-        DWRITE_MEASURING_MODE_NATURAL, DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_NO_WRAP,
-        DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
+        DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_AXIS_TAG_WEIGHT, DWRITE_FONT_AXIS_VALUE,
+        DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, DWRITE_FONT_STRETCH_NORMAL,
+        DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
+        DWRITE_HIT_TEST_METRICS, DWRITE_LINE_METRICS, DWRITE_MEASURING_MODE_NATURAL,
+        DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory,
+        IDWriteTextFormat, IDWriteTextFormat3, IDWriteTextLayout, IDWriteTextLayout1,
     };
     use windows::Win32::Graphics::Dxgi::Common::{
         DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
@@ -85,23 +92,14 @@ mod win32 {
     ) -> Option<IDWriteTextFormat> {
         let family = HSTRING::from(family_name);
         let locale = HSTRING::from(language_tag);
-        // DirectWrite picks Bold itself when a family has no Semibold face.
-        // handles every FontWeight
-        let weight = match weight {
-            FontWeight::Normal => DWRITE_FONT_WEIGHT_NORMAL,
-            FontWeight::Semibold => DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            FontWeight::Bold => DWRITE_FONT_WEIGHT_BOLD,
-            _ => {
-                debug_assert!(false, "a new FontWeight is not handled here");
-                DWRITE_FONT_WEIGHT_NORMAL
-            }
-        };
+        // DirectWrite picks the nearest face of the family itself.
+        let own = collection_of(family_name);
         let fmt = unsafe {
             dwrite
                 .CreateTextFormat(
                     &family,
-                    None,
-                    weight,
+                    own.as_ref(),
+                    DWRITE_FONT_WEIGHT(i32::from(weight.value())),
                     // DirectWrite slants a family with no italic face.
                     if italic {
                         DWRITE_FONT_STYLE_ITALIC
@@ -116,6 +114,17 @@ mod win32 {
         };
         unsafe {
             let _ = fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            // A variable font can take a weight between its named ones, from
+            // Windows 10 1809 on.
+            if own.is_some()
+                && let Ok(fmt) = fmt.cast::<IDWriteTextFormat3>()
+            {
+                let axis = DWRITE_FONT_AXIS_VALUE {
+                    axisTag: DWRITE_FONT_AXIS_TAG_WEIGHT,
+                    value: f32::from(weight.value()),
+                };
+                let _ = fmt.SetFontAxisValues(&[axis]);
+            }
         }
         Some(fmt)
     }
@@ -128,6 +137,54 @@ mod win32 {
             startPosition: start,
             length: len,
         }
+    }
+
+    /// The family DirectWrite is asked for.
+    fn family_of<'a>(family: &'a FontFamily, default: &'a str) -> Cow<'a, str> {
+        match family {
+            FontFamily::System => Cow::Borrowed(default),
+            FontFamily::Monospace => sagui_core::fonts::mono_family()
+                .map_or(Cow::Borrowed("Consolas"), |name| {
+                    Cow::Owned(name.to_string())
+                }),
+            FontFamily::Named(name) => Cow::Borrowed(name.as_ref()),
+        }
+    }
+
+    /// Tabular digits and letter spacing, which a text format cannot say. What
+    /// is measured and what is drawn both pass through here.
+    fn style_layout(
+        dwrite: &IDWriteFactory,
+        layout: &IDWriteTextLayout,
+        font: &FontSpec,
+        size: f32,
+        units: usize,
+    ) {
+        let all = text_range(0, units as u32);
+        unsafe {
+            if font.tabular
+                && let Ok(typography) = dwrite.CreateTypography()
+            {
+                let feature = DWRITE_FONT_FEATURE {
+                    nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
+                    parameter: 1,
+                };
+                if typography.AddFontFeature(feature).is_ok() {
+                    let _ = layout.SetTypography(&typography, all);
+                }
+            }
+            if font.spacing != 0
+                && let Ok(layout) = layout.cast::<IDWriteTextLayout1>()
+            {
+                let after = font.spacing_at(f64::from(size)) as f32;
+                let _ = layout.SetCharacterSpacing(0.0, after, 0.0, all);
+            }
+        }
+    }
+
+    /// Whether drawing `font` needs a layout of its own.
+    fn needs_layout(font: &FontSpec) -> bool {
+        font.tabular || font.spacing != 0
     }
 
     /// Names the emoji font for the symbols which were asked to be emoji. What is
@@ -257,29 +314,20 @@ mod win32 {
         }
 
         fn measure_text(&self, text: &str, font_size: f64) -> Size {
-            let style = (FontWeight::Normal, false);
-            self.measure_with(text, font_size, &self.default_family, style)
+            self.measure_with(text, font_size, &self.default_family, &FontSpec::default())
         }
 
         fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
-            let family = match &font.family {
-                FontFamily::System => self.default_family.as_str(),
-                FontFamily::Monospace => "Consolas",
-                FontFamily::Named(n) => n.as_ref(),
-            };
-            self.measure_with(text, font_size, family, (font.weight, font.italic))
+            let family = family_of(&font.family, &self.default_family);
+            self.measure_with(text, font_size, &family, font)
         }
 
         fn baseline(&self, font_size: f64, font: &FontSpec) -> Option<f64> {
-            let family = match &font.family {
-                FontFamily::System => self.default_family.as_str(),
-                FontFamily::Monospace => "Consolas",
-                FontFamily::Named(n) => n.as_ref(),
-            };
+            let family = family_of(&font.family, &self.default_family);
             let dwrite = self.dwrite.as_ref()?;
             let format = create_text_format(
                 dwrite,
-                family,
+                &family,
                 font_size as f32,
                 (font.weight, font.italic),
                 &self.language_tag,
@@ -299,13 +347,8 @@ mod win32 {
     }
 
     impl D2dTextMeasurer {
-        fn measure_with(
-            &self,
-            text: &str,
-            font_size: f64,
-            family: &str,
-            style: (FontWeight, bool),
-        ) -> Size {
+        fn measure_with(&self, text: &str, font_size: f64, family: &str, font: &FontSpec) -> Size {
+            let style = (font.weight, font.italic);
             if text.is_empty() {
                 return Size::new(0.0, font_size * 1.3);
             }
@@ -342,6 +385,7 @@ mod win32 {
             let wide: Vec<u16> = text.encode_utf16().collect();
             let layout = unsafe { dwrite.CreateTextLayout(&wide, &fmt, 100_000.0, 100_000.0) };
             if let Ok(layout) = layout {
+                style_layout(dwrite, &layout, font, font_size as f32, wide.len());
                 if let Some(emoji) = emoji_ranges(text) {
                     set_emoji_fonts(&layout, &emoji);
                 }
@@ -545,7 +589,7 @@ mod win32 {
             rt: &ID2D1RenderTarget,
             brush: &ID2D1SolidColorBrush,
             (text, emoji, format): (&str, &[EmojiRange], &IDWriteTextFormat),
-            (family, size, weight): (&str, f32, FontWeight),
+            (family, size, font): (&str, f32, &FontSpec),
             origin: D2D_POINT_2F,
             color: Color,
             options: D2D1_DRAW_TEXT_OPTIONS,
@@ -556,6 +600,7 @@ mod win32 {
                 let layout = self
                     .dwrite
                     .CreateTextLayout(&wide, format, 4096.0, size * 2.0)?;
+                style_layout(&self.dwrite, &layout, font, size, wide.len());
                 set_emoji_fonts(&layout, emoji);
                 let unseen = rt.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?;
                 for range in emoji {
@@ -577,7 +622,7 @@ mod win32 {
                     )?;
                     let units = &wide[range.start as usize..][..range.len as usize];
                     let mut hasher = rustc_hash::FxHasher::default();
-                    (family, size.to_bits(), weight, scale.to_bits()).hash(&mut hasher);
+                    (family, size.to_bits(), font.weight, scale.to_bits()).hash(&mut hasher);
                     (color.r, color.g, color.b).hash(&mut hasher);
                     let key = (units.to_vec(), hasher.finish());
                     // A screen holds few different emoji, so a list will do.
@@ -1143,11 +1188,7 @@ mod win32 {
                         if text.is_empty() || color.a == 0 {
                             continue;
                         }
-                        let family = match &font.family {
-                            FontFamily::System => self.default_family.clone(),
-                            FontFamily::Monospace => "Consolas".to_owned(),
-                            FontFamily::Named(n) => n.to_string(),
-                        };
+                        let family = family_of(&font.family, &self.default_family).into_owned();
                         let style = (font.weight, font.italic);
                         let Some(fmt) = self.get_text_format(&family, *font_size as f32, style)
                         else {
@@ -1170,6 +1211,25 @@ mod win32 {
                         };
                         unsafe { brush.SetColor(&to_d2d_color(*color)) };
                         let Some(emoji) = emoji_ranges(text) else {
+                            if needs_layout(font) {
+                                let size = *font_size as f32;
+                                let layout = unsafe {
+                                    self.dwrite
+                                        .CreateTextLayout(&wide, &fmt, 4096.0, size * 2.0)
+                                };
+                                let Ok(layout) = layout else {
+                                    self.failure =
+                                        Some(FrameError::Failed("DirectWrite text layout"));
+                                    continue;
+                                };
+                                style_layout(&self.dwrite, &layout, font, size, wide.len());
+                                let at = D2D_POINT_2F {
+                                    x: layout_rect.left,
+                                    y: layout_rect.top,
+                                };
+                                unsafe { rt.DrawTextLayout(at, &layout, &brush, options) };
+                                continue;
+                            }
                             unsafe {
                                 rt.DrawText(
                                     &wide,
@@ -1190,7 +1250,7 @@ mod win32 {
                             &rt,
                             &brush,
                             (text, &emoji, &fmt),
-                            (&family, *font_size as f32, font.weight),
+                            (&family, *font_size as f32, font),
                             origin,
                             *color,
                             options,

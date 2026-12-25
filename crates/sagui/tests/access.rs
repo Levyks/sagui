@@ -483,6 +483,51 @@ fn router_accessibility() {
     assert_eq!(at.current(), 0);
 }
 
+// a sidebar over the pages of a router
+
+#[derive(Clone, PartialEq)]
+struct Place(&'static str);
+
+impl RoutePath for Place {
+    fn to_path(&self) -> String {
+        format!("/{}", self.0)
+    }
+
+    fn from_path(_: &str) -> Option<Self> {
+        None
+    }
+}
+
+fn placed(router: Router<Place>) -> TestApp {
+    mount(move || {
+        let items = vec![
+            nav_route(Place("home"), "Home"),
+            nav_route(Place("alarms"), "Alarms"),
+        ];
+        nav_routes(router, items, |page| label(page.0)).height(240.0)
+    })
+}
+
+fn nav_routes_keyboard() {
+    let at = router(Place("home"));
+    let mut ui = placed(at);
+    tab_to(&mut ui, Role::Link, "Home");
+    keys(&mut ui, &[Key::Down, Key::Enter]);
+    assert_eq!(at.current().0, "alarms");
+    ui.press_key(Key::Left, Modifiers::ALT);
+    assert_eq!(at.current().0, "home");
+    walk("routes sidebar", &mut placed(router(Place("home"))));
+}
+
+fn nav_routes_accessibility() {
+    let at = router(Place("home"));
+    let mut ui = placed(at);
+    named("routes sidebar", &ui);
+    act(&mut ui, Role::Link, "Alarms", Action::Click);
+    assert_eq!(at.current().0, "alarms");
+    assert_eq!(get(&ui, Role::Link, "Alarms").is_selected(), Some(true));
+}
+
 // what a future brings
 
 fn fetched(replies: &Replies<String>) -> TestApp {
@@ -2771,6 +2816,7 @@ table_of_controls! {
     details_keyboard, details_accessibility: "details" "detail" "detail_view";
     master_keyboard, master_accessibility: "master_detail";
     router_keyboard, router_accessibility: "router" "link";
+    nav_routes_keyboard, nav_routes_accessibility: "nav_routes" "nav_route";
     load_keyboard, load_accessibility: "load";
     task_keyboard, task_accessibility: "task";
 }

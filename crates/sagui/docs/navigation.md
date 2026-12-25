@@ -36,10 +36,79 @@ same router, so pass it on to whoever navigates.
 | `router.current()` | the route on show, which a view or memo follows |
 | `router.can_go_back()`, `router.can_go_forward()` | for buttons of your own |
 
-`go` forgets the pages that were ahead.
+`go` forgets the pages that were ahead. The history holds the last 100 pages.
 
 `link("nats-01", router, Route::Server("nats-01".into()))` is a link: it works by
 pointer and with Enter, and screen readers announce it as one.
+
+## Beside a sidebar
+
+`nav_routes` is a `navigation_view` over the pages of a router. Its items are made
+with `nav_route`, and take `icon`, `badge`, `badge_tone` and `enabled` as other
+items do, inside `nav_section` and `footer_items` too. The item of the current
+route is marked. `.covers` marks it for the routes under it as well; without it an
+item is marked for its own route only, and of the items that cover a route the
+first wins. Choosing an item goes to its route, also from a page under it. The
+result takes `header`, `footer`, `compact_width` and `display_mode`.
+
+```rust
+use sagui::prelude::*;
+
+#[derive(Clone, PartialEq)]
+enum Route {
+    Overview,
+    Servers,
+    Server(String),
+    Settings,
+    NotFound(String),
+}
+
+impl RoutePath for Route {
+    fn to_path(&self) -> String {
+        match self {
+            Route::Overview => "/".into(),
+            Route::Servers => "/servers".into(),
+            Route::Server(name) => PathParts::new(["servers", name]).to_string(),
+            Route::Settings => "/settings".into(),
+            Route::NotFound(path) => path.clone(),
+        }
+    }
+
+    fn from_path(path: &str) -> Option<Self> {
+        match PathParts::parse(path).segments()[..] {
+            [] => Some(Route::Overview),
+            ["servers"] => Some(Route::Servers),
+            ["servers", name] => Some(Route::Server(name.into())),
+            ["settings"] => Some(Route::Settings),
+            _ => None,
+        }
+    }
+}
+
+fn console(router: Router<Route>) -> impl View {
+    let items = vec![
+        nav_route(Route::Overview, "Overview"),
+        nav_route(Route::Servers, "Servers")
+            .covers(|route| matches!(route, Route::Server(_))),
+    ];
+    nav_routes(router, items, move |route| match route {
+        Route::Overview => text("All is well").boxed(),
+        Route::Servers => link("nats-01", router, Route::Server("nats-01".into())).boxed(),
+        Route::Server(name) => text(name).boxed(),
+        Route::Settings => text("Settings").boxed(),
+        Route::NotFound(path) => text(format!("Nothing at {path}")).boxed(),
+    })
+    .footer_items(vec![nav_route(Route::Settings, "Settings")])
+}
+
+fn app() -> App {
+    let router = router(Route::Overview);
+    App::new().routes(router, |path| Route::NotFound(path.into()))
+}
+```
+
+`console(router)` is the root view, and `app()` links the same router with what is
+around the application: give the router to both.
 
 ## What a page keeps
 
@@ -90,42 +159,20 @@ closing the browser tab, does not ask.
 
 ## Paths
 
-To be reached from outside, a route is written as a path and read back:
-
-```rust
-impl RoutePath for Route {
-    fn to_path(&self) -> String {
-        match self {
-            Route::Overview => "/".into(),
-            Route::Servers => "/servers".into(),
-            Route::Server(name) => PathParts::new(["servers", name]).to_string(),
-            Route::NotFound(path) => path.clone(),
-        }
-    }
-
-    fn from_path(path: &str) -> Option<Self> {
-        match PathParts::parse(path).segments()[..] {
-            [] => Some(Route::Overview),
-            ["servers"] => Some(Route::Servers),
-            ["servers", name] => Some(Route::Server(name.into())),
-            _ => None,
-        }
-    }
-}
-```
-
-Then hand the router to the application:
+To be reached from outside, a route is written as a path and read back: implement
+`RoutePath`, as in the example above, and give the router to `App::routes`:
 
 ```rust
 App::new()
     .routes(router, |path| Route::NotFound(path.into()))
-    .run(app)
+    .run(move || console(router))
 ```
 
-The function given to `routes` answers the paths that no route has. `PathParts`
-encodes and decodes segments and query parameters: `.with("tab", "2")` writes one
-and `.get("tab")` reads it. Segments that are `.` or `..` do not survive a
-browser's address. An application that does not call `routes` carries none of this.
+The function given to `routes` answers the addresses and links that no route has.
+`PathParts` encodes and decodes segments and query parameters: `.with("tab", "2")`
+writes one and `.get("tab")` reads it. Segments that are `.` or `..` do not
+survive a browser's address. An application that does not call `routes` carries
+none of this.
 
 ## In a browser
 
@@ -143,6 +190,10 @@ page, and the paths are then under it:
 ```
 
 After a reload the pages before are built again when they are returned to.
+
+The back button of a mouse closes an open dialog, menu or `page_stack` page alone,
+without the browser leaving. The browser's own Back button moves through the routes
+only: a `page_stack` page is not in its history.
 
 ## On Android
 
@@ -168,9 +219,9 @@ cannot be undone.
 
 ## On the desktop
 
-The first argument that starts with `/` is the page to start on, as in
-`meters /servers/nats-01`. An argument that names a file or folder that exists, and
-is no route, is left alone.
+The first argument that starts with `/` and is the path of a route is the page to
+start on, as in `meters /servers/nats-01`. What no route knows is left alone, such
+as the `/silent` of a Windows program.
 
 With `App::single_instance`, the path given to a second start opens in the running
 window, and the handler is told of the arguments as always.
