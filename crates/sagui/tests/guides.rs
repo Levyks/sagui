@@ -1588,7 +1588,7 @@ mod loading {
         let lines = signal(Vec::new());
         let sender = ui_dispatcher()
             .unwrap()
-            .batches(1_000, move |batch: Vec<String>| {
+            .batches(1_000, move |batch: Batch<String>| {
                 lines.update(|lines| lines.extend(batch));
             });
         let dropped = sender.dropped_signal();

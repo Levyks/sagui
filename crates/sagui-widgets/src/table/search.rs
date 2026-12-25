@@ -22,6 +22,8 @@ struct Search {
     found: Rc<RefCell<HashMap<FontSpec, HashMap<String, Found>>>>,
     weight: Rc<Cell<FontWeight>>,
     paint: Highlight,
+    /// Asks about every row again when numbers are written another way.
+    remark: Box<dyn FnMut()>,
 }
 
 pub(super) fn install<T: 'static, K: Clone + Eq + Hash + 'static>(
@@ -30,19 +32,21 @@ pub(super) fn install<T: 'static, K: Clone + Eq + Hash + 'static>(
     marks: Rc<Cell<Marks>>,
     source: ReactiveProp<String>,
 ) -> Box<dyn Plugin> {
+    let written = marks.clone();
     let finder = RefCell::new(crate::fold::Finder::default());
     engine.set_matcher(Some(Rc::new(move |item: &T, text: &str| {
-        let marks = marks.get();
+        let marks = written.get();
         let row = columns.iter().map(|c| c(item, marks));
         finder.borrow_mut().matches(text, row)
     })));
     engine.set_narrowing();
-    plugin(Keyed::clone(&engine), source)
+    plugin(Keyed::clone(&engine), marks, source)
 }
 
 /// The part that is the same for every item type.
 fn plugin<K: Clone + Eq + Hash + 'static>(
     engine: Keyed<K>,
+    marks: Rc<Cell<Marks>>,
     source: ReactiveProp<String>,
 ) -> Box<dyn Plugin> {
     let asked = signal(String::new());
@@ -99,6 +103,14 @@ fn plugin<K: Clone + Eq + Hash + 'static>(
         found,
         weight,
         paint,
+        remark: {
+            let mut was = marks.get();
+            Box::new(move || {
+                if std::mem::replace(&mut was, marks.get()) != marks.get() {
+                    engine.forget_matches();
+                }
+            })
+        },
     })
 }
 
@@ -106,6 +118,7 @@ impl Plugin for Search {
     fn sync(&mut self, table: &mut Inner) {
         // Read so that a new text lays the marks out again.
         let _ = self.asked.get();
+        (self.remark)();
         table.highlight = Some(self.paint.clone());
     }
 

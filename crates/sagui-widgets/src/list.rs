@@ -1858,6 +1858,10 @@ pub struct List<T: 'static, K: 'static> {
     separators: bool,
     collapsible: Option<MakeFold<K>>,
     search: Option<Search<T, K>>,
+    /// Only `.immutable_rows()` links the memory of matches.
+    immutable: Option<fn(&Engine<T, K>)>,
+    /// Only `.shown_into(..)` links the count.
+    shown: Option<crate::engine::ShownInto<K>>,
     checkboxes: bool,
     on_activate: Option<Activate<K>>,
     menu: Option<Setup<T, K>>,
@@ -1904,6 +1908,8 @@ pub fn list<T: 'static, K: Clone + Eq + Hash + 'static>(
     List {
         modifiers: Default::default(),
         engine: Box::new(move || Engine::new(source, key)),
+        immutable: None,
+        shown: None,
         label: None,
         view: None,
         heights: None,
@@ -1996,6 +2002,51 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// Without `selected_many` there are no boxes.
     pub fn checkboxes(mut self) -> Self {
         self.checkboxes = true;
+        self
+    }
+
+    /// The application promises that a row with the same key never changes, as
+    /// in a log. What [`filter`](Self::filter) and
+    /// [`filter_text`](Self::filter_text) said about a key is then remembered,
+    /// so a write to the items asks about new keys only, and rows that stay are
+    /// not read again. A change of a signal they read, or of the search text,
+    /// asks again.
+    ///
+    /// If the promise is broken, a row that changed keeps the answer and the
+    /// view of its old content: it may stay shown though it no longer matches,
+    /// or stay hidden though it does. Give changed content a new key. The
+    /// filter and the label must also depend on nothing but the row and
+    /// signals.
+    ///
+    /// ```
+    /// use sagui_core::reactive::signal;
+    /// use sagui_widgets::list;
+    /// let lines = signal(vec![(1u64, "started".to_owned())]);
+    /// let view = list(lines, |line| line.0)
+    ///     .label(|line| &line.1)
+    ///     .immutable_rows();
+    /// ```
+    pub fn immutable_rows(mut self) -> Self {
+        self.immutable = Some(Engine::set_immutable);
+        self
+    }
+
+    /// Writes the number of rows that [`filter`](Self::filter) and
+    /// [`filter_text`](Self::filter_text) leave to `count`, those of closed
+    /// groups included. For the total of a remote source use
+    /// [`Remote::total_into`](crate::Remote::total_into).
+    ///
+    /// ```
+    /// use sagui_core::reactive::signal;
+    /// use sagui_widgets::list;
+    /// let cities = signal(vec!["Recife".to_owned()]);
+    /// let shown = signal(0);
+    /// let view = list(cities, |city| city.clone())
+    ///     .label(|city| city)
+    ///     .shown_into(shown);
+    /// ```
+    pub fn shown_into(mut self, count: RwSignal<usize>) -> Self {
+        self.shown = Some((count, crate::engine::count_into));
         self
     }
 
@@ -2247,6 +2298,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
             engine.set_filter(self.filter);
             engine.set_disabled(self.disabled.clone());
             engine.set_group(self.group);
+            if let Some(immutable) = self.immutable {
+                immutable(&engine);
+            }
             let checks = self.checkboxes && self.many.is_some();
             let (selection, last) = match (self.many, self.selected) {
                 (Some(many), last) => (Some(many), last),
@@ -2265,6 +2319,10 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
                 .collapsible
                 .map(|make| make(Keyed::clone(&engine), data.query));
             data.engine.start();
+            // Once the search is in place: counting asks what matches.
+            if let Some((count, watch)) = self.shown {
+                watch(Keyed::clone(&engine), count);
+            }
             if let Some(view) = self.view {
                 view(&engine, &mut data, self.disabled.clone());
             }

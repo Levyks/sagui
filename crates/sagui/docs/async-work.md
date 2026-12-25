@@ -84,11 +84,11 @@ The future and its result have to be `Send` on native targets, with or without a
 
 ## Streams
 
-For many messages, such as a subscription, use `UiDispatcher::batches`. It delivers what arrived as one `Vec`, at most once per frame. Its queue has a limit; when it is full, the oldest message is dropped and counted.
+For many messages, such as a subscription, use `UiDispatcher::batches`. It delivers what arrived as one `Batch`, at most once per frame. A batch reads as a slice and iterates by value. The queue has a limit; when it is full, the oldest message is dropped, and `batch.dropped()` says how many were lost since the batch before. `sender.dropped()` and `sender.dropped_signal()` have the total.
 
 ```rust
 let lines = signal(Vec::new());
-let sender = ui_dispatcher().unwrap().batches(1_000, move |batch: Vec<String>| {
+let sender = ui_dispatcher().unwrap().batches(1_000, move |batch: Batch<String>| {
     lines.update(|lines| lines.extend(batch));
 });
 let dropped = sender.dropped_signal();

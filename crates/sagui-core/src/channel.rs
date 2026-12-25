@@ -18,6 +18,62 @@ use std::{
 /// How often [`UiDispatcher::batches`] delivers at most: once per frame at 60 Hz.
 const FRAME: Duration = Duration::from_millis(16);
 
+/// What [`UiDispatcher::batches`] delivers: the values in order, and how many
+/// were lost to a full queue since the batch before. It reads as a slice and
+/// iterates by value.
+///
+/// ```
+/// use sagui_core::channel::Batch;
+/// fn keep(lines: &mut Vec<String>, lost: &mut u64, batch: Batch<String>) {
+///     *lost += batch.dropped();
+///     lines.extend(batch);
+/// }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Batch<T> {
+    items: Vec<T>,
+    dropped: u64,
+}
+
+impl<T> Batch<T> {
+    /// How many values were dropped since the last batch: the oldest ones, when
+    /// more came than the queue holds. [`UiSender::dropped`] has the total.
+    pub fn dropped(&self) -> u64 {
+        self.dropped
+    }
+
+    /// The values alone.
+    pub fn into_vec(self) -> Vec<T> {
+        self.items
+    }
+}
+
+impl<T> std::ops::Deref for Batch<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        &self.items
+    }
+}
+
+impl<T> IntoIterator for Batch<T> {
+    type Item = T;
+    type IntoIter = std::vec::IntoIter<T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.items.into_iter()
+    }
+}
+
+impl<'a, T> IntoIterator for &'a Batch<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.items.iter()
+    }
+}
+
 type Receiver = Rc<dyn Fn()>;
 thread_local! {
     static RECEIVERS:RefCell<HashMap<usize,Receiver>>=RefCell::new(HashMap::new());
@@ -131,9 +187,9 @@ impl UiDispatcher {
         self.mailbox(None, receive)
     }
 
-    /// Delivers what was sent as one `Vec`, in order, at most once per frame. For
-    /// a stream of messages: the queue holds `capacity` of them, and when it is
-    /// full the oldest is dropped and counted, see [`UiSender::dropped`].
+    /// Delivers what was sent as one [`Batch`], in order, at most once per frame.
+    /// For a stream of messages: the queue holds `capacity` of them, and when it
+    /// is full the oldest is dropped and counted, see [`Batch::dropped`].
     ///
     /// Create it inside a mounted view. Sending answers
     /// [`SendError::Closed`] once that view is gone, which tells the producer to
@@ -141,7 +197,7 @@ impl UiDispatcher {
     ///
     /// ```ignore
     /// let lines = signal(Vec::new());
-    /// let sender = ui_dispatcher().unwrap().batches(1_000, move |batch: Vec<String>| {
+    /// let sender = ui_dispatcher().unwrap().batches(1_000, move |batch: Batch<String>| {
     ///     lines.update(|lines| lines.extend(batch));
     /// });
     /// std::thread::spawn(move || while sender.send(read_line()).is_ok() {});
@@ -153,7 +209,7 @@ impl UiDispatcher {
     pub fn batches<T: Send + 'static>(
         &self,
         capacity: usize,
-        mut receive: impl FnMut(Vec<T>) + 'static,
+        mut receive: impl FnMut(Batch<T>) + 'static,
     ) -> UiSender<T> {
         assert!(capacity > 0, "batches need positive capacity");
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -171,13 +227,20 @@ impl UiDispatcher {
         // later ones do not put the delivery off.
         let armed = Rc::new(Cell::new(false));
         let waiting = armed.clone();
+        // The part of `dropped` that earlier batches told of.
+        let mut told = 0;
         let deliver = debounce(FRAME, move || {
             waiting.set(false);
             let values: Vec<T> = std::mem::take(&mut *queue.lock().unwrap()).into();
             if !values.is_empty() {
                 batch(|| {
-                    lost.set_if_changed(dropped.load(Ordering::Relaxed));
-                    receive(values);
+                    let total = dropped.load(Ordering::Relaxed);
+                    lost.set_if_changed(total);
+                    let since = total - std::mem::replace(&mut told, total);
+                    receive(Batch {
+                        items: values,
+                        dropped: since,
+                    });
                 });
             }
         });

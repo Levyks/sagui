@@ -626,7 +626,7 @@ pub mod prelude {
         RevealFrame, RowReveal, Transition,
     };
     pub use sagui_core::app::App;
-    pub use sagui_core::channel::{SendError, UiSender};
+    pub use sagui_core::channel::{Batch, SendError, UiSender};
     pub use sagui_core::color::{
         Brush, Color, GradientStop, LinearGradient, RadialGradient, StrokeLineCap, StrokeLineJoin,
         StrokeStyle,

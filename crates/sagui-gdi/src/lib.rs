@@ -1,7 +1,7 @@
 //! Native Win32 GDI/GDI+ `sagui` renderer backend powered by `tiny-gdi`.
 //!
 //! Uses Win32 GDI+ for antialiased shapes/rounded rects and native Win32 ClearType
-//! (`DrawTextW` / `GetTextExtentPoint32W`) for text — zero software font rasterizer
+//! (`ExtTextOutW` / `GetTextExtentPoint32W`) for text — zero software font rasterizer
 //! overhead and ultra-low RAM usage on Windows.
 
 use sagui_core::color::{Brush, Color, GradientStop, StrokeLineCap, StrokeLineJoin};

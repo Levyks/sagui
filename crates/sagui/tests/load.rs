@@ -341,6 +341,7 @@ fn show_when(open: RwSignal<bool>, server: Replies<()>) -> impl View {
 #[test]
 fn batches_drop_the_oldest_and_count_them() {
     let got = signal(Vec::<Vec<u32>>::new());
+    let since = signal(Vec::new());
     let sender = Rc::new(Cell::new(None));
     let dropped = Rc::new(Cell::new(None));
     let (kept, lost) = (sender.clone(), dropped.clone());
@@ -350,9 +351,14 @@ fn batches_drop_the_oldest_and_count_them() {
             move || open.get(),
             move |&open| {
                 if open {
-                    let tx = ui_dispatcher()
-                        .expect("a dispatcher")
-                        .batches(3, move |batch: Vec<u32>| got.update(|got| got.push(batch)));
+                    let tx = ui_dispatcher().expect("a dispatcher").batches(
+                        3,
+                        move |batch: Batch<u32>| {
+                            since.update(|since| since.push(batch.dropped()));
+                            assert_eq!(batch.first(), batch.iter().min(), "a slice");
+                            got.update(|got| got.push(batch.into_vec()));
+                        },
+                    );
                     lost.set(Some(tx.dropped_signal()));
                     kept.set(Some(tx));
                 }
@@ -375,6 +381,8 @@ fn batches_drop_the_oldest_and_count_them() {
     tx.send(6).expect("open");
     ui.run_until_idle();
     assert_eq!(got.get().last(), Some(&vec![6]));
+    // Two lost before the first batch, and none since.
+    assert_eq!(since.get(), [2, 0]);
     open.set(false);
     ui.run_tasks();
     assert_eq!(tx.send(7), Err(SendError::Closed(7)));
