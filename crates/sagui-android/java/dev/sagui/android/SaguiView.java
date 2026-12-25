@@ -45,6 +45,8 @@ public final class SaguiView extends View {
     private final Runnable timer = this::sync;
     private Listener listener;
     private Magnifier magnifier;
+    /** What is told now comes from a key. */
+    private boolean byKey;
     private Keyboard keyboard;
     private long state;
     private int color;
@@ -147,6 +149,12 @@ public final class SaguiView extends View {
         sync();
     }
 
+    private void syncKey() {
+        byKey = true;
+        sync();
+        byKey = false;
+    }
+
     /** Does what the application wants after an event, a frame or a timer. */
     void sync() {
         // Talking to the keyboard can bring us here again.
@@ -172,7 +180,7 @@ public final class SaguiView extends View {
                 keyboards.hideSoftInputFromWindow(getWindowToken(), 0);
             }
         } else if (typing && keyboard != null) {
-            keyboard.refresh();
+            keyboard.refresh(byKey);
         }
         if ((state & Sagui.SHOW_KEYBOARD) != 0) {
             requestFocus();
@@ -374,7 +382,7 @@ public final class SaguiView extends View {
         boolean dead = (typed & KeyCharacterMap.COMBINING_ACCENT) != 0;
         if (dead && !command && (state & Sagui.TYPING) != 0) {
             type(accents.dead(typed & KeyCharacterMap.COMBINING_ACCENT_MASK));
-            sync();
+            syncKey();
             return true;
         }
         // Takes back an accent that waits, and nothing else.
@@ -390,7 +398,7 @@ public final class SaguiView extends View {
         } else if (!KeyEvent.isModifierKey(key)) {
             accents.forget();
         }
-        sync();
+        syncKey();
         return true;
     }
 
@@ -403,7 +411,7 @@ public final class SaguiView extends View {
         int code = Keyboard.code(event);
         if (code < 0 || event.isSystem() && key != KeyEvent.KEYCODE_MENU) return super.onKeyUp(key, event);
         Sagui.key(code, Keyboard.modifiers(event.getMetaState()), false);
-        sync();
+        syncKey();
         return true;
     }
 
