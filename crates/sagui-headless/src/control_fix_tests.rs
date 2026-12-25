@@ -289,3 +289,39 @@ fn a_lossy_colour_model_leaves_the_hex_being_typed() {
     enter(&mut ui);
     assert_eq!(hex(&mut ui), "#2060E0");
 }
+
+#[test]
+fn closing_a_dialog_closes_what_was_opened_from_it() {
+    use sagui_core::command::action;
+    use sagui_core::reactive::RwSignal;
+    use sagui_widgets::{bottom_sheet, button, command_palette, dialog, popup};
+    let outer = signal(false);
+    let inner: [RwSignal<bool>; 4] = std::array::from_fn(|_| signal(false));
+    let [child, sheet, pop, palette] = inner;
+    let mut ui = TestHarness::new(vstack((
+        button("open").on_click(move || outer.set(true)),
+        dialog(outer, move || {
+            vstack((
+                popup(pop, button("anchor"), || button("in popup")),
+                dialog(child, move || {
+                    button("close all").on_click(move || outer.set(false))
+                }),
+                bottom_sheet(sheet, move || {
+                    button("close all").on_click(move || outer.set(false))
+                }),
+                command_palette().open(palette).actions([action("Run")]),
+            ))
+        }),
+    )))
+    .with_size(500.0, 500.0);
+    for (which, open) in inner.into_iter().enumerate() {
+        outer.set(true);
+        ui.pump_frame();
+        open.set(true);
+        ui.pump_frame();
+        outer.set(false);
+        ui.pump_frame();
+        assert!(!open.get(), "number {which} stayed open");
+        assert!(!ui.has_open_popups(), "number {which}");
+    }
+}

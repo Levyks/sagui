@@ -445,6 +445,8 @@ impl Widget for Host {
         // Filled in by the view as it is built, and read when it closes.
         let session: Rc<RefCell<Option<Rc<Session>>>> = Rc::default();
         let content = Content {
+            open: open.clone(),
+            alive,
             shared: shared.clone(),
             session: session.clone(),
         };
@@ -476,6 +478,8 @@ impl Widget for Host {
 }
 
 struct Content {
+    open: Binding<bool>,
+    alive: RwSignal<()>,
     shared: Rc<Shared>,
     session: Rc<RefCell<Option<Rc<Session>>>>,
 }
@@ -490,6 +494,7 @@ fn localized(tree: &UiTree, message: Message) -> String {
 impl View for Content {
     fn build(self, tree: &mut UiTree) -> NodeId {
         tree.mount(|tree| {
+            crate::dialog::close_with_content(self.open, self.alive);
             let query = signal(String::new());
             let session = Rc::new(Session {
                 shared: self.shared,

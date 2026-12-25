@@ -208,6 +208,7 @@ impl<V: View + 'static> Widget for Host<V> {
             .focus(PopupFocus::MoveInside)
             .dismiss(Dismiss::Manual);
         let content = Content {
+            alive,
             open: self.dialog.open.clone(),
             content: self.dialog.content.clone(),
             title: self.dialog.title.clone(),
@@ -227,7 +228,20 @@ impl<V: View + 'static> Widget for Host<V> {
     fn paint(&self, _: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {}
 }
 
+/// Sets `open` back to false when the content that shows it goes, which is
+/// the only notice there is when a popup under this one closes it: the close
+/// handler runs after the views around are gone. `alive` lives and dies with
+/// the place that declared the dialog, and `open` cannot be read after it.
+pub(crate) fn close_with_content(open: Binding<bool>, alive: RwSignal<()>) {
+    reactive::on_cleanup(move || {
+        if alive.is_alive() && reactive::untracked(|| open.get()) {
+            open.set(false);
+        }
+    });
+}
+
 struct Content<V> {
+    alive: RwSignal<()>,
     open: Binding<bool>,
     content: Rc<dyn Fn() -> V>,
     title: Option<TextSource>,
@@ -248,6 +262,7 @@ impl View for Built {
 impl<V: View> View for Content<V> {
     fn build(self, tree: &mut UiTree) -> NodeId {
         tree.mount(|tree| {
+            close_with_content(self.open.clone(), self.alive);
             let outer = BUILDING.replace(true);
             let outer_offer = OFFERED.take();
             let body = (self.content)().build(tree);
