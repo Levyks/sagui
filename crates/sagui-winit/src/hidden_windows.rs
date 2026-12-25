@@ -489,8 +489,6 @@ fn hidden_native_window_lifecycle() {
     event_loop.run_app_on_demand(&mut exit_case).unwrap();
     assert!(exit_case.app.initialized);
     assert!(exit_case.app.window.is_none() && exit_case.app.renderer.is_none());
-    // What a closing console waits for.
-    assert!(win32::has_saved());
 
     let mut windowless = ShutdownCase {
         app: WinitAppHandler::new(

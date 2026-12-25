@@ -302,15 +302,12 @@ impl WinitPlatformHost {
 
 impl PlatformHost for WinitPlatformHost {
     fn run(self, config: AppConfig, build_root: Option<RootBuilder>) {
-        let id = config.identity.as_ref().and_then(|i| i.app_id.as_ref());
-        if let Some(id) = id {
+        if let Some(id) = config.identity.as_ref().and_then(|i| i.app_id.as_ref()) {
             identity::name_process(id);
         }
-        // What notifications are shown under. Windows has none without an id.
+        // What notifications are shown under.
         #[cfg(any(windows, x11))]
-        if cfg!(x11) || id.is_some() {
-            identity::keep_title(&config.title);
-        }
+        identity::keep_title(&config.title);
         let backend_chain = match self.backend {
             // Explicit selection is strict: exactly this backend, no fallback.
             Some(backend) => chosen_chain(backend, std::env::var("WGPU_BACKEND").ok().as_deref()),
@@ -1607,32 +1604,26 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         }
         // Debounced callbacks. Their writes wake the loop through the observer.
         // A long press that picks something up writes nothing, so look for it.
-        let idle = !self.tree.is_dragging();
-        let idle_secondaries: Vec<bool> = self
-            .secondary_windows
-            .iter()
-            .map(|w| !w.tree.is_dragging())
-            .collect();
         let elapsed = self.start_time.elapsed();
-        let trees = std::iter::once(&mut self.tree)
-            .chain(self.secondary_windows.iter_mut().map(|w| &mut w.tree))
-            .chain(self.tray_popups.iter_mut().map(|p| &mut p.tree));
-        for tree in trees {
+        let mut run = |tree: &mut UiTree, window: Option<&Window>| {
+            let idle = !tree.is_dragging();
             if let Some(at) = tree.tick_timers(elapsed) {
                 let at = now + at.saturating_sub(elapsed);
                 next = Some(next.map_or(at, |old| old.min(at)));
             }
-        }
-        if idle
-            && self.tree.is_dragging()
-            && let Some(w) = &self.window
-        {
-            w.request_redraw();
-        }
-        for (sec, idle) in self.secondary_windows.iter().zip(idle_secondaries) {
-            if idle && sec.tree.is_dragging() {
-                sec.window.request_redraw();
+            if idle
+                && tree.is_dragging()
+                && let Some(w) = window
+            {
+                w.request_redraw();
             }
+        };
+        run(&mut self.tree, self.window.as_deref());
+        for secondary in &mut self.secondary_windows {
+            run(&mut secondary.tree, Some(&secondary.window));
+        }
+        for popup in &mut self.tray_popups {
+            run(&mut popup.tree, Some(&popup.window));
         }
         event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
@@ -1642,8 +1633,6 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             TrayUserEvent::Shutdown => {
                 // Before the window goes.
                 self.exiting(event_loop);
-                #[cfg(windows)]
-                win32::saved();
                 self.tray_popups.clear();
                 self.secondary_windows.clear();
                 #[cfg(feature = "a11y")]
