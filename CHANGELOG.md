@@ -122,6 +122,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - Scroll views, `virtual_list` and `virtual_grid` lay their content out beside the scroll bar instead of under it. `.overlay_scrollbars(true)` is the old way.
 - `h_align` places a child across its column, `v_align` across its row, and both within a grid cell. They had no effect there. `.centered(560.)` centres a view of limited width. `for_each` and `for_each_keyed` have `.gap(..)`.
 - The menu of tabs that do not fit can close them, by the cross, a middle click or Delete.
+- In a tree with `selected_many`, Space adds or removes the row when there is no check box, Enter keeps a selection that holds the row, and Ctrl or Cmd with A selects every row on screen, as in a list.
 - What is selected or checked among children a tree got from `load_children` stays so when the items are written again. It goes when the branch leaves them or loads without it.
 - Toasts fade and slide in, and the others move over.
 - In wrapped text, a word too long for a line is split wherever it stands, without leaving an empty line after it. Lines also break after hyphens, inside paths and web addresses, and between Chinese and Japanese characters.

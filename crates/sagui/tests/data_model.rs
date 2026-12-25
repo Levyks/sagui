@@ -473,7 +473,9 @@ fn tree_run(seed: u64) {
             3 if model.cursor.is_some() => {
                 let cursor = model.cursor.unwrap();
                 ui.press_key(Key::Enter, Modifiers::empty());
-                model.choose(&rows, cursor, false, false);
+                if !model.picked.contains(&cursor) {
+                    model.choose(&rows, cursor, false, false);
+                }
             }
             4 if model.cursor.is_some() => {
                 let cursor = model.cursor.unwrap();
