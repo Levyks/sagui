@@ -146,8 +146,24 @@ impl From<accesskit_winit::Event> for TrayUserEvent {
 // services an application calls is linked into it. A program that uses
 // `sagui_core::system` without `sagui` calls these itself.
 
+thread_local! {
+    /// What the services need, until the first of them is called.
+    static SYSTEM: std::cell::Cell<Option<UiDispatcher>> = const { std::cell::Cell::new(None) };
+}
+
+/// Makes the services answer at all, and `open_url` work. The others here do it too.
+pub fn link_system() {
+    if let Some(dispatcher) = SYSTEM.take() {
+        #[cfg(not(target_arch = "wasm32"))]
+        system::install(dispatcher);
+        #[cfg(target_arch = "wasm32")]
+        web_system::install(dispatcher);
+    }
+}
+
 /// Makes `pick_files` and `save_file` work.
 pub fn link_files() {
+    link_system();
     #[cfg(not(target_arch = "wasm32"))]
     system::link_files();
     #[cfg(target_arch = "wasm32")]
@@ -156,6 +172,7 @@ pub fn link_files() {
 
 /// Makes `share` work, where there is a share sheet: in a browser.
 pub fn link_share() {
+    link_system();
     #[cfg(target_arch = "wasm32")]
     web_system::link_share();
 }
@@ -163,6 +180,7 @@ pub fn link_share() {
 /// Makes notifications and their permission work, where there are any: in a
 /// browser.
 pub fn link_notifications() {
+    link_system();
     #[cfg(target_arch = "wasm32")]
     web_system::link_notifications();
 }
@@ -451,10 +469,7 @@ impl WinitAppHandler {
         };
         tree.set_dispatcher(dispatcher.clone());
         // Before the root is built, so that views can use the system.
-        #[cfg(not(target_arch = "wasm32"))]
-        system::install(dispatcher.clone());
-        #[cfg(target_arch = "wasm32")]
-        web_system::install(dispatcher.clone());
+        SYSTEM.set(Some(dispatcher.clone()));
         tree.set_reduced_motion(
             config
                 .reduced_motion

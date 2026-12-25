@@ -99,6 +99,23 @@ pub mod system {
         sagui_winit::link_notifications();
     }
 
+    fn link_system() {
+        #[cfg(all(feature = "winit", not(target_os = "android")))]
+        sagui_winit::link_system();
+    }
+
+    /// [`sagui_core::system::open_url`].
+    pub fn open_url(url: &str) -> Result<(), SystemError> {
+        link_system();
+        sagui_core::system::open_url(url)
+    }
+
+    /// [`sagui_core::system::on_notification`].
+    pub fn on_notification(tapped: impl FnMut(u32) + 'static) -> Result<(), SystemError> {
+        link_notifications();
+        sagui_core::system::on_notification(tapped)
+    }
+
     /// [`sagui_core::system::share`].
     pub fn share(share: Share) -> Result<(), SystemError> {
         link_share();
