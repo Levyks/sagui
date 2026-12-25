@@ -155,6 +155,8 @@ pub struct PopupOptions {
     beside_own: bool,
     sheet: Option<&'static Sheet>,
     tab_into: bool,
+    /// A drag preview: what opens goes under it instead of replacing it.
+    pub(super) stays: bool,
     on_close: Option<CloseHandler>,
     on_key: Option<KeyHandler>,
 }
@@ -176,6 +178,7 @@ impl Default for PopupOptions {
             beside_own: false,
             sheet: None,
             tab_into: false,
+            stays: false,
             on_close: None,
             on_key: None,
         }
@@ -853,7 +856,7 @@ impl UiTree {
         let tooltips: SmallVec<[PopupHandle; 1]> = self
             .overlays
             .iter()
-            .filter(|o| o.is_passive())
+            .filter(|o| o.is_passive() && !o.options.stays)
             .map(|o| o.handle)
             .collect();
         self.close_overlays(&tooltips, CloseReason::Closed);
@@ -867,13 +870,15 @@ impl UiTree {
             let siblings: SmallVec<[PopupHandle; 2]> = self
                 .overlays
                 .iter()
-                .filter(|o| o.parent == parent && !o.options.modal)
+                .filter(|o| o.parent == parent && !o.options.modal && !o.options.stays)
                 .map(|o| o.handle)
                 .collect();
             self.close_overlays(&siblings, CloseReason::Closed);
         }
         // Something behind a modal popup opens behind it too.
-        let mut index = self.overlays.len();
+        let top = self.overlays.iter().position(|o| o.options.stays);
+        let top = top.unwrap_or(self.overlays.len());
+        let mut index = top;
         if !options.modal
             && let Some(floor) = modal_floor(&self.overlays)
             && owner.is_some()
@@ -887,7 +892,7 @@ impl UiTree {
             let visible = self.nodes[id].flags.contains(NodeFlags::FOCUS_VISIBLE);
             (id, visible)
         });
-        let move_inside = options.focus == PopupFocus::MoveInside && index == self.overlays.len();
+        let move_inside = options.focus == PopupFocus::MoveInside && index == top;
         self.overlays.insert(
             index,
             Overlay {

@@ -2,8 +2,12 @@
 //! gestures and what views that come and go leave behind.
 
 use super::*;
+use sagui_core::geometry::Point;
 use sagui_core::reactive::{Effect, memo, signal};
-use sagui_widgets::{button, dyn_view, for_each, label, vstack};
+use sagui_core::tree::PopupOptions;
+use sagui_widgets::{button, dialog, dyn_view, for_each, label, vstack};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 fn quiet(ui: &mut TestHarness) -> bool {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ui.pump_frame())).is_ok()
@@ -73,4 +77,55 @@ fn a_memo_and_an_effect_of_a_row_that_read_with_get_outlive_it_quietly() {
     });
     assert!(quiet(&mut ui));
     assert!(ui.drawn_texts().contains(&"Some(2)"));
+}
+
+/// A popup and a dialog that open in the middle of a drag, from a timer or from
+/// the target under it, leave the preview where it is and on top.
+#[test]
+fn what_opens_during_a_drag_leaves_the_preview() {
+    for from_target in [false, true] {
+        let ask = signal(false);
+        let ends = Rc::new(RefCell::new(Vec::new()));
+        let e = ends.clone();
+        let mut ui = TestHarness::new(vstack((
+            button("source")
+                .draggable(|| 7u32)
+                .drag_preview(|| label("ghost"))
+                .on_drag_end(move |effect| e.borrow_mut().push(effect)),
+            button("over").on_click_with(|cx| {
+                cx.popup(label("menu")).open();
+            }),
+            label("target")
+                .height(200.0)
+                .on_drop(|_: u32, _| {})
+                .on_drag_over(move |over| {
+                    if over && from_target {
+                        ask.set(true);
+                    }
+                }),
+            dialog(ask, || label("question")),
+        )));
+        let from = ui.button("source").center();
+        let opener = ui.button("over").resolve().owner;
+        ui.press_at(from);
+        let over = ui.by_text("target").center();
+        ui.move_to(Point::new(from.x + 20.0, from.y));
+        ui.move_to(over);
+        ui.pump_frame();
+        let anchor = Point::new(5.0, 250.0);
+        ui.tree
+            .show_popup(Some(opener), anchor, PopupOptions::new(), label("menu"));
+        ask.set(true);
+        ui.pump_frame();
+        ui.move_to(Point::new(over.x + 1.0, over.y));
+        ui.pump_frame();
+
+        assert!(ui.tree.is_dragging());
+        let texts = ui.drawn_texts();
+        let at = |name: &str| texts.iter().position(|t| *t == name);
+        let ghost = at("ghost").unwrap_or_else(|| panic!("no preview in {texts:?}"));
+        assert!(at("menu") < Some(ghost) && at("question") < Some(ghost));
+        ui.release_at(over);
+        assert_eq!(ends.borrow().len(), 1);
+    }
 }

@@ -377,10 +377,11 @@ impl Gesture for Session {
             PREVIEW_OFFSET
         };
         let preview = view.map(|view| {
-            let options = PopupOptions::new()
+            let mut options = PopupOptions::new()
                 .gap(0.0)
                 .focus(PopupFocus::None)
                 .dismiss(Dismiss::Manual);
+            options.stays = true;
             let handle = tree.show_popup(None, pos + offset, options, view);
             tree.theme_popup_by(handle, self.source);
             let node = tree.overlays.iter().find(|o| o.handle == handle);
