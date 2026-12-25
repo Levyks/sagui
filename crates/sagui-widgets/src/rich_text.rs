@@ -29,6 +29,7 @@ pub enum TextWrapping {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum TextTrimming {
     #[default]
     None,

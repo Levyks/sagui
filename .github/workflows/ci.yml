@@ -156,6 +156,7 @@ jobs:
           cargo check -p sagui --all-features --all-targets
           cargo check --manifest-path tests/consumer/Cargo.toml --no-default-features --features gdi
       - run: cargo test -p sagui --features headless,tray --example tray
+      - run: cargo test -p sagui --features headless,icons,devtools --example gallery
       # Against the stand-in for the engine; no web engine is started.
       - run: cargo test -p sagui-webview --features headless
       - run: cargo test -p tiny-gdi -p sagui-gdi --lib
@@ -236,4 +237,7 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo --examples
+      - name: Browser size limit
+        shell: pwsh
+        run: ./scripts/check-size.ps1 -Limits benchmarks/size-limits-wasm.json
       - run: cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo --examples --no-default-features --features sw

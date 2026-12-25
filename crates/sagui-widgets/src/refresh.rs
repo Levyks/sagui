@@ -20,6 +20,7 @@ const RADIUS: f64 = 18.0;
 
 /// Runs `refresh` when a finger pulls the content of `view` down past its start and
 /// lets go. `busy` says that loading is under way: the mark turns until it is `false`.
+/// The state comes first and the content last, as in `busy_indicator` and `popup`.
 ///
 /// `view` is usually something that scrolls, such as a list. F5 does the same where
 /// something in it has the focus, and screen readers get a button.
@@ -28,13 +29,13 @@ const RADIUS: f64 = 18.0;
 /// use sagui_core::reactive::signal;
 /// use sagui_widgets::{label, pull_to_refresh, scroll_viewer};
 /// let busy = signal(false);
-/// let view = pull_to_refresh(scroll_viewer(label("News")), busy, move || busy.set(true));
+/// let view = pull_to_refresh(busy, move || busy.set(true), scroll_viewer(label("News")));
 /// ```
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn pull_to_refresh<V: View>(
-    view: V,
     busy: impl IntoReactive<bool>,
     refresh: impl FnMut() + 'static,
+    view: V,
 ) -> PullToRefresh<V> {
     PullToRefresh {
         modifiers: Default::default(),

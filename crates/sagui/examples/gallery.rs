@@ -113,6 +113,7 @@ fn header(look: Look, search: RwSignal<bool>) -> impl View {
             Density::Compact => "Compact",
             Density::Comfortable => "Comfortable",
             Density::Touch => "Touch",
+            _ => "?",
         })
         .accessible_label("Density"),
     ]

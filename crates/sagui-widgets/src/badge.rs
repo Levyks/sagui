@@ -16,6 +16,7 @@ use std::rc::Rc;
 
 /// The colours of a [`Badge`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum BadgeTone {
     /// Grey, for a state that needs no attention. The default.
     #[default]

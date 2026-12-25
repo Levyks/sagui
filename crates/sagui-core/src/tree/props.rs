@@ -36,6 +36,7 @@ pub enum CursorType {
 /// Hint returned by [`super::Widget::reactive_invalidation`] so paint-only reactive updates
 /// skip full-tree layout passes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum ReactiveInvalidation {
     #[default]
     Layout,
@@ -139,6 +140,7 @@ struct Sources {
     max_height: Option<ReactiveProp<Option<f64>>>,
     cursor: Option<ReactiveProp<Option<CursorType>>>,
     tooltip_text: Option<ReactiveProp<Option<String>>>,
+    accessible_label: Option<ReactiveProp<Option<String>>>,
     clip_to_bounds: Option<ReactiveProp<bool>>,
 }
 
@@ -256,6 +258,7 @@ impl NodeProps {
                     | update_bound(&binding.max_height, &mut self.max_height);
                 paint_changed |= update_bound(&binding.cursor, &mut self.cursor)
                     | update_bound(&binding.tooltip_text, &mut self.tooltip_text)
+                    | update_bound(&binding.accessible_label, &mut self.accessible_label)
                     | update_bound(&binding.clip_to_bounds, &mut self.cached_clip_to_bounds);
             }
             (layout_changed, paint_changed, theme_changed)
@@ -608,11 +611,21 @@ pub trait ViewExt: View + Sized {
         AnyView(Box::new(move |tree| self.build(tree)))
     }
 
-    fn accessible_label(self, label: impl Into<String>) -> StyledView<Self> {
-        let label = label.into();
+    /// The name a screen reader says, instead of the text the view shows. A
+    /// signal or a closure is followed, so that it can change with the language.
+    fn accessible_label(self, label: impl IntoReactive<String>) -> StyledView<Self> {
+        let label = label.into_reactive();
         StyledView {
             inner: self,
-            apply: Box::new(move |p| p.accessible_label = Some(label)),
+            apply: Box::new(move |p| match label {
+                ReactiveProp::Static(label) => {
+                    p.accessible_label = Some(label);
+                    if let Some(bound) = p.bindings.0.as_deref_mut() {
+                        bound.accessible_label = None;
+                    }
+                }
+                label => p.bindings.set().accessible_label = Some(label.map(Some)),
+            }),
             node_ref: None,
         }
     }

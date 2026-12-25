@@ -86,7 +86,7 @@ To build your own catalog, pass `Localization::new` a `LocaleFormats`, your
 messages and optionally another catalog for the gaps. A key that neither has
 takes its English text if it has one, and is otherwise a `MissingMessage` error.
 
-**Most keys have an English default** (76 of 88), so that a catalog written for an
+**Most keys have an English default** (77 of 89), so that a catalog written for an
 earlier version still builds. The price is that a missing key is not an error: the
 application shows your language and English side by side. There is no call that
 lists what fell back, so compare your own list with `Message::ALL`, in a test:

@@ -106,6 +106,46 @@ pub struct CanvasRenderer {
     saved: Vec<(State, Rect)>,
     clip: Rect,
     pictures: HashMap<(usize, u32, u32), Picture>,
+    /// None for a canvas that is not on the page.
+    _listening: Option<Listening>,
+}
+
+/// Has everything drawn again when the browser hands the canvas back or a font
+/// arrives, for as long as the renderer lives.
+struct Listening {
+    canvas: HtmlCanvasElement,
+    again: Closure<dyn FnMut()>,
+}
+
+impl Listening {
+    fn to(canvas: &HtmlCanvasElement) -> Self {
+        let again = Closure::<dyn FnMut()>::new(stale);
+        let function = again.as_ref().unchecked_ref();
+        let _ = canvas.add_event_listener_with_callback("contextrestored", function);
+        if let Some(document) = web_sys::window().and_then(|w| w.document()) {
+            let _ = document
+                .fonts()
+                .add_event_listener_with_callback("loadingdone", function);
+        }
+        Self {
+            canvas: canvas.clone(),
+            again,
+        }
+    }
+}
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        let function = self.again.as_ref().unchecked_ref();
+        let _ = self
+            .canvas
+            .remove_event_listener_with_callback("contextrestored", function);
+        if let Some(document) = web_sys::window().and_then(|w| w.document()) {
+            let _ = document
+                .fonts()
+                .remove_event_listener_with_callback("loadingdone", function);
+        }
+    }
 }
 
 impl CanvasRenderer {
@@ -113,21 +153,11 @@ impl CanvasRenderer {
     /// it is called when a font arrives or the browser hands back a lost context.
     /// `None` if the canvas already has a context of another kind.
     pub fn new(canvas: HtmlCanvasElement, wake: impl Fn() + 'static) -> Option<Self> {
-        let renderer = Self::plain(canvas)?;
+        let mut renderer = Self::plain(canvas)?;
         WAKE.set(Some(Rc::new(wake)));
         // Web fonts named by the page load when first used, and lost canvases
         // come back blank. Both need everything again.
-        let again = Closure::<dyn FnMut()>::new(stale);
-        let function = again.as_ref().unchecked_ref();
-        let _ = renderer
-            .canvas
-            .add_event_listener_with_callback("contextrestored", function);
-        if let Some(document) = web_sys::window().and_then(|w| w.document()) {
-            let _ = document
-                .fonts()
-                .add_event_listener_with_callback("loadingdone", function);
-        }
-        again.forget();
+        renderer._listening = Some(Listening::to(&renderer.canvas));
         Some(renderer)
     }
 
@@ -165,6 +195,7 @@ impl CanvasRenderer {
             saved: Vec::new(),
             clip: Rect::ZERO,
             pictures: HashMap::new(),
+            _listening: None,
         })
     }
 
@@ -365,12 +396,14 @@ impl CanvasRenderer {
             c.move_to(0.0, 0.0);
         }
         for &op in &path.ops {
+            // handles every PathOp
             match op {
                 PathOp::MoveTo(p) => c.move_to(p.x, p.y),
                 PathOp::LineTo(p) => c.line_to(p.x, p.y),
                 PathOp::QuadTo(a, p) => c.quadratic_curve_to(a.x, a.y, p.x, p.y),
                 PathOp::CubicTo(a, b, p) => c.bezier_curve_to(a.x, a.y, b.x, b.y, p.x, p.y),
                 PathOp::Close => c.close_path(),
+                _ => debug_assert!(false, "a new PathOp is not handled here"),
             }
         }
     }

@@ -150,6 +150,12 @@ type LocalRead<T> = PhantomData<(Rc<()>, fn() -> T)>;
 type LocalWrite<T> = PhantomData<(Rc<()>, fn(T))>;
 
 /// A lightweight `Copy` read/write handle to a reactive value stored in the thread-local runtime.
+///
+/// # Panics
+///
+/// Reading or writing it panics once the scope that made it is gone, writing it
+/// while it is being read, and reading it inside its own update. A write panics
+/// also when the effects it starts keep writing and never settle.
 pub struct RwSignal<T: 'static> {
     id: SignalId,
     _marker: LocalRead<T>,
@@ -179,6 +185,11 @@ impl<T: 'static> std::fmt::Debug for RwSignal<T> {
 }
 
 /// A lightweight `Copy` read-only handle to a reactive value.
+///
+/// # Panics
+///
+/// Reading it panics once the scope that made the signal is gone, and inside an
+/// update of that signal.
 pub struct ReadSignal<T: 'static> {
     id: SignalId,
     _marker: LocalRead<T>,
@@ -208,6 +219,11 @@ impl<T: 'static> std::fmt::Debug for ReadSignal<T> {
 }
 
 /// A lightweight `Copy` write-only handle to a reactive value.
+///
+/// # Panics
+///
+/// Writing panics once the scope that made the signal is gone, while it is being
+/// read, and when the effects it starts never settle.
 pub struct WriteSignal<T: 'static> {
     id: SignalId,
     _marker: LocalWrite<T>,
@@ -237,6 +253,11 @@ impl<T: 'static> std::fmt::Debug for WriteSignal<T> {
 }
 
 /// A cached, derived reactive value that recomputes lazily only when its upstream dependencies change.
+///
+/// # Panics
+///
+/// Reading it panics once its scope is gone, and when memos depend on each other
+/// in a circle.
 pub struct Memo<T: 'static> {
     id: SignalId,
     _marker: LocalRead<T>,
@@ -275,6 +296,10 @@ pub struct Effect {
 impl Effect {
     /// Creates and immediately runs a reactive effect, tracking all signals read inside `f`.
     /// Whenever any tracked signal mutates, `flush_effects()` re-runs `f`.
+    ///
+    /// That happens before any view is rebuilt, so an effect made by a row or a
+    /// branch runs once more after the data behind it has gone: there, read a list
+    /// with `.get(i)`, not `[i]`.
     pub fn new(mut f: impl FnMut() + 'static) -> Self {
         let (_, deps) = track_reads(&mut f);
         Self::register(Box::new(f), deps)
@@ -538,6 +563,11 @@ pub type Signal<T> = RwSignal<T>;
 /// A value computed from signals, computed again only when one of them changes. The
 /// short form of [`Memo::new`].
 ///
+/// A memo is computed again as soon as a signal it reads changes, before any view
+/// is rebuilt. One made by a row or a branch therefore runs once more after the
+/// data behind it has gone: there, read a list with `.get(i)`, not `[i]`, and do
+/// not `unwrap` an option that the view is shown for.
+///
 /// ```
 /// use sagui_core::reactive::{memo, signal};
 /// let price = signal(3);
@@ -606,6 +636,8 @@ impl ReactiveScope {
         self.run(|| Memo::new(compute))
     }
 
+    /// [`Effect::new`] owned by this scope. It too runs before views are rebuilt:
+    /// read a list that may shrink with `.get(i)`.
     pub fn effect(&mut self, callback: impl FnMut() + 'static) -> Effect {
         self.run(|| Effect::new(callback))
     }
@@ -785,6 +817,7 @@ impl<T: 'static> WriteSignal<T> {
 
 impl<T: PartialEq + 'static> Memo<T> {
     /// Creates a cached derived signal that recomputes only when its read dependencies change.
+    /// See [`memo`] for what that means in a row of a list.
     pub fn new(mut compute: impl FnMut() -> T + 'static) -> Self {
         let (initial, deps) = track_reads(&mut compute);
         let epoch = current_epoch();
@@ -1251,6 +1284,12 @@ impl<T: 'static> IntoReactive<T> for ReactiveProp<T> {
 impl IntoReactive<String> for &str {
     fn into_reactive(self) -> ReactiveProp<String> {
         ReactiveProp::Static(self.to_string())
+    }
+}
+
+impl IntoReactive<String> for &String {
+    fn into_reactive(self) -> ReactiveProp<String> {
+        ReactiveProp::Static(self.clone())
     }
 }
 

@@ -55,6 +55,12 @@ pub struct Toasts {
     state: RwSignal<State>,
 }
 
+impl std::fmt::Debug for Toasts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Toasts").finish_non_exhaustive()
+    }
+}
+
 /// Names one toast, for [`Toasts::dismiss`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ToastId(u64);
@@ -182,6 +188,7 @@ impl ToastRef {
 /// Where a [`toast_host`] stacks its cards. A new one appears at the edge named
 /// and pushes the older ones away from it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ToastPlacement {
     /// The top left corner.
     TopLeft,

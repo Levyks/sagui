@@ -204,6 +204,15 @@ pub struct Column<T: 'static> {
     pub(crate) editing: Option<fn() -> Box<dyn super::Plugin>>,
 }
 
+impl<T: 'static> std::fmt::Debug for Column<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Column")
+            .field("id", &self.spec.id)
+            .field("title", &self.spec.title)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<T: 'static> Column<T> {
     fn new(title: impl IntoTextSource, value: Value<T>, align: Alignment) -> Self {
         Self {

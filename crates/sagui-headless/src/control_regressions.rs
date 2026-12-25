@@ -220,6 +220,7 @@ fn tabs_follow_their_placement_and_skip_disabled_entries() {
             TabPlacement::Bottom => assert_eq!(strip.y0, 264.),
             TabPlacement::Left => assert_eq!(strip.x1, 128.),
             TabPlacement::Right => assert_eq!(strip.x0, 272.),
+            _ => panic!("untested placement {placement:?}"),
         }
         ui.press_key(Key::Tab, Modifiers::empty());
         ui.press_key(

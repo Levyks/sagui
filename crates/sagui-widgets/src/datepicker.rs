@@ -27,6 +27,7 @@ pub(crate) struct Setup {
     pub limits: Limits,
     pub placeholder: TextSource,
     pub clearable: ReactiveProp<bool>,
+    pub read_only: ReactiveProp<bool>,
     pub width: Option<ReactiveProp<f64>>,
     pub presets: Vec<(TextSource, (SimpleDate, SimpleDate))>,
 }
@@ -37,6 +38,7 @@ impl Default for Setup {
             limits: Limits::default(),
             placeholder: "".into_text_source(),
             clearable: false.into_reactive(),
+            read_only: false.into_reactive(),
             width: None,
             presets: Vec::new(),
         }
@@ -58,6 +60,16 @@ macro_rules! date_methods {
         /// gets none.
         pub fn clearable(mut self) -> Self {
             self.setup.clearable = true.into_reactive();
+            self
+        }
+
+        /// The date can be focused, selected and copied, but not changed. No
+        /// button is shown and the calendar does not open.
+        pub fn read_only(
+            mut self,
+            read_only: impl sagui_core::reactive::IntoReactive<bool>,
+        ) -> Self {
+            self.setup.read_only = read_only.into_reactive();
             self
         }
 
@@ -215,22 +227,9 @@ impl FieldSpec {
         })));
         let invalid = Rc::new(Cell::new(false));
         options.invalid = Some(invalid.clone());
-        // Writes made by a form reset drop what was typed, even if the value
-        // stays the same. A validated signal keeps its own binding.
+        // A form reset drops what was typed, even if the value stays the same.
         let written = signal(0u32);
-        let value = if value.error_signal().is_none() {
-            let (read, write) = (value.clone(), value);
-            Binding::new(
-                move || read.get(),
-                move |next| {
-                    written.update(|n| *n = n.wrapping_add(1));
-                    write.set(next);
-                },
-            )
-        } else {
-            value
-        };
-
+        options.resets = Some(written);
         let mut editor = SingleLineEditor::new(RwSignal::new(String::new()), 0.0, Insets::ZERO);
         editor.invalid = Some(invalid);
         editor.read_only = self.range;
@@ -253,6 +252,8 @@ impl FieldSpec {
             placeholder: String::new(),
             clearable_prop: setup.clearable,
             clearable: false,
+            read_only_prop: setup.read_only,
+            read_only: false,
             width_prop: setup.width,
             width: None,
             presets: setup.presets,
@@ -293,6 +294,8 @@ struct DateWidget {
     placeholder: String,
     clearable_prop: ReactiveProp<bool>,
     clearable: bool,
+    read_only_prop: ReactiveProp<bool>,
+    read_only: bool,
     width_prop: Option<ReactiveProp<f64>>,
     width: Option<f64>,
     presets: Vec<(TextSource, (SimpleDate, SimpleDate))>,
@@ -344,9 +347,15 @@ impl DateWidget {
         self.editor.measure(|s| cx.measure_text(s, font_size));
     }
 
-    fn set_value(&mut self, cx: &mut Cx<'_>, value: Span) {
-        self.cached = value;
+    /// Writes the value and notes what the model kept, so that is not taken for
+    /// a change from outside.
+    fn store(&mut self, value: Span) {
         self.value.set(value);
+        self.cached = self.value.get_untracked();
+    }
+
+    fn set_value(&mut self, cx: &mut Cx<'_>, value: Span) {
+        self.store(value);
         self.show_value();
         self.measure_text(cx);
         cx.request_layout();
@@ -368,8 +377,7 @@ impl DateWidget {
                 _ => return,
             }
         };
-        self.cached = next;
-        self.value.set(next);
+        self.store(next);
     }
 
     fn commit(&mut self, cx: &mut Cx<'_>) {
@@ -392,6 +400,9 @@ impl DateWidget {
     }
 
     fn open(&mut self, cx: &mut Cx<'_>) {
+        if self.read_only {
+            return;
+        }
         self.commit(cx);
         let (value, pick) = (self.value.clone(), self.pick);
         let panel = Panel {
@@ -418,7 +429,7 @@ impl DateWidget {
     }
 
     fn has_clear(&self) -> bool {
-        self.clearable && self.cached.is_some() && !(self.editor.read_only && !self.range)
+        self.clearable && self.cached.is_some() && !self.read_only
     }
 
     fn trailing_rect(&self, bounds: Rect, which: Trailing) -> Rect {
@@ -434,11 +445,20 @@ impl DateWidget {
     fn hit_trailing(&self, bounds: Rect, pos: Point) -> Option<Trailing> {
         [Trailing::Open, Trailing::Clear]
             .into_iter()
-            .filter(|&which| which == Trailing::Open || self.has_clear())
+            .filter(|&which| self.shows(which))
             .find(|&which| {
                 let r = self.trailing_rect(bounds, which);
                 pos.x >= r.x0 && pos.x < r.x1 && pos.y >= bounds.y0 && pos.y <= bounds.y1
             })
+    }
+}
+
+impl DateWidget {
+    fn shows(&self, which: Trailing) -> bool {
+        match which {
+            Trailing::Open => !self.read_only,
+            Trailing::Clear => self.has_clear(),
+        }
     }
 }
 
@@ -476,7 +496,10 @@ impl Widget for DateWidget {
             let picked = self.pick.get();
             if picked.is_some() {
                 self.pick.set(None);
-                self.value.set(picked);
+                // A calendar left open when the field was locked.
+                if !self.read_only_prop.eval() {
+                    self.value.set(picked);
+                }
             }
             let written = self.written.get();
             let value = self.value.get();
@@ -489,13 +512,17 @@ impl Widget for DateWidget {
                 self.show_value();
             }
             let placeholder = self.placeholder_source.eval();
+            let locked = self.read_only_prop.update(&mut self.read_only);
+            // A range is only ever chosen in the calendar.
+            self.editor.read_only = self.range || self.read_only;
+            self.editor.plain = !self.read_only;
             let clearable = self.clearable_prop.update(&mut self.clearable);
             let width = self.width_prop.as_ref().map(ReactiveProp::eval);
             let resized = width != self.width;
             self.width = width;
             let hinted = placeholder != self.placeholder;
             self.placeholder = placeholder;
-            self.layout_changed = text_changed || reload || clearable || resized;
+            self.layout_changed = text_changed || reload || clearable || resized || locked;
             self.layout_changed || hinted
         });
         changed |= text_changed;
@@ -529,7 +556,11 @@ impl Widget for DateWidget {
         self.editor.measure(|s| cx.measure_text(s, body));
         self.button = (f64::from(input.height) * 0.75).round();
         self.inset = (f64::from(input.height) - self.button) * 0.5;
-        let buttons = if self.has_clear() { 2.0 } else { 1.0 };
+        let buttons = match () {
+            () if self.read_only => 0.0,
+            () if self.has_clear() => 2.0,
+            () => 1.0,
+        };
         self.editor.right_reserve = self.button * buttons + gap;
         self.editor.left_reserve = 0.0;
         let sample = if self.range {
@@ -578,7 +609,7 @@ impl Widget for DateWidget {
         let radius = theme.input.radius;
         let disabled = state.contains(NodeFlags::DISABLED);
         for which in [Trailing::Open, Trailing::Clear] {
-            if which == Trailing::Clear && !self.has_clear() {
+            if !self.shows(which) {
                 continue;
             }
             let rect = self.trailing_rect(bounds, which);
@@ -628,7 +659,8 @@ impl Widget for DateWidget {
             } if bounds.contains(pos) => {
                 let hit = self.hit_trailing(bounds, pos);
                 self.hover = hit;
-                self.armed = hit.or(self.range.then_some(Trailing::Open));
+                let body = self.range && !self.read_only;
+                self.armed = hit.or(body.then_some(Trailing::Open));
                 if self.armed.is_some() {
                     cx.request_paint();
                     return Propagation::Stop;
@@ -660,9 +692,12 @@ impl Widget for DateWidget {
             Event::FocusLost => self.commit(cx),
             Event::KeyDown { key, modifiers } if state.contains(NodeFlags::FOCUSED) => {
                 let plain = modifiers.is_empty();
-                let opens = key == Key::Down && modifiers == Keys::ALT
-                    || plain && key == Key::F(4)
-                    || plain && self.range && matches!(key, Key::Down | Key::Enter | Key::Space);
+                let opens = !self.read_only
+                    && (key == Key::Down && modifiers == Keys::ALT
+                        || plain && key == Key::F(4)
+                        || plain
+                            && self.range
+                            && matches!(key, Key::Down | Key::Enter | Key::Space));
                 if opens {
                     self.open(cx);
                     return Propagation::Stop;
@@ -695,14 +730,18 @@ impl Widget for DateWidget {
         } else {
             Role::DateInput
         });
-        node.set_has_popup(HasPopup::Dialog);
         node.set_value(self.editor.display_text());
         if !self.placeholder.is_empty() {
             node.set_placeholder(self.placeholder.clone());
         }
-        node.add_action(Action::Click);
-        if !self.range {
-            node.add_action(Action::SetValue);
+        if self.read_only {
+            node.set_read_only();
+        } else {
+            node.set_has_popup(HasPopup::Dialog);
+            node.add_action(Action::Click);
+            if !self.range {
+                node.add_action(Action::SetValue);
+            }
         }
         Some(node)
     }
@@ -715,7 +754,7 @@ impl Widget for DateWidget {
             (Trailing::Clear, "clear", Message::ClearText),
         ]
         .into_iter()
-        .filter(|(which, ..)| *which == Trailing::Open || self.has_clear())
+        .filter(|(which, ..)| self.shows(*which))
         .map(|(which, key, name)| {
             let mut node = Node::new(Role::Button);
             node.set_label(self.locale.message(name));
@@ -732,7 +771,7 @@ impl Widget for DateWidget {
         key: &str,
         action: sagui_core::accesskit::Action,
     ) {
-        if action != sagui_core::accesskit::Action::Click {
+        if action != sagui_core::accesskit::Action::Click || self.read_only {
             return;
         }
         match key {
@@ -751,7 +790,7 @@ impl Widget for DateWidget {
         state: NodeFlags,
     ) {
         use sagui_core::accesskit::{Action, ActionData};
-        if state.contains(NodeFlags::DISABLED) {
+        if state.contains(NodeFlags::DISABLED) || self.read_only {
             return;
         }
         match (req.action, &req.data) {

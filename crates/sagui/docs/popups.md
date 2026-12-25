@@ -5,8 +5,8 @@ tooltip, a dialog. All of them use one layer, and so can an application.
 
 ## A declarative popup
 
-`popup(is_open, anchor, content)` shows `content` next to `anchor` while the signal is
-true. Any dismissal sets the signal back to false.
+`popup(is_open, anchor, content)` shows `content` next to `anchor` while the signal,
+or anything else that binds a `bool`, is true. Any dismissal sets the signal back to false.
 
 ```rust
 fn help() -> impl View {
@@ -41,6 +41,11 @@ fn sizes(chosen: RwSignal<&'static str>) -> impl View {
     })
 }
 ```
+
+If the popup needs a signal, memo or effect of its own, make it inside
+`scoped_view`, and it goes when the popup closes:
+`cx.popup(scoped_view(|_| my_view()))`. Made in the click handler itself, it
+belongs to no view and stays.
 
 `crates/sagui/examples/custom_picker.rs` is a complete picker with keyboard grid
 navigation, built with the prelude alone.

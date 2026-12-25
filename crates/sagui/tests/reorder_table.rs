@@ -94,11 +94,7 @@ impl App {
 }
 
 fn moved(moved: &[u32], target: u32, edge: DropEdge) -> Reorder<u32> {
-    Reorder {
-        moved: moved.to_vec(),
-        target,
-        edge,
-    }
+    Reorder::new(moved.to_vec(), target, edge)
 }
 
 #[test]

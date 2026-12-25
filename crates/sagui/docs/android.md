@@ -82,7 +82,7 @@ Encrypt secrets with a key from the Android Keystore, wherever they are. The key
 
 ## Limits
 
-- One window: `Cx::open_window` does nothing. Tray icons, `FileDialog` (use [`system::pick_files`](system.md)), web views, file drops and window options such as `size` do not apply.
+- One window: `Cx::open_window` does nothing. Tray icons, `FileDialog` (use [`system::pick_files`](system.md)), file drops and window options such as `size` do not apply. A web view fails at once and says that web pages cannot be shown here.
 - The user's text size changes the sizes of the theme. A size you give to one view, or a theme you give to `theme_scope`, stays as it is; [`theme_scope_with`](theming.md#part-of-the-window) starts from the scaled theme.
 - The keyboard is given the whole text of a field on every change, so very long documents will type slowly.
 - AccessKit's Android adapter has [open issues](https://github.com/AccessKit/accesskit/issues), such as changes of check boxes that TalkBack does not say.

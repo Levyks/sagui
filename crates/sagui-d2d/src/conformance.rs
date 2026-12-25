@@ -314,3 +314,66 @@ fn italic_text_is_its_own_face_in_every_renderer_in_either_order() {
     check!("d2d", d2d, d2d.pixels_bgra());
     check!("wgpu", gpu, gpu.readback().unwrap());
 }
+
+/// A scaled image reaches the edges of its rectangle: the filter has nothing
+/// to fade into there.
+#[test]
+fn a_scaled_image_keeps_its_edges_in_gdi() {
+    let _com = com();
+    let mut gdi = GdiRenderer::new();
+    let mut sw = SoftwareRenderer::default();
+    let solid = |side: u32| {
+        ImageData::from_rgba(
+            side,
+            side,
+            [200, 40, 20, 255].repeat((side * side) as usize),
+        )
+    };
+    // Up, far up and down.
+    let images = [
+        (solid(4), Rect::new(8., 8., 72., 40.)),
+        (solid(2), Rect::new(88., 8., 232., 80.)),
+        (solid(64), Rect::new(8., 96., 24., 112.)),
+    ];
+    let mut list = RenderList::new();
+    for (image, rect) in &images {
+        list.push(Cmd::DrawImage {
+            rect: *rect,
+            image: image.clone(),
+        });
+    }
+    for scale in [1., 1.25, 2.] {
+        let (w, h) = ((f64::from(W) * scale) as u32, (f64::from(H) * scale) as u32);
+        let frame = Frame {
+            width: w,
+            height: h,
+            scale,
+            clear: BLACK,
+            damage: None,
+            list: &list,
+        };
+        gdi.render(frame).unwrap();
+        sw.render(frame).unwrap();
+        let (gdi, sw) = (
+            rgba(gdi.pixels_bgra().to_vec()),
+            sw.pixmap().data().to_vec(),
+        );
+        for (_, rect) in &images {
+            // Within the rectangle by a pixel, so that rounding does not count.
+            let [x0, y0] = [rect.x0, rect.y0].map(|v| (v * scale).ceil() as u32 + 1);
+            let [x1, y1] = [rect.x1, rect.y1].map(|v| (v * scale).floor() as u32 - 1);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let at = ((y * w + x) * 4) as usize;
+                    for channel in 0..3 {
+                        let (a, b) = (gdi[at + channel], sw[at + channel]);
+                        assert!(
+                            a.abs_diff(b) <= 3,
+                            "at {x}, {y} of {rect:?} and {scale}: gdi {a}, sw {b}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

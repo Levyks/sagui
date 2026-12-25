@@ -164,13 +164,15 @@ pub enum Message {
     PageFailed,
     /// The button that shows an embedded page in the system's browser instead.
     OpenInBrowser,
+    /// Shown where an embedded page would be, on a system that cannot show one.
+    PageUnsupported,
     /// How the keyboard leaves a code box, where Tab indents.
     CodeBoxLeave,
 }
 
 impl Message {
     /// Every message, for a locale pack or a test that has to cover them all.
-    pub const ALL: [Self; 88] = [
+    pub const ALL: [Self; 89] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -258,6 +260,7 @@ impl Message {
         Self::NarrowColumn,
         Self::PageFailed,
         Self::OpenInBrowser,
+        Self::PageUnsupported,
         Self::CodeBoxLeave,
     ];
 
@@ -269,6 +272,7 @@ impl Message {
             Self::Redo => Some("Redo"),
             Self::PageFailed => Some("This page could not be shown"),
             Self::OpenInBrowser => Some("Open in browser"),
+            Self::PageUnsupported => Some("Web pages cannot be shown here"),
             Self::CodeBoxLeave => Some("Press Escape, then Tab to leave"),
             Self::Delete => Some("Delete"),
             Self::SelectAll => Some("Select all"),
@@ -366,6 +370,7 @@ pub enum Weekday {
 
 /// Formatting rules and calendar names for a built-in or custom locale.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct LocaleFormats {
     /// BCP 47 language tag, also used by backends that accept a text locale.
     pub language_tag: String,
@@ -388,6 +393,54 @@ pub struct LocaleFormats {
     pub hour12: bool,
     /// What a 12 hour clock shows before and after noon.
     pub day_periods: [String; 2],
+}
+
+/// The formats of US English: the start of a locale of your own, to be changed
+/// field by field. A built-in pack gives them too, as `packs::...().formats().clone()`.
+impl Default for LocaleFormats {
+    fn default() -> Self {
+        Self {
+            language_tag: "en-US".into(),
+            months: [
+                "January",
+                "February",
+                "March",
+                "April",
+                "May",
+                "June",
+                "July",
+                "August",
+                "September",
+                "October",
+                "November",
+                "December",
+            ]
+            .map(str::to_owned),
+            abbreviated_months: [
+                "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+            ]
+            .map(str::to_owned),
+            weekdays: ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map(str::to_owned),
+            first_weekday: Weekday::Sunday,
+            date_order: DateOrder::MonthDayYear,
+            date_separator: '/',
+            month_year: "{month} {year}".into(),
+            decimal_separator: '.',
+            weekday_names: [
+                "Sunday",
+                "Monday",
+                "Tuesday",
+                "Wednesday",
+                "Thursday",
+                "Friday",
+                "Saturday",
+            ]
+            .map(str::to_owned),
+            long_date: "{weekday}, {day} {month} {year}".into(),
+            hour12: true,
+            day_periods: ["AM", "PM"].map(str::to_owned),
+        }
+    }
 }
 
 impl LocaleFormats {
@@ -585,7 +638,16 @@ pub mod packs {
         feature = "locale-ja-jp",
         feature = "locale-zh-cn"
     ))]
-    use super::{DateOrder, LocaleFormats, Localization, Message, Weekday};
+    #[cfg(any(
+        feature = "locale-pt-br",
+        feature = "locale-de-de",
+        feature = "locale-es-es",
+        feature = "locale-fr-fr",
+        feature = "locale-ja-jp",
+        feature = "locale-zh-cn"
+    ))]
+    use super::{DateOrder, Weekday};
+    use super::{LocaleFormats, Localization, Message};
 
     #[cfg(feature = "locale-en")]
     #[doc(hidden)]
@@ -609,34 +671,7 @@ pub mod packs {
     pub fn english() -> Localization {
         use Message::*;
         Localization::new(
-            LocaleFormats {
-                language_tag: "en-US".into(),
-                months: ENGLISH_MONTHS.map(str::to_owned),
-                abbreviated_months: [
-                    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov",
-                    "Dec",
-                ]
-                .map(str::to_owned),
-                weekdays: ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map(str::to_owned),
-                first_weekday: Weekday::Sunday,
-                date_order: DateOrder::MonthDayYear,
-                date_separator: '/',
-                month_year: "{month} {year}".into(),
-                decimal_separator: '.',
-                weekday_names: [
-                    "Sunday",
-                    "Monday",
-                    "Tuesday",
-                    "Wednesday",
-                    "Thursday",
-                    "Friday",
-                    "Saturday",
-                ]
-                .map(str::to_owned),
-                long_date: "{weekday}, {day} {month} {year}".into(),
-                hour12: true,
-                day_periods: ["AM", "PM"].map(str::to_owned),
-            },
+            LocaleFormats::default(),
             [
                 (Cut, "Cut"),
                 (Copy, "Copy"),
@@ -697,6 +732,7 @@ pub mod packs {
                 (Retry, "Retry"),
                 (PageFailed, "This page could not be shown"),
                 (OpenInBrowser, "Open in browser"),
+                (PageUnsupported, "Web pages cannot be shown here"),
                 (CodeBoxLeave, "Press Escape, then Tab to leave"),
                 (TypeToSearch, "Type to search"),
                 (Remove, "Remove {}"),
@@ -845,6 +881,7 @@ pub mod packs {
                 (Retry, "Tentar novamente"),
                 (PageFailed, "Não foi possível mostrar esta página"),
                 (OpenInBrowser, "Abrir no navegador"),
+                (PageUnsupported, "Não é possível mostrar páginas web aqui"),
                 (CodeBoxLeave, "Pressione Escape e depois Tab para sair"),
                 (TypeToSearch, "Digite para pesquisar"),
                 (Remove, "Remover {}"),
@@ -997,6 +1034,7 @@ pub mod packs {
                 (Retry, "Reintentar"),
                 (PageFailed, "No se pudo mostrar esta página"),
                 (OpenInBrowser, "Abrir en el navegador"),
+                (PageUnsupported, "Aquí no se pueden mostrar páginas web"),
                 (CodeBoxLeave, "Pulsa Escape y luego Tab para salir"),
                 (TypeToSearch, "Escribe para buscar"),
                 (Remove, "Quitar {}"),
@@ -1131,6 +1169,7 @@ pub mod packs {
                 (Retry, "重试"),
                 (PageFailed, "无法显示此页面"),
                 (OpenInBrowser, "在浏览器中打开"),
+                (PageUnsupported, "此处无法显示网页"),
                 (CodeBoxLeave, "按 Escape 键，再按 Tab 键即可离开"),
                 (TypeToSearch, "输入以搜索"),
                 (Remove, "移除 {}"),
@@ -1291,6 +1330,10 @@ pub mod packs {
                 (PageFailed, "Diese Seite konnte nicht angezeigt werden"),
                 (OpenInBrowser, "Im Browser öffnen"),
                 (
+                    PageUnsupported,
+                    "Webseiten können hier nicht angezeigt werden",
+                ),
+                (
                     CodeBoxLeave,
                     "Zum Verlassen Escape und dann die Tabulatortaste drücken",
                 ),
@@ -1443,6 +1486,7 @@ pub mod packs {
                 (Retry, "Réessayer"),
                 (PageFailed, "Impossible d’afficher cette page"),
                 (OpenInBrowser, "Ouvrir dans le navigateur"),
+                (PageUnsupported, "Impossible d’afficher des pages web ici"),
                 (CodeBoxLeave, "Appuyez sur Échap, puis sur Tab pour quitter"),
                 (TypeToSearch, "Saisissez pour rechercher"),
                 (Remove, "Retirer {}"),
@@ -1580,6 +1624,7 @@ pub mod packs {
                 (Retry, "再試行"),
                 (PageFailed, "このページを表示できませんでした"),
                 (OpenInBrowser, "ブラウザーで開く"),
+                (PageUnsupported, "ここではウェブページを表示できません"),
                 (
                     CodeBoxLeave,
                     "移動するには Escape キーを押してから Tab キーを押します",

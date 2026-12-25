@@ -21,6 +21,7 @@ pub enum FillRule {
 
 /// Vector path segment operation.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum PathOp {
     MoveTo(Point),
     LineTo(Point),
@@ -323,6 +324,7 @@ impl BitmapCache {
 
 /// Per-frame draw primitive statistics (equivalent to MewUI's `RenderPrimitiveStats`).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RenderPrimitiveStats {
     pub total_commands: usize,
     pub fill_rects: usize,

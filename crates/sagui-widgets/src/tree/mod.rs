@@ -114,6 +114,7 @@ impl<K: Eq + Hash> CheckSet<K> {
 /// What a custom row or a trailing view is built from. It is rebuilt when any
 /// of these change.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TreeRow<K> {
     pub key: K,
     pub label: String,
@@ -132,6 +133,27 @@ pub struct TreeRow<K> {
     /// Disabled and non-checkable rows are not counted, and a branch that is not
     /// loaded yet counts as one. Zero when the tree has no checks.
     pub leaf_count: usize,
+}
+
+impl<K> TreeRow<K> {
+    /// A root leaf with nothing chosen or checked, to try a row view with.
+    /// Change the fields that are to be otherwise.
+    pub fn new(key: K, label: impl Into<String>) -> Self {
+        Self {
+            key,
+            label: label.into(),
+            depth: 0,
+            branch: false,
+            expanded: false,
+            selected: false,
+            current: false,
+            disabled: false,
+            loading: false,
+            checked: None,
+            checked_count: 0,
+            leaf_count: 0,
+        }
+    }
 }
 
 type Children<T> = Box<dyn Fn(&T) -> &[T]>;
@@ -274,6 +296,10 @@ pub struct Tree<T: 'static, K: 'static> {
 /// A remote source shows loading, error with retry and empty rows, asks for the
 /// next page when the end comes into view, and gets [`Tree::filter_text`] as its
 /// search text.
+///
+/// # Panics
+///
+/// When two items of the tree have the same key.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn tree<T: 'static, K: Clone + Eq + Hash + 'static>(
     source: impl IntoSource<T>,
@@ -390,6 +416,11 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     /// worker thread when `T` is `Send`. Dropping it unanswered is a failure.
     /// All children are expected in one answer: `has_more`, totals and cursors
     /// are ignored.
+    ///
+    /// # Panics
+    ///
+    /// When a branch is opened in a tree whose host has set no dispatcher, as a bare
+    /// `UiTree` has none.
     pub fn load_children(
         mut self,
         has: impl Fn(&T) -> bool + 'static,

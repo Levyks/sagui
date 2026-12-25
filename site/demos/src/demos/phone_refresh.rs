@@ -13,7 +13,10 @@ pub fn view() -> impl View {
     let shown = signal(3usize);
     let news =
         move || NEWS.iter().rev().take(shown.get()).rev().copied().collect::<Vec<_>>();
+    let more = move || shown.update(|n| *n = (*n + 1).min(NEWS.len()));
     pull_to_refresh(
+        false,
+        more,
         scroll(
             col![
                 text("Pull down, or press F5 in the list.").muted(),
@@ -24,7 +27,5 @@ pub fn view() -> impl View {
             .padding(16)
             .stretch(),
         ),
-        false,
-        move || shown.update(|n| *n = (*n + 1).min(NEWS.len())),
     )
 }

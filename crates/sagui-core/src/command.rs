@@ -75,6 +75,7 @@ impl KeySequence {
 
 /// Result of feeding a key event into [`InputMap`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum InputMapMatch {
     None,
     /// Prefix of a multi-key chord matched; waiting for the next key.
@@ -226,6 +227,12 @@ impl From<Icon> for ActionIcon {
 /// A shared, UI-local command. Create it in the owning view builder.
 #[derive(Clone, Copy)]
 pub struct UiAction(crate::reactive::RwSignal<ActionSpec>);
+impl std::fmt::Debug for UiAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UiAction").finish_non_exhaustive()
+    }
+}
+
 struct ActionSpec {
     label: crate::reactive::ReactiveProp<String>,
     enabled: crate::reactive::ReactiveProp<bool>,

@@ -22,6 +22,7 @@ use std::rc::Rc;
 /// What the calendar shows: the days of a month, the months of a year or the
 /// years of a decade.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum CalendarMode {
     #[default]
     Month,

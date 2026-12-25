@@ -8,6 +8,7 @@ use web_time::Duration;
 /// Colour tokens. `Theme::sagui()` and `Theme::windows()` fill them for light
 /// and dark.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Colors {
     /// Window background.
     pub window: Color,
@@ -89,6 +90,7 @@ pub struct Colors {
 /// not change the matching per-widget token; use [`Theme::radius`] and
 /// [`Theme::density`] to change both.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct Metrics {
     /// Height of buttons and single-line inputs.
     pub control_height: f32,
@@ -141,6 +143,7 @@ pub struct TextStyle {
 
 /// Text styles by role.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct Typography {
     /// `.title()`: page titles.
     pub title: TextStyle,
@@ -830,6 +833,7 @@ pub enum ThemeMode {
 // One value per application, so the unequal variants cost nothing.
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum ThemeSource {
     /// One theme.
     Fixed(Theme),

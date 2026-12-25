@@ -245,7 +245,7 @@ fn integers_have_no_range_unless_one_is_set() {
     assert_eq!(port.get(), 65000);
     type_into(&mut ui, "Level", "300");
     leave(&mut ui);
-    assert_eq!(level.get(), 30, "what fits while typing");
+    assert_eq!(level.get(), 3, "refused: the value from before typing");
     assert!(is_invalid(&mut ui, "Level"));
     assert_eq!(
         description(&mut ui, "Level").as_deref(),

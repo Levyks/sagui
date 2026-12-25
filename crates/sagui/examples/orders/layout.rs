@@ -94,16 +94,13 @@ impl Store {
             Some(_) => table.set_sort(
                 list("sort")
                     .filter_map(|s| s.split_once(':'))
-                    .map(|(column, way)| Sort {
-                        column: column.into(),
-                        descending: way == "desc",
+                    .map(|(column, way)| match way {
+                        "desc" => Sort::new(column).descending(),
+                        _ => Sort::new(column),
                     })
                     .collect(),
             ),
-            None => table.set_sort(vec![Sort {
-                column: "date".into(),
-                descending: true,
-            }]),
+            None => table.set_sort(vec![Sort::new("date").descending()]),
         }
         table.set_order(list("order").map(String::from).collect());
         if self.get("hidden").is_some() {

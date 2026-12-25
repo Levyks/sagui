@@ -13,10 +13,11 @@ use crate::stack::{hstack, vstack};
 use crate::textbox::text_box;
 use sagui_core::id::NodeId;
 use sagui_core::localization::Message;
-use sagui_core::reactive::{Binding, Effect, Memo, RwSignal};
+use sagui_core::reactive::{Bind, Binding, Effect, Memo, RwSignal};
 use sagui_core::tree::{Cx, UiTree, View};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MessageButtonRole {
     Accept,
     Cancel,
@@ -54,14 +55,14 @@ pub fn message_box_view(
     title: impl IntoTextSource,
     message: impl IntoTextSource,
     icon: PromptIconKind,
-    dont_ask_again: Option<(impl IntoTextSource, RwSignal<bool>)>,
+    dont_ask_again: Option<(impl IntoTextSource, impl Bind<bool>)>,
     buttons: Vec<MessageButton>,
 ) -> impl View {
     MessageBoxView {
         title: title.into_text_source(),
         message: message.into_text_source(),
         icon,
-        dont_ask_again: dont_ask_again.map(|(text, sig)| (text.into_text_source(), sig)),
+        dont_ask_again: dont_ask_again.map(|(text, value)| (text.into_text_source(), value.bind())),
         buttons,
     }
 }
@@ -70,7 +71,7 @@ struct MessageBoxView {
     title: TextSource,
     message: TextSource,
     icon: PromptIconKind,
-    dont_ask_again: Option<(TextSource, RwSignal<bool>)>,
+    dont_ask_again: Option<(TextSource, Binding<bool>)>,
     buttons: Vec<MessageButton>,
 }
 
@@ -90,9 +91,10 @@ impl View for MessageBoxView {
             })
             .collect();
         let has_checkbox = self.dont_ask_again.is_some();
-        let (text, sig) = self
-            .dont_ask_again
-            .unwrap_or_else(|| (TextSource::Static(String::new()), RwSignal::new(false)));
+        let (text, sig) = self.dont_ask_again.unwrap_or_else(|| {
+            let unused = RwSignal::new(false).bind();
+            (TextSource::Static(String::new()), unused)
+        });
         let body = vstack((
             hstack((
                 prompt_icon(self.icon).size(f64::from(metrics.icon_size) * 2.0),
@@ -116,17 +118,17 @@ impl View for MessageBoxView {
 /// Confirm / Cancel actions — usable in secondary windows or WASM where native OS dialogs don't exist).
 pub fn file_dialog_view(
     title: impl IntoTextSource,
-    current_path: RwSignal<String>,
+    current_path: impl Bind<String>,
     entries: RwSignal<Vec<String>>,
-    selected: RwSignal<Option<usize>>,
+    selected: impl Bind<Option<usize>>,
     on_confirm: impl FnMut(&mut Cx<'_>, Option<String>) + 'static,
     on_cancel: impl FnMut(&mut Cx<'_>) + 'static,
 ) -> impl View {
     FileDialogView {
         title: title.into_text_source(),
-        current_path,
+        current_path: current_path.bind(),
         entries,
-        selected,
+        selected: selected.bind(),
         on_confirm,
         on_cancel,
     }
@@ -134,9 +136,9 @@ pub fn file_dialog_view(
 
 struct FileDialogView<Confirm, Cancel> {
     title: crate::label::TextSource,
-    current_path: RwSignal<String>,
+    current_path: Binding<String>,
     entries: RwSignal<Vec<String>>,
-    selected: RwSignal<Option<usize>>,
+    selected: Binding<Option<usize>>,
     on_confirm: Confirm,
     on_cancel: Cancel,
 }
@@ -171,7 +173,7 @@ where
             .selected(RwSignal::new(Some(0)));
         let files = list(Memo::new(move || entries.get()), String::clone)
             .label(|name| name)
-            .selected(by_name(entries, selected));
+            .selected(by_name(entries, selected.clone()));
 
         // Inside a dialog the dialog is the surface and takes the title's name.
         let in_dialog = crate::dialog::name_dialog(&title);
@@ -210,24 +212,26 @@ where
 /// The chosen entry by name, so that it stays chosen when the entries move.
 fn by_name(
     entries: RwSignal<Vec<String>>,
-    selected: RwSignal<Option<usize>>,
+    selected: Binding<Option<usize>>,
 ) -> Binding<Option<String>> {
+    let chosen = selected.clone();
     let mut before = entries.get_untracked();
     Effect::new(move || {
         let now = entries.get();
-        if let Some(index) = selected.get_untracked() {
+        if let Some(index) = chosen.get_untracked() {
             let kept = before
                 .get(index)
                 .and_then(|name| now.iter().position(|entry| entry == name));
             if kept != Some(index) {
-                selected.set(kept);
+                chosen.set(kept);
             }
         }
         before = now;
     });
+    let read = selected.clone();
     Binding::new(
         move || {
-            let index = selected.get()?;
+            let index = read.get()?;
             entries.with(|names| names.get(index).cloned())
         },
         move |name: Option<String>| {

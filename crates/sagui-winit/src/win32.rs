@@ -7,19 +7,31 @@ use winit::window::Window;
 static CTRL_C_PROXY: std::sync::OnceLock<std::sync::Mutex<Option<EventLoopProxy<TrayUserEvent>>>> =
     std::sync::OnceLock::new();
 
+/// How long the loop has to save before a closing console ends the process, in
+/// milliseconds. Windows allows five seconds.
+const SAVING: u32 = 2000;
+
 unsafe extern "system" fn win32_ctrl_handler(ctrl_type: u32) -> i32 {
     use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT};
     if matches!(
         ctrl_type,
         CTRL_C_EVENT | CTRL_BREAK_EVENT | CTRL_CLOSE_EVENT
     ) {
-        if let Some(lock) = CTRL_C_PROXY.get()
-            && let Ok(guard) = lock.lock()
-            && let Some(proxy) = guard.as_ref()
-        {
-            let _ = proxy.send_event(TrayUserEvent::Shutdown);
+        let asked = CTRL_C_PROXY
+            .get()
+            .and_then(|lock| lock.lock().ok())
+            .and_then(|guard| {
+                guard
+                    .as_ref()
+                    .map(|p| p.send_event(TrayUserEvent::Shutdown).is_ok())
+            });
+        // Windows ends the process as soon as this returns from a close.
+        if asked == Some(true) && ctrl_type == CTRL_CLOSE_EVENT {
+            // The process ends sooner by itself, once the loop is through. A
+            // flat wait is the smallest code.
+            // SAFETY: it only waits.
+            unsafe { windows_sys::Win32::System::Threading::Sleep(SAVING) };
         }
-
         return 1;
     }
     0

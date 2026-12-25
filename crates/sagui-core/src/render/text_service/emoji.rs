@@ -74,9 +74,14 @@ fn layered(scaler: &mut Scaler, face: &FontData, id: u16) -> Option<Image> {
     let count = short(base + 4)?.min(LAYERS);
     let palette = font.color_palettes().next()?;
     let mut layers = Vec::new();
+    let mut held = 0;
     for i in first..first + usize::from(count) {
         let at = records.saturating_add(4 * i);
         let mask = super::outline_glyph(scaler, short(at)?, None, 0.)?;
+        held += mask.data.len();
+        if held > (SIDE * SIDE) as usize {
+            return None;
+        }
         // A layer without a color of its own takes a gray, as in `swash`.
         let index = short(at.saturating_add(2))?;
         let color = (index < palette.len()).then(|| palette.get(index));

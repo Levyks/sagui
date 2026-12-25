@@ -36,8 +36,13 @@ pub fn color_glyph(
     None
 }
 
+/// No text is drawn with a glyph this large, in pixels.
+#[cfg(feature = "swash-text")]
+const LARGEST_MASK: f32 = (1 << 24) as f32;
+
 /// The coverage of a glyph's outline, one byte a pixel, transformed and then
-/// thickened by `strength` pixels.
+/// thickened by `strength` pixels. `None` also for a glyph too large to be
+/// meant.
 ///
 /// The renderers and the color glyphs all draw through this one call, which
 /// lets `swash` leave out the bitmap code that only color bitmaps need.
@@ -49,6 +54,23 @@ pub fn outline_glyph(
     transform: Option<Transform>,
     strength: f32,
 ) -> Option<Image> {
+    // A damaged file can say a glyph is thousands of times the em, and the
+    // mask for that would take all the memory there is.
+    if let Some(outline) = scaler.scale_outline(id) {
+        let bounds = outline.bounds();
+        let at = transform.unwrap_or(Transform::IDENTITY);
+        let (mut low, mut high) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
+        for x in [bounds.min.x, bounds.max.x] {
+            for y in [bounds.min.y, bounds.max.y] {
+                let point = at.transform_point(swash::zeno::Vector::new(x, y));
+                low = (low.0.min(point.x), low.1.min(point.y));
+                high = (high.0.max(point.x), high.1.max(point.y));
+            }
+        }
+        if (high.0 - low.0) * (high.1 - low.1) > LARGEST_MASK {
+            return None;
+        }
+    }
     Render::new(&[Source::Outline])
         .transform(transform)
         .embolden(strength)

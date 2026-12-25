@@ -36,9 +36,11 @@ impl BoxConstraints {
 
     #[inline]
     pub fn constrain(&self, size: Size) -> Size {
+        // Not `clamp`, which panics on a bound that is not a number, and a theme or
+        // a style closure can compute one.
         Size::new(
-            size.width.clamp(self.min.width, self.max.width),
-            size.height.clamp(self.min.height, self.max.height),
+            size.width.max(self.min.width).min(self.max.width),
+            size.height.max(self.min.height).min(self.max.height),
         )
     }
 }

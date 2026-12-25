@@ -1,4 +1,4 @@
-//! Declarative standalone [`Popup`] widget bound to `is_open: RwSignal<bool>` and
+//! Declarative standalone [`Popup`] widget bound to a two-way `is_open` and
 //! anchored to a view (equivalent to MewUI's `Controls/Popup`).
 //!
 //! To open a popup from an event handler instead, use `Cx::popup`. See `crates/sagui/docs/popups.md`.
@@ -7,7 +7,7 @@ use rustc_hash::FxHashSet;
 use sagui_core::event::{Key, Modifiers};
 use sagui_core::geometry::{BoxConstraints, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, RwSignal};
+use sagui_core::reactive::{self, Bind, Binding, RwSignal, signal};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{
     Align, Anchor, CloseReason, Cx, Dismiss, NodeFlags, PopupFocus, PopupHandle, PopupOptions,
@@ -82,13 +82,16 @@ impl Settings {
 
 pub struct Popup<A, C> {
     modifiers: sagui_core::tree::Modifiers,
-    is_open: RwSignal<bool>,
+    is_open: Binding<bool>,
+    /// Gone with the scope that made the popup, and with it what an adapter reads.
+    alive: RwSignal<()>,
     settings: Settings,
     anchor: A,
     content_builder: Rc<dyn Fn() -> C>,
 }
 
-/// Creates a declarative `Popup` anchored to `anchor` that opens/closes reactively via `is_open`.
+/// Creates a declarative `Popup` anchored to `anchor` that is open while `is_open`, a
+/// signal or anything else that binds a `bool`, says so.
 ///
 /// It follows the anchor, and closes when the anchor is scrolled out of view.
 /// Dismissing it any other way (Escape, an outside click, a sibling popup replacing
@@ -97,13 +100,14 @@ pub struct Popup<A, C> {
 /// it is.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn popup<A: View, C: View + 'static>(
-    is_open: RwSignal<bool>,
+    is_open: impl Bind<bool>,
     anchor: A,
     content_builder: impl Fn() -> C + 'static,
 ) -> Popup<A, C> {
     Popup {
         modifiers: Default::default(),
-        is_open,
+        is_open: is_open.bind(),
+        alive: signal(()),
         settings: Settings {
             side: Side::Bottom,
             align: Align::Start,
@@ -198,15 +202,17 @@ impl<A, C> Popup<A, C> {
 
 /// Popup content that sets `is_open` back to false when its overlay is removed,
 /// whatever removed it.
-struct Dismissible<C>(Rc<dyn Fn() -> C>, RwSignal<bool>);
+struct Dismissible<C>(Rc<dyn Fn() -> C>, Binding<bool>, RwSignal<()>);
 
 impl<C: View> View for Dismissible<C> {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        let Self(content, is_open) = self;
+        let Self(content, is_open, alive) = self;
         tree.mount(|tree| {
             reactive::on_cleanup(move || {
-                if is_open.is_alive() {
-                    is_open.set_if_changed(false);
+                if is_open.signal_alive().unwrap_or_else(|| alive.is_alive())
+                    && is_open.get_untracked()
+                {
+                    is_open.set(false);
                 }
             });
             content().build(tree)
@@ -215,7 +221,8 @@ impl<C: View> View for Dismissible<C> {
 }
 
 struct PopupWidget<C> {
-    is_open: RwSignal<bool>,
+    is_open: Binding<bool>,
+    alive: RwSignal<()>,
     cached_open: bool,
     settings: Settings,
     content_builder: Rc<dyn Fn() -> C>,
@@ -237,6 +244,7 @@ impl<A: View, C: View + 'static> View for Popup<A, C> {
             tree.insert_widget(
                 PopupWidget {
                     is_open: self.is_open,
+                    alive: self.alive,
                     cached_open: false,
                     settings: self.settings,
                     content_builder: self.content_builder,
@@ -266,7 +274,11 @@ impl<C: View + 'static> Widget for PopupWidget<C> {
         if self.handle.is_some_and(|h| tree.is_popup_open(h)) {
             return false;
         }
-        let view = Dismissible(self.content_builder.clone(), self.is_open);
+        let view = Dismissible(
+            self.content_builder.clone(),
+            self.is_open.clone(),
+            self.alive,
+        );
         let gap = f64::from(tree.theme().metrics.gap_label);
         self.handle = Some(tree.show_popup(
             Some(self_id),

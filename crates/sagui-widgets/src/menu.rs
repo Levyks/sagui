@@ -7,7 +7,9 @@ use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
-use sagui_core::reactive::{self, IntoReactive, Memo, ReactiveProp, ReadSignal, RwSignal};
+use sagui_core::reactive::{
+    self, Bind, Binding, IntoReactive, Memo, ReactiveProp, ReadSignal, RwSignal,
+};
 use sagui_core::render::{Icon, PaintCx};
 use sagui_core::style::Theme;
 use sagui_core::timer::{Debounced, debounce};
@@ -71,6 +73,7 @@ impl<F: Fn() -> bool + 'static> IntoBoolSource for F {
 /// The picture beside a menu item, tab or navigation entry: a vector [`Icon`], or
 /// a short text such as an emoji or a letter.
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum ItemIcon {
     /// A vector icon, drawn in the colour of the text.
     Vector(Icon),
@@ -187,18 +190,21 @@ pub(crate) fn chord_text(chord: sagui_core::command::KeyChord) -> String {
 
 /// Recursive menu entry model used by `MenuBar`, `ContextMenu`, `PopupMenu`, and `TrayIcon`.
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum MenuItem {
+    #[non_exhaustive]
     Action {
         label: TextSource,
         shortcut: Option<TextSource>,
         /// Drawn before the label, if any.
         icon: Option<ItemIcon>,
-        checked: Option<RwSignal<bool>>,
+        checked: Option<Binding<bool>>,
         enabled: BoolSource,
         /// Drawn in the danger colour: the item destroys something.
         danger: bool,
         on_click: Rc<dyn Fn(&mut Cx<'_>)>,
     },
+    #[non_exhaustive]
     Submenu {
         label: TextSource,
         /// Drawn before the label, if any.
@@ -207,6 +213,24 @@ pub enum MenuItem {
         items: Vec<MenuItem>,
     },
     Separator,
+}
+
+/// The kind of item and its label. A label that is a closure is not run.
+impl std::fmt::Debug for MenuItem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Action { label, .. } => f
+                .debug_struct("Action")
+                .field("label", label)
+                .finish_non_exhaustive(),
+            Self::Submenu { label, items, .. } => f
+                .debug_struct("Submenu")
+                .field("label", label)
+                .field("items", items)
+                .finish_non_exhaustive(),
+            Self::Separator => f.write_str("Separator"),
+        }
+    }
 }
 
 /// A menu representation of a shared desktop action.
@@ -242,7 +266,10 @@ impl MenuItem {
         }
     }
 
-    pub fn checkable(label: impl IntoTextSource, checked: RwSignal<bool>) -> Self {
+    /// An item with a check mark, which a click turns on and off.
+    pub fn checkable(label: impl IntoTextSource, checked: impl Bind<bool>) -> Self {
+        let checked = checked.bind();
+        let toggled = checked.clone();
         Self::Action {
             label: label.into_text_source(),
             shortcut: None,
@@ -250,8 +277,18 @@ impl MenuItem {
             checked: Some(checked),
             enabled: BoolSource::Static(true),
             danger: false,
-            on_click: Rc::new(move |_| checked.update(|v| *v = !*v)),
+            on_click: Rc::new(move |_| toggled.update(|v| *v = !*v)),
         }
+    }
+
+    /// Shows a check mark on an action while `checked` is true. A click runs the
+    /// item's own action, which may change it. See also
+    /// [`checkable`](Self::checkable). A submenu and a separator have no mark.
+    pub fn checked(mut self, checked: impl Bind<bool>) -> Self {
+        if let Self::Action { checked: c, .. } = &mut self {
+            *c = Some(checked.bind());
+        }
+        self
     }
 
     pub fn shortcut(mut self, shortcut: impl IntoTextSource) -> Self {
@@ -1198,7 +1235,8 @@ impl Widget for PopupMenuWidget {
                             label,
                             icon: icon.as_ref(),
                             shortcut: shortcut.as_ref(),
-                            checked: checked.is_some_and(|c| c.get()) || self.is_current(i),
+                            checked: checked.as_ref().is_some_and(Binding::get)
+                                || self.is_current(i),
                             enabled: enabled.eval(),
                             danger: *danger,
                             active,

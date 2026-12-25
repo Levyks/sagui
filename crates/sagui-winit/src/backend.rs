@@ -14,6 +14,7 @@ use sagui_core::render::{Frame, FrameError};
 
 /// Selects which rendering backend `WinitPlatformHost` uses for windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RenderBackend {
     /// The browser's Canvas 2D context (`sagui-canvas`), with its fonts and text shaping.
     #[cfg(has_canvas)]

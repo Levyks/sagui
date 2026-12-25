@@ -498,8 +498,10 @@ impl TextAreaWidget {
         let first = ((self.scroll_y - self.padding.y0) / self.line_height)
             .floor()
             .max(0.0) as usize;
-        let visible = (bounds.height() / self.line_height).ceil() as usize + 2;
-        let last = (first + visible).min(self.layout.rows.len());
+        let visible = ((bounds.height() / self.line_height).ceil() as usize).saturating_add(2);
+        // Lines of no height would be without number.
+        let visible = visible.min(self.layout.rows.len());
+        let last = (first.saturating_add(visible)).min(self.layout.rows.len());
         first.min(last)..last
     }
 

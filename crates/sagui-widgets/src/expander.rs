@@ -4,7 +4,7 @@ use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
+use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{ChildClip, Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
@@ -12,24 +12,29 @@ use smallvec::smallvec;
 pub struct Expander<C> {
     modifiers: sagui_core::tree::Modifiers,
     header: TextSource,
-    expanded: RwSignal<bool>,
+    expanded: Binding<bool>,
     content: C,
     padding: Option<ReactiveProp<Insets>>,
+    on_change: Option<OnChange>,
 }
 
-/// Creates a collapsible `Expander` panel bound to a reactive `expanded` signal.
+type OnChange = Box<dyn FnMut(bool, &mut Cx<'_>)>;
+
+/// Creates a collapsible `Expander` panel. `expanded` is a signal or anything
+/// else that binds a `bool`.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn expander<C: View>(
     header: impl IntoTextSource,
-    expanded: RwSignal<bool>,
+    expanded: impl Bind<bool>,
     content: C,
 ) -> Expander<C> {
     Expander {
         modifiers: Default::default(),
         header: header.into_text_source(),
-        expanded,
+        expanded: expanded.bind(),
         content,
         padding: None,
+        on_change: None,
     }
 }
 
@@ -38,12 +43,26 @@ impl<C> Expander<C> {
         self.padding = Some(padding.into_reactive());
         self
     }
+
+    /// Called when the user opens or closes it, with whether it is open now. Writing
+    /// the bound value from the application does not call it.
+    pub fn on_change(self, mut f: impl FnMut(bool) + 'static) -> Self {
+        self.on_change_with(move |open, _| f(open))
+    }
+
+    /// [`on_change`](Self::on_change), with the context to move focus or command
+    /// the window.
+    pub fn on_change_with(mut self, f: impl FnMut(bool, &mut Cx<'_>) + 'static) -> Self {
+        self.on_change = Some(Box::new(f));
+        self
+    }
 }
 
 struct ExpanderWidget {
     header_source: TextSource,
     header: String,
-    expanded: RwSignal<bool>,
+    expanded: Binding<bool>,
+    on_change: Option<OnChange>,
     cached_expanded: bool,
     header_height: f64,
     /// How far open, from 0 to 1.
@@ -74,6 +93,7 @@ impl<C: View> View for Expander<C> {
                     header_source: self.header,
                     header: String::new(),
                     expanded: self.expanded,
+                    on_change: self.on_change,
                     cached_expanded: false,
                     header_height: 0.0,
                     reveal: Default::default(),
@@ -88,6 +108,22 @@ impl<C: View> View for Expander<C> {
             )
         };
         modifiers.apply(tree, id)
+    }
+}
+
+impl ExpanderWidget {
+    /// The user opens or closes it.
+    fn set_open(&mut self, open: bool, cx: &mut Cx<'_>) {
+        self.expanded.set(open);
+        cx.request_layout();
+        if let Some(f) = &mut self.on_change {
+            f(open, cx);
+        }
+    }
+
+    fn toggle(&mut self, cx: &mut Cx<'_>) {
+        let open = !self.expanded.get_untracked();
+        self.set_open(open, cx);
     }
 }
 
@@ -289,8 +325,7 @@ impl Widget for ExpanderWidget {
                 button: MouseButton::Left,
                 ..
             } if header_rect.contains(pos) => {
-                self.expanded.update(|v| *v = !*v);
-                cx.request_layout();
+                self.toggle(cx);
                 Propagation::Stop
             }
             Event::KeyDown {
@@ -299,8 +334,7 @@ impl Widget for ExpanderWidget {
             } if state.contains(NodeFlags::FOCUSED) => {
                 // Keys repeating faster than it moves would only make it stutter.
                 self.jump.set(self.reveal.is_moving());
-                self.expanded.update(|v| *v = !*v);
-                cx.request_layout();
+                self.toggle(cx);
                 Propagation::Stop
             }
             _ => Propagation::Continue,
@@ -341,8 +375,7 @@ impl Widget for ExpanderWidget {
             _ => return,
         };
         if open != self.cached_expanded {
-            self.expanded.set(open);
-            cx.request_layout();
+            self.set_open(open, cx);
         }
     }
 }

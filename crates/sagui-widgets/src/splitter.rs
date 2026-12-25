@@ -6,7 +6,7 @@ use sagui_core::event::{Event, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
-use sagui_core::reactive::{self, RwSignal};
+use sagui_core::reactive::{self, Bind, Binding};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{CursorType, Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
@@ -17,10 +17,10 @@ use smallvec::smallvec;
 /// equivalent star sizing. `Lengths` is the full MewUI `SplitPanel` model —
 /// each pane is a reactive [`GridLength`] (pixel/auto/star).
 enum SplitterSizing {
-    Ratio(RwSignal<f64>),
+    Ratio(Binding<f64>),
     Lengths {
-        first: RwSignal<GridLength>,
-        second: RwSignal<GridLength>,
+        first: Binding<GridLength>,
+        second: Binding<GridLength>,
     },
 }
 
@@ -43,11 +43,11 @@ pub struct Splitter<A, B> {
 
 /// Creates a horizontally split container (`first` on left, `second` on right) with a draggable divider.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn hsplitter<A: View, B: View>(ratio: RwSignal<f64>, first: A, second: B) -> Splitter<A, B> {
+pub fn hsplitter<A: View, B: View>(ratio: impl Bind<f64>, first: A, second: B) -> Splitter<A, B> {
     Splitter {
         modifiers: Default::default(),
         orientation: Orientation::Horizontal,
-        sizing: SplitterSizing::Ratio(ratio),
+        sizing: SplitterSizing::Ratio(ratio.bind()),
         min_ratio: 0.15,
         max_ratio: 0.85,
         min_first: 0.0,
@@ -64,11 +64,11 @@ pub fn hsplitter<A: View, B: View>(ratio: RwSignal<f64>, first: A, second: B) ->
 
 /// Creates a vertically split container (`first` on top, `second` on bottom) with a draggable divider.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn vsplitter<A: View, B: View>(ratio: RwSignal<f64>, first: A, second: B) -> Splitter<A, B> {
+pub fn vsplitter<A: View, B: View>(ratio: impl Bind<f64>, first: A, second: B) -> Splitter<A, B> {
     Splitter {
         modifiers: Default::default(),
         orientation: Orientation::Vertical,
-        sizing: SplitterSizing::Ratio(ratio),
+        sizing: SplitterSizing::Ratio(ratio.bind()),
         min_ratio: 0.15,
         max_ratio: 0.85,
         min_first: 0.0,
@@ -92,8 +92,8 @@ pub fn vsplitter<A: View, B: View>(ratio: RwSignal<f64>, first: A, second: B) ->
 /// the container (see the module-level contract notes in `SplitterWidget`).
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn hsplitter_lengths<A: View, B: View>(
-    first_length: RwSignal<GridLength>,
-    second_length: RwSignal<GridLength>,
+    first_length: impl Bind<GridLength>,
+    second_length: impl Bind<GridLength>,
     first: A,
     second: B,
 ) -> Splitter<A, B> {
@@ -101,8 +101,8 @@ pub fn hsplitter_lengths<A: View, B: View>(
         modifiers: Default::default(),
         orientation: Orientation::Horizontal,
         sizing: SplitterSizing::Lengths {
-            first: first_length,
-            second: second_length,
+            first: first_length.bind(),
+            second: second_length.bind(),
         },
         min_ratio: 0.15,
         max_ratio: 0.85,
@@ -122,8 +122,8 @@ pub fn hsplitter_lengths<A: View, B: View>(
 /// see [`hsplitter_lengths`].
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn vsplitter_lengths<A: View, B: View>(
-    first_length: RwSignal<GridLength>,
-    second_length: RwSignal<GridLength>,
+    first_length: impl Bind<GridLength>,
+    second_length: impl Bind<GridLength>,
     first: A,
     second: B,
 ) -> Splitter<A, B> {
@@ -131,8 +131,8 @@ pub fn vsplitter_lengths<A: View, B: View>(
         modifiers: Default::default(),
         orientation: Orientation::Vertical,
         sizing: SplitterSizing::Lengths {
-            first: first_length,
-            second: second_length,
+            first: first_length.bind(),
+            second: second_length.bind(),
         },
         min_ratio: 0.15,
         max_ratio: 0.85,
@@ -537,7 +537,9 @@ impl Widget for SplitterWidget {
             let name = self.label.as_ref().map(TextSource::eval);
             match &self.sizing {
                 SplitterSizing::Ratio(ratio) => {
-                    let t = ratio.get().clamp(self.min_ratio, self.max_ratio);
+                    // A ratio worked out as 0/0 halves the room.
+                    let t = Some(ratio.get()).filter(|t| !t.is_nan()).unwrap_or(0.5);
+                    let t = t.clamp(self.min_ratio, self.max_ratio);
                     let rest = (1.0 - t).max(0.0);
                     (GridLength::Star(t), GridLength::Star(rest), name)
                 }
@@ -602,12 +604,19 @@ impl Widget for SplitterWidget {
         if main_max.is_finite() {
             let avail = (main_max - self.bar_thickness).max(0.0);
             let (s1, s2) = self.resolve_sizes(avail, horizontal);
+            // An unbounded cross axis stays loose: tight would make it infinite.
+            let least = if cross_max.is_finite() {
+                cross_max
+            } else {
+                0.0
+            };
             let tight = |main: f64| {
-                if horizontal {
-                    BoxConstraints::tight(Size::new(main, cross_max))
+                let (min, max) = if horizontal {
+                    (Size::new(main, least), Size::new(main, cross_max))
                 } else {
-                    BoxConstraints::tight(Size::new(cross_max, main))
-                }
+                    (Size::new(least, main), Size::new(cross_max, main))
+                };
+                BoxConstraints { min, max }
             };
             if let Some(&a) = children.first()
                 && !matches!(self.cached_first, GridLength::Auto)

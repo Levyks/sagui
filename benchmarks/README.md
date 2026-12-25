@@ -3,6 +3,7 @@
 - `growth.py`: what one more page costs in binary size, by kind of page. Run it
   before a release; the numbers in `crates/sagui/docs/binary-size.md` come from it.
 - `size-limits.json`: the size limits `scripts/check-size.ps1` enforces.
+- `size-limits-wasm.json`: the limit of the small counter in a browser, checked with `-Limits`.
 
 ## Size per item type: the split not yet made
 

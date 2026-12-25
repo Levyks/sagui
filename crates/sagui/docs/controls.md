@@ -79,7 +79,8 @@ fn advanced(open: RwSignal<bool>, proxy: RwSignal<String>) -> impl View {
 }
 ```
 
-The signal says whether it is open. The content is built with the view, open or
+The signal, or anything else that binds a `bool`, says whether it is open, and
+`.on_change(..)` hears what the user opens or closes. The content is built with the view, open or
 not, so what was typed stays. While it is closed it is out of the Tab order and
 out of the accessibility tree.
 

@@ -41,7 +41,7 @@ fn contact_editor(contact: Signal<Contact>) -> impl View {
 
 The function `field("Start date", date_picker(date))` is a visible label and accessible name for an arbitrary input. The macro `field!(…)` connects a value. A text, password or numeric editor also accepts a reactive label directly, for example `.label(move || localized_name.get())`. The label, hint, required state and visible validation error travel with the same semantic control.
 
-A writable control accepts a value implementing `Bind<T>`. A signal takes the direct path. Passing a `ValidatedSignal<T>` or a reference to one automatically supplies its error. A read-only signal cannot be used as an editable binding. Wrap a tracked reader and a writer for an application-specific conversion.
+A writable control accepts a value implementing `Bind<T>`, and so do `popup`, `expander`, tabs, `navigation_view` and the splitters. A signal takes the direct path. Passing a `ValidatedSignal<T>` or a reference to one automatically supplies its error. A read-only signal cannot be used as an editable binding. Wrap a tracked reader and a writer for an application-specific conversion.
 
 ```rust
 let cents = signal(125);
@@ -56,7 +56,7 @@ number_input(price).label("Price").decimals(2).range(0.0, 1_000_000.0)
 
 `number_input` edits `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `usize`, `f32`, `f64` or an `Option` of one of them. Only an `Option` can be left empty; any other type gets its last value back when an empty field loses the focus.
 
-There is no range unless you set one, only the limits of the type. A typed value outside the range is written as typed, shown with an error and blocks submission. With `.clamp(true)` it is brought into range when the field is committed instead. The minus and plus buttons and the arrow keys always stay in range.
+There is no range unless you set one, only the limits of the type. A typed value outside the range is written as typed, shown with an error and blocks submission. One the type cannot hold, such as 300 in a `u8`, is refused with the same error, and the value goes back to what it was before typing. With `.clamp(true)` it is brought into range when the field is committed instead. The minus and plus buttons and the arrow keys always stay in range.
 
 Display and typing follow the decimal and thousands separators of the app locale. Turn grouping off with `.grouping(false)` for years, ports and identifiers.
 
@@ -81,6 +81,8 @@ Text, password and number fields take views at both ends: `.start(view)`, `.end(
 A multiline editor takes `.max_length(n)`, `.show_count()` and `.rows(min, max)`, which makes it grow with its text and scroll beyond `max` rows. It wraps long lines; `.word_wrap(false)` keeps them and scrolls sideways. It is a plain text field: for code, see [below](#code).
 
 The Show button of a password input is a tab stop; the clear button is not. A read-only field has a quieter outline and no clear or step buttons.
+
+Number, date and time fields take `.read_only(..)` too: they can be focused and copied, the calendar does not open, and keys and the wheel change nothing. Number fields take `.placeholder(..)`, and `time_input` also has `.clearable()`, `.placeholder(..)`, `.min(..)` and `.max(..)`, which work as on `date_picker`: a time outside the limits is kept and shown as an error.
 
 ```rust
 let cpf = signal(String::new());
@@ -139,13 +141,11 @@ fn ini(line: &str, state: LineState, out: &mut Vec<Token>) -> LineState {
 
 const INI: Language = Language::new("ini", ini);
 
-static SQL_RULES: CLike = CLike {
-    keywords: &["from", "select", "where"],
-    line_comment: Some("--"),
-    block_comment: Some(("/*", "*/")),
-    quotes: &[Quote::new("'", "'").doubled()],
-    ..CLike::EMPTY
-};
+static SQL_RULES: CLike = CLike::EMPTY
+    .keywords(&["from", "select", "where"])
+    .line_comment("--")
+    .block_comment("/*", "*/")
+    .quotes(&[Quote::new("'", "'").doubled()]);
 
 // Enter after `(` indents one level more.
 const SQL: Language = Language::c_like("sql", &SQL_RULES).indent_after("(");

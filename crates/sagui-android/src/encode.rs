@@ -190,6 +190,7 @@ impl Encoder {
         self.int(i32::from(path.fill_rule == FillRule::EvenOdd));
         self.int(path.ops.len() as i32);
         for op in &path.ops {
+            // handles every PathOp
             match *op {
                 PathOp::MoveTo(p) => {
                     self.int(0);
@@ -211,6 +212,11 @@ impl Encoder {
                     self.point(p);
                 }
                 PathOp::Close => self.int(4),
+                _ => {
+                    debug_assert!(false, "a new PathOp is not handled here");
+                    // Drawn as a close: the count is already written.
+                    self.int(4);
+                }
             }
         }
     }

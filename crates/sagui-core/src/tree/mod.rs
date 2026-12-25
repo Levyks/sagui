@@ -51,6 +51,8 @@ use bitflags::bitflags;
 use rustc_hash::{FxHashMap, FxHashSet};
 use slotmap::SlotMap;
 use smallvec::SmallVec;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 bitflags! {
@@ -996,6 +998,12 @@ pub fn scoped_view<V: View>(build: impl FnOnce(&mut ReactiveScope) -> V) -> impl
 }
 
 /// Tuple helper so `.children((a, b, c))` or `vstack((a, b))` works without boxing.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a list of views",
+    label = "expected several views in a tuple, or a `Vec` of one kind",
+    note = "put a single view in a tuple of one, `(view,)`, with the comma",
+    note = "`form!`, `row!` and `col!` take views one after another; give them to the macro, not to each other"
+)]
 pub trait ViewTuple {
     fn build_all(self, tree: &mut UiTree) -> SmallVec<[NodeId; 8]>;
 }
@@ -1163,6 +1171,9 @@ pub struct UiTree {
     focus_start: Option<FocusPlace>,
     /// Set by every request to move the focus, to see whether a press made one.
     focus_asked: bool,
+    /// How often focus has been moved, or asked by a widget to move. A move that
+    /// finds it changed after its `FocusLost` leaves the focus where it is.
+    focus_moves: u32,
     /// What had the focus before it was covered, to give it back.
     covered_focus: Option<(NodeId, bool)>,
     /// Optional keyboard shortcut map + command router wired into `dispatch_event`.
@@ -1297,7 +1308,9 @@ impl UiTree {
 
     /// Returns the configured locale.
     ///
-    /// Panics if no built-in pack is enabled and no custom locale was supplied.
+    /// # Panics
+    ///
+    /// If no built-in pack is enabled and no custom locale was supplied.
     pub fn localization(&self) -> &Localization {
         self.localization
             .as_ref()
@@ -1365,6 +1378,7 @@ impl UiTree {
             focus_place: None,
             focus_start: None,
             focus_asked: false,
+            focus_moves: 0,
             covered_focus: None,
             action_bindings: Vec::new(),
             input_map: crate::command::InputMap::new(),
@@ -1607,11 +1621,15 @@ impl UiTree {
 
     fn remove_subtree(&mut self, id: NodeId) {
         self.action_bindings.retain(|(owner, _)| *owner != id);
+        self.focus_scopes.retain(|(root, _)| *root != id);
         if self.focused == Some(id) {
             self.drop_focus();
         }
         if self.pressed == Some(id) {
             self.cancel_pointer_capture();
+        }
+        if self.finger.pan_owner.is_some_and(|(owner, _)| owner == id) {
+            self.give_up_pan();
         }
         if self.hovered == Some(id) {
             self.hovered = None;
@@ -1691,6 +1709,9 @@ impl UiTree {
         node
     }
 
+    /// # Panics
+    ///
+    /// When `root` is not a mounted node without a parent.
     pub fn set_root(&mut self, root: NodeId) {
         assert!(
             self.nodes
@@ -1865,6 +1886,10 @@ impl UiTree {
     }
 
     /// Gives a mounted node ownership of a reactive scope.
+    ///
+    /// # Panics
+    ///
+    /// When `id` is not a mounted node.
     pub fn attach_reactive_scope(&mut self, id: NodeId, scope: ReactiveScope) {
         self.nodes
             .get_mut(id)
@@ -1876,6 +1901,11 @@ impl UiTree {
     /// Sets child order, retaining existing children that also appear in the new list.
     ///
     /// New children must be live, unattached nodes. Each child ID may appear once.
+    ///
+    /// # Panics
+    ///
+    /// When a child is listed twice, is not a live node, has another parent, is a
+    /// root or an overlay, or is `parent` or one of its ancestors.
     pub fn replace_children(&mut self, parent: NodeId, new_children: SmallVec<[NodeId; 8]>) {
         let Some(node) = self.nodes.get(parent) else {
             return;
@@ -2110,6 +2140,8 @@ impl UiTree {
         let mut left = std::mem::replace(&mut self.focus_chain, chain);
         left.retain(|id| !self.focus_chain.contains(id));
 
+        self.focus_moves = self.focus_moves.wrapping_add(1);
+        let this_move = self.focus_moves;
         let prev = self.focused.take();
         if let Some(old) = prev {
             if let Some(node) = self.nodes.get_mut(old) {
@@ -2118,6 +2150,15 @@ impl UiTree {
             }
             self.mark_node_paint_dirty(old);
             self.dispatch_direct(old, &Event::FocusLost);
+        }
+        if self.focus_moves != this_move {
+            // The handler sent focus elsewhere, and that is where it is.
+            for id in left {
+                if !self.focus_chain.contains(&id) {
+                    self.dispatch_focus_left(id);
+                }
+            }
+            return;
         }
 
         self.focused = target;
@@ -2136,6 +2177,24 @@ impl UiTree {
         }
         self.tooltip_focus(target.filter(|&id| self.focused == Some(id) && keyboard_visible));
         self.needs_paint = true;
+    }
+
+    /// How many [`owners`](Self::owners) `id` has, counted without listing them.
+    fn depth(&self, id: NodeId) -> usize {
+        let mut depth = 0;
+        let mut next = Some(id);
+        // A widget inside its own popup would go round for ever.
+        while let Some(node) = next.and_then(|id| self.nodes.get(id))
+            && depth <= self.nodes.len()
+        {
+            depth += 1;
+            let here = next;
+            next = node.parent.or_else(|| {
+                let popup = self.overlays.iter().find(|o| Some(o.node) == here)?;
+                popup.owner
+            });
+        }
+        depth
     }
 
     /// `id`, its ancestors and, past the root of a popup, the widget that
@@ -2164,6 +2223,9 @@ impl UiTree {
     pub fn bind_action(&mut self, owner: NodeId, action: crate::command::UiAction) {
         self.action_bindings.push((owner, action));
     }
+    /// The application's own low-level map of keys to commands, read before the
+    /// focused widget. It also works while a dialog is open: disable a command that
+    /// should not run then.
     pub fn input_map_mut(&mut self) -> &mut crate::command::InputMap {
         &mut self.input_map
     }
@@ -2234,6 +2296,13 @@ impl UiTree {
     fn reconcile_input_state(&mut self) {
         if self.pressed.is_some_and(|id| !self.can_interact(id)) {
             self.cancel_pointer_capture();
+        }
+        if self
+            .finger
+            .pan_owner
+            .is_some_and(|(id, _)| !self.can_interact(id))
+        {
+            self.give_up_pan();
         }
         if let Some(id) = self.hovered.filter(|&id| !self.can_interact(id)) {
             self.hovered = None;
@@ -2334,6 +2403,11 @@ impl UiTree {
     }
 
     /// Re-evaluates any widget whose subscribed signals changed since this tree's last seen epoch.
+    ///
+    /// # Panics
+    ///
+    /// When the updates still change things after 100 rounds, as when two of them
+    /// write what the other reads.
     pub fn process_reactive_updates(&mut self) {
         for _ in 0..100 {
             self.process_reactive_pass();
@@ -2367,17 +2441,38 @@ impl UiTree {
             return;
         }
 
-        let mut affected: FxHashMap<NodeId, [bool; 3]> = FxHashMap::default();
+        // One entry for each subscription, joined by node below. A hash map would
+        // hand the nodes out in an order that means nothing.
+        let mut affected = Vec::new();
         for signal in dirty {
             if let Some(subscribers) = self.signal_subs.get(&signal) {
                 for subscriber in subscribers {
-                    affected.entry(subscriber.node).or_default()[subscriber.phase as usize] = true;
+                    let phase = 1u8 << subscriber.phase as usize;
+                    affected.push(Reverse((0, subscriber.node, phase)));
                 }
             }
         }
+        // Ancestors first, the openers of popups counted: what is about to be
+        // removed is not asked to read what its going is about. A node does not
+        // move to another parent, so the order holds for the whole pass. A popup
+        // whose opener is removed during it is closed there and then.
+        if affected.len() > 1 {
+            for Reverse((depth, id, _)) in &mut affected {
+                *depth = self.depth(*id);
+            }
+        }
+        // A heap and not a sort, which would be five times the code.
+        let mut affected = BinaryHeap::from(affected);
 
         let mut notifications = SmallVec::<[NodeId; 4]>::new();
-        for (node_id, [props, widget, paint]) in affected {
+        while let Some(Reverse((_, node_id, mut phases))) = affected.pop() {
+            while let Some(&Reverse((_, next, more))) = affected.peek()
+                && next == node_id
+            {
+                phases |= more;
+                affected.pop();
+            }
+            let [props, widget, paint] = [0, 1, 2].map(|phase| phases & (1 << phase) != 0);
             if paint {
                 self.mark_node_paint_dirty(node_id);
             }
@@ -2455,6 +2550,9 @@ impl UiTree {
             }
             let (changed, new_deps, invalidation, dynamic_changed) =
                 result.unwrap_or_else(|panic| resume_unwind(panic));
+            if dynamic_changed {
+                self.close_popups_left_behind();
+            }
             let mut widget_layout_dirty = false;
             if let Some(node) = self.nodes.get_mut(node_id)
                 && (changed || dynamic_changed)

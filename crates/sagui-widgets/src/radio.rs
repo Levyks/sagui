@@ -466,7 +466,7 @@ pub(crate) struct Choices<T: 'static> {
     pub invalid: Rc<Cell<bool>>,
 }
 
-impl<T: Default + 'static> Choices<T> {
+impl<T: 'static> Choices<T> {
     pub fn new(items: ReactiveProp<Vec<T>>, selected: Binding<T>) -> Self {
         Self {
             items,
@@ -636,7 +636,7 @@ struct ChoiceWidget<T: 'static, L> {
 }
 
 /// Mounts the control, with its caption and form registration when it has them.
-pub(crate) fn insert_choices<T: Clone + PartialEq + Default + 'static, L: Look>(
+pub(crate) fn insert_choices<T: Clone + PartialEq + 'static, L: Look>(
     tree: &mut UiTree,
     mut choices: Choices<T>,
     look: L,
@@ -921,7 +921,7 @@ pub struct RadioGroup<T: 'static> {
 ///     .field_label("Plan")
 /// ```
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn radio_group<T: Clone + PartialEq + Default + 'static, M>(
+pub fn radio_group<T: Clone + PartialEq + 'static, M>(
     options: impl IntoOptions<T, M>,
     selected: impl Bind<T>,
 ) -> RadioGroup<T> {
@@ -933,7 +933,7 @@ pub fn radio_group<T: Clone + PartialEq + Default + 'static, M>(
     }
 }
 
-impl<T: Clone + PartialEq + Default + 'static> RadioGroup<T> {
+impl<T: Clone + PartialEq + 'static> RadioGroup<T> {
     common_modifiers!();
     common_height!();
     common_width!();
@@ -960,7 +960,7 @@ impl<T: Clone + PartialEq + Default + 'static> RadioGroup<T> {
     }
 }
 
-impl<T: Clone + PartialEq + Default + 'static> View for RadioGroup<T> {
+impl<T: Clone + PartialEq + 'static> View for RadioGroup<T> {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
         self.choices.options.invalid = Some(self.choices.invalid.clone());

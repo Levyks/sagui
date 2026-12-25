@@ -24,6 +24,7 @@ const BESIDE_POINTER: (f64, f64) = (12.0, 18.0);
 
 /// Where a tooltip goes. It flips to the other side where the window has no room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum TooltipPlacement {
     #[default]
     Bottom,

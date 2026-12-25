@@ -8,7 +8,7 @@ use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
-use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
+use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
 use sagui_core::style::Theme;
 use sagui_core::timer::{Debounced, debounce};
@@ -52,6 +52,11 @@ impl Clone for NavItem {
 }
 
 /// Creates a `NavigationView` destination item with a reactive title and content view.
+///
+/// # Panics
+///
+/// Each item has its content once: building the same item again after its page was
+/// removed panics. Use [`nav_factory_item`] for items that come and go.
 pub fn nav_item<V: View + 'static>(title: impl IntoTextSource, content: V) -> NavItem {
     static NEXT_STATIC_NAV: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let key = format!(
@@ -110,6 +115,7 @@ impl NavItem {
 
 /// How a `NavigationView` shows its pane. `Left` is the default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum PaneDisplayMode {
     /// Beside the page, with names. The pane button folds it to icons.
     #[default]
@@ -143,7 +149,7 @@ enum Room {
 
 pub struct NavigationView {
     modifiers: sagui_core::tree::Modifiers,
-    selected: RwSignal<usize>,
+    selected: Binding<usize>,
     items: ReactiveProp<Vec<NavItem>>,
     pane_width: Option<f64>,
     collapsed: bool,
@@ -156,14 +162,18 @@ pub struct NavigationView {
 /// The pane is one Tab stop: Up, Down, Home and End move through it (Up from the
 /// first destination reaches the pane button), typing goes to a destination by
 /// name, and Enter or Space opens it.
+///
+/// # Panics
+///
+/// When two items have the same key.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn navigation_view(
-    selected: RwSignal<usize>,
+    selected: impl Bind<usize>,
     items: impl IntoReactive<Vec<NavItem>>,
 ) -> NavigationView {
     NavigationView {
         modifiers: Default::default(),
-        selected,
+        selected: selected.bind(),
         items: items.into_reactive(),
         pane_width: None,
         collapsed: false,
@@ -210,7 +220,7 @@ impl NavigationView {
 }
 
 struct NavigationViewWidget {
-    selected: RwSignal<usize>,
+    selected: Binding<usize>,
     cached_selected: usize,
     items_source: ReactiveProp<Vec<NavItem>>,
     items: Vec<NavItem>,
@@ -274,8 +284,8 @@ impl View for NavigationView {
                         back_closes: back_closes.clone(),
                         went_back,
                         backs: 0,
-                        selected: self.selected,
                         cached_selected: self.selected.get_untracked(),
+                        selected: self.selected,
                         items_source: self.items,
                         items: initial_items.clone(),
                         mounted: FxHashMap::default(),
