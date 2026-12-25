@@ -20,10 +20,13 @@ const EMOJI: usize = 5;
 const THAI: usize = 6;
 /// For an app whose own font lacks letters that the system's has.
 const TEXT: usize = 7;
+/// Emoji in colour, asked only for emoji presentation.
+#[cfg(not(target_arch = "wasm32"))]
+const COLOUR: usize = 8;
 
 /// The first of these files that can be read serves as the face.
 #[cfg(target_os = "windows")]
-const FILES: [&[&str]; 8] = [
+const FILES: [&[&str]; 9] = [
     &[r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\simsun.ttc"],
     &[
         r"C:\Windows\Fonts\msjh.ttc",
@@ -47,10 +50,11 @@ const FILES: [&[&str]; 8] = [
         r"C:\Windows\Fonts\segoeui.ttf",
         r"C:\Windows\Fonts\arial.ttf",
     ],
+    &[r"C:\Windows\Fonts\seguiemj.ttf"],
 ];
 /// Never run. PingFang serves both Chinese forms, so it is listed once.
 #[cfg(target_os = "macos")]
-const FILES: [&[&str]; 8] = [
+const FILES: [&[&str]; 9] = [
     &[
         "/System/Library/Fonts/PingFang.ttc",
         "/System/Library/Fonts/STHeiti Light.ttc",
@@ -68,6 +72,7 @@ const FILES: [&[&str]; 8] = [
         "/System/Library/Fonts/SFNS.ttf",
         "/System/Library/Fonts/Helvetica.ttc",
     ],
+    &["/System/Library/Fonts/Apple Color Emoji.ttc"],
 ];
 /// Noto Sans CJK holds every Han form in one file, a face for each; see
 /// [`face_index`].
@@ -78,7 +83,7 @@ const NOTO_CJK: &[&str] = &[
     "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
 ];
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_arch = "wasm32")))]
-const FILES: [&[&str]; 8] = [
+const FILES: [&[&str]; 9] = [
     NOTO_CJK,
     NOTO_CJK,
     NOTO_CJK,
@@ -103,10 +108,16 @@ const FILES: [&[&str]; 8] = [
         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/noto/NotoSans-Regular.ttf",
     ],
+    &[
+        "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+        "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+        "/usr/share/fonts/google-noto-color-emoji-fonts/NotoColorEmoji.ttf",
+        "/usr/share/fonts/google-noto-emoji/NotoColorEmoji.ttf",
+    ],
 ];
 /// A browser has no files to read.
 #[cfg(target_arch = "wasm32")]
-const FILES: [&[&str]; 8] = [&[]; 8];
+const FILES: [&[&str]; 9] = [&[]; 9];
 
 /// Which face of a slot's file to use.
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_arch = "wasm32")))]
@@ -137,7 +148,7 @@ fn read(path: &str) -> Option<Arc<[u8]>> {
     shared.clone()
 }
 
-static FACES: [OnceLock<Option<FontData>>; 8] = [const { OnceLock::new() }; 8];
+static FACES: [OnceLock<Option<FontData>>; 9] = [const { OnceLock::new() }; 9];
 
 fn face(slot: usize) -> Option<&'static FontData> {
     FACES[slot]
@@ -147,6 +158,18 @@ fn face(slot: usize) -> Option<&'static FontData> {
                 .find_map(|path| FontData::from_index(read(path)?, face_index(slot)))
         })
         .as_ref()
+}
+
+/// The system's colour emoji face, if it has one.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn colour_face() -> Option<&'static FontData> {
+    // Windows has one file for both, which is then read once.
+    let slot = if FILES[COLOUR] == FILES[EMOJI] {
+        EMOJI
+    } else {
+        COLOUR
+    };
+    face(slot).filter(|face| super::emoji::is_colour(face))
 }
 
 pub(super) fn language(tag: Option<&str>) -> u8 {
