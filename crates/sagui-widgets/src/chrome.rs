@@ -37,7 +37,7 @@ pub(crate) fn focus_ring(cx: &mut PaintCx<'_>, bounds: Rect, radius: f32) {
 /// The box of an input, select or date field: background, outline, the stronger
 /// bottom edge of the Windows theme, and the focused, invalid and disabled looks.
 pub(crate) fn field(cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags, invalid: bool) {
-    field_with(cx, bounds, state, invalid, false, |_| {});
+    field_with(cx, bounds, state, invalid, false, &None, |_| {});
 }
 
 /// [`field`], with `inside` painting over the background and under the outline.
@@ -48,16 +48,34 @@ pub(crate) fn field_with(
     state: NodeFlags,
     invalid: bool,
     read_only: bool,
+    restyle: &crate::textbox::InputRestyle,
     inside: impl FnOnce(&mut PaintCx<'_>),
 ) {
     let theme = cx.theme();
     let (c, input) = (theme.colors, theme.input);
     let disabled = state.contains(NodeFlags::DISABLED);
     let focused = state.contains(NodeFlags::FOCUSED) && !disabled;
+    let (fill, edge) = match () {
+        () if disabled => (c.disabled_fill, c.hairline),
+        () if invalid => (c.surface, c.danger),
+        () if focused => (c.surface, c.focus_ring),
+        () if read_only => (c.surface, c.hairline),
+        () if state.contains(NodeFlags::HOVERED) => (c.surface, c.control),
+        () => (c.surface, c.field),
+    };
+    let mut style = crate::textbox::InputStyle {
+        background: fill,
+        border: edge,
+        radius: input.radius.into(),
+    };
+    if let Some(restyle) = restyle {
+        style = restyle(style, theme, state, invalid);
+    }
+    let radius = style.radius as f32;
     if focused {
         let ring = f64::from(input.ring_width);
         cx.stroke_rounded_rect(
-            rounded(bounds.inflate(ring, ring), input.radius + input.ring_width),
+            rounded(bounds.inflate(ring, ring), radius + input.ring_width),
             // The ring agrees with the edge inside it.
             if invalid {
                 c.danger.with_alpha(c.focus_soft.a)
@@ -67,20 +85,12 @@ pub(crate) fn field_with(
             ring,
         );
     }
-    let shape = rounded(bounds, input.radius);
-    let (fill, edge) = match () {
-        () if disabled => (c.disabled_fill, c.hairline),
-        () if invalid => (c.surface, c.danger),
-        () if focused => (c.surface, c.focus_ring),
-        () if read_only => (c.surface, c.hairline),
-        () if state.contains(NodeFlags::HOVERED) => (c.surface, c.control),
-        () => (c.surface, c.field),
-    };
-    cx.fill_rounded_rect(shape, fill);
+    let shape = rounded(bounds, radius);
+    cx.fill_rounded_rect(shape, style.background);
     inside(cx);
-    cx.stroke_rounded_rect(shape, edge, 1.0);
+    cx.stroke_rounded_rect(shape, style.border, 1.0);
     if c.field_bottom != c.field && !disabled && !invalid && (focused || !read_only) {
-        let inset = f64::from(input.radius) * 0.5;
+        let inset = f64::from(radius) * 0.5;
         let (color, height) = if focused {
             (c.focus_ring, 2.0)
         } else {
@@ -265,7 +275,7 @@ pub(crate) fn labelled_height(theme: &Theme, content: f64, label: &str) -> f64 {
 /// How much room rows leave at the right of a view that scrolls, so that their
 /// fill and contents end before the thumb, also when it widens under the pointer.
 pub(crate) fn scrollbar_gutter(theme: &Theme) -> f64 {
-    f64::from(theme.metrics.gap_label) * 2.5
+    f64::from(theme.scrollbar.hover_width + theme.scrollbar.width * 0.5)
 }
 
 /// Height of a slider, or of a mark without a label, whose content is `content`

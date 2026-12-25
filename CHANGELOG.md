@@ -79,6 +79,8 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - Moving over the rows of a table, tree or list redraws two rows instead of the window, and in the software renderer a small redraw no longer costs more than a full one. `Cx::request_paint_in` does the same for your own widgets. Full redraws can differ from 0.4 by one-pixel rows or columns at clip edges.
 - Sliders have `on_change`, called while the thumb is dragged.
 - Sliders, switches, progress bars, badges, toasts and tooltips have theme tokens of their own: `theme.slider`, `toggle`, `progress`, `badge`, `toast` and `motion.tooltip_delay`.
+- So have tab strips, scroll bars, table headers, the bars of a phone and the corner of a sheet: `theme.tabs`, `scrollbar`, `table`, `bars` and `floating.sheet_radius`.
+- `.strip_style(…)` on tab controls, and `.style(…)` on text boxes, multi line text boxes and number fields.
 - `.style(…)` on check boxes, radio buttons and groups, switches, sliders, range sliders, progress bars and badges changes the colours and shape of one control, as on buttons.
 - A link of a `markup_text_block` is a Tab stop and a link to screen readers, with a focus ring, Enter and the screen reader's click. It is followed when the mouse is released over it, not when pressed. The block's text is read, which it was not before.
 - A `selectable` text block can be copied from the keyboard with Ctrl+C and by a screen reader's Copy action.

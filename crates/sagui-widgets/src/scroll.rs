@@ -7,6 +7,7 @@ use sagui_core::render::PaintCx;
 use sagui_core::tree::{Cx, NodeFlags, NodeRef, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
 use std::any::Any;
+use std::cell::Cell;
 use std::rc::Rc;
 
 /// Reads and moves the position of a scroll view. Create one with [`scroll_handle`].
@@ -299,6 +300,9 @@ pub(crate) struct Scrollbar {
     hovered: bool,
     dragging: bool,
     grab_offset: f64,
+    /// How far from the edge a thumb was painted under the pointer, for a theme
+    /// with one wider than [`Scrollbar::HIT_WIDTH`].
+    reach: Cell<f64>,
 }
 
 /// Vertical [`Scrollbar`] (the default axis).
@@ -374,18 +378,23 @@ impl Scrollbar {
         }
         match self.axis {
             ScrollAxis::Vertical => {
-                pos.x >= track_bounds.x1 - Self::HIT_WIDTH
+                pos.x >= track_bounds.x1 - self.breadth()
                     && pos.x <= track_bounds.x1
                     && pos.y >= track_bounds.y0
                     && pos.y <= track_bounds.y1
             }
             ScrollAxis::Horizontal => {
-                pos.y >= track_bounds.y1 - Self::HIT_WIDTH
+                pos.y >= track_bounds.y1 - self.breadth()
                     && pos.y <= track_bounds.y1
                     && pos.x >= track_bounds.x0
                     && pos.x <= track_bounds.x1
             }
         }
+    }
+
+    /// The width along the edge that belongs to the bar.
+    pub(crate) fn breadth(&self) -> f64 {
+        Self::HIT_WIDTH.max(self.reach.get())
     }
 
     /// Whether `pos` is on the thumb itself rather than elsewhere on the track.
@@ -501,13 +510,14 @@ impl Scrollbar {
         let theme = cx.theme();
         // Thin at rest so it covers as little content as it can; twice as wide
         // under the pointer so it is easy to grab.
-        let unit = f64::from(theme.metrics.gap_label);
-        let bar_w = if self.dragging || self.hovered {
-            unit * 2.0
+        let sizes = theme.scrollbar;
+        let bar_w = f64::from(if self.dragging || self.hovered {
+            sizes.hover_width
         } else {
-            unit
-        };
-        let margin = unit * 0.5;
+            sizes.width
+        });
+        let margin = f64::from(sizes.width) * 0.5;
+        self.reach.set(f64::from(sizes.hover_width) + margin);
         let thumb_rect = match self.axis {
             ScrollAxis::Vertical => Rect::from_origin_size(
                 Point::new(track_bounds.x1 - bar_w - margin, thumb_pos),
@@ -779,7 +789,11 @@ impl ScrollViewerWidget {
             _ => false,
         };
         let (v, h) = (shown(self.v_vis, max.y), shown(self.h_vis, max.x));
-        let corner = if v && h { Scrollbar::HIT_WIDTH } else { 0.0 };
+        let corner = if v && h {
+            self.scrollbar.breadth()
+        } else {
+            0.0
+        };
         // The thumb works from its track's length, so the content is given as that
         // much more than the range.
         [

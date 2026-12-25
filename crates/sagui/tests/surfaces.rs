@@ -372,6 +372,7 @@ fn surfaces_follow_oversized_metrics_and_type() {
         t.metrics.control_height = 60.0;
         t.metrics.row_height = 70.0;
         t.floating.row_height = 66.0;
+        t.tabs.height = 64.0;
         t.typography.body.size = 28.0;
         t.typography.label.size = 28.0;
         t.typography.caption.size = 24.0;

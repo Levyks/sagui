@@ -269,3 +269,47 @@ fn configure_keeps_edits_until_the_mode_changes() {
     assert_eq!(dark.colors, Theme::sagui().dark().colors);
     assert_eq!(dark.button.radius, 0.0);
 }
+
+/// Every size of a theme, by its path: `tabs.height`.
+fn sizes(theme: &Theme) -> Vec<(String, f64)> {
+    let (mut path, mut found) = (Vec::new(), Vec::new());
+    for line in format!("{theme:#?}").lines() {
+        let line = line.trim().trim_end_matches(',');
+        if line.starts_with(['}', ')']) {
+            path.pop();
+        } else if line.ends_with(['{', '(']) {
+            path.push(line.split(':').next().unwrap_or_default().to_owned());
+        } else if let Some((name, value)) = line.split_once(": ")
+            && let Ok(value) = value.parse()
+        {
+            let mut full = path[1..].join(".");
+            full.push('.');
+            full.push_str(name);
+            found.push((full.trim_start_matches('.').to_owned(), value));
+        }
+    }
+    found
+}
+
+/// A new token with `height` in its name fails here until `scale_text` grows
+/// it, or it is listed as one that holds no text.
+#[test]
+fn every_height_that_holds_text_grows_with_the_text() {
+    const NO_TEXT: [&str; 2] = ["progress.height", "toggle.height"];
+    for theme in [Theme::sagui(), Theme::windows()] {
+        for theme in [theme, theme.density(Density::Touch)] {
+            let (before, after) = (sizes(&theme), sizes(&theme.scale_text(1.5)));
+            assert_eq!(before.len(), after.len());
+            let mut heights = 0;
+            for ((name, old), (_, new)) in before.iter().zip(&after) {
+                let last = name.rsplit('.').next().unwrap_or_default();
+                if last.ends_with("height") && !NO_TEXT.contains(&name.as_str()) {
+                    heights += 1;
+                    assert!(new > old, "{name} did not grow: {old}");
+                }
+            }
+            assert!(heights >= 12, "the sizes were not read: {heights}");
+            assert_eq!(theme.scale_text(1.5).toast.width, theme.toast.width * 1.5);
+        }
+    }
+}

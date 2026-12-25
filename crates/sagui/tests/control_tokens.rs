@@ -2,8 +2,10 @@
 //! tooltip, and the `.style` closures.
 #![cfg(feature = "headless")]
 
+use sagui::core::accesskit::Role;
 use sagui::core::color::Brush;
 use sagui::core::render::RenderCommand;
+use sagui::core::tree::NodeFlags;
 use sagui::headless::TestApp;
 use sagui::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -496,4 +498,173 @@ fn a_radio_is_round_unless_its_style_squares_it() {
         let off = (w - ww).abs() + (h - wh).abs() + (r - wr).abs();
         assert!(off < 0.001, "{w} x {h}, radius {r}");
     }
+}
+
+// --- Tabs, scroll bars, table headers, text fields and the bars of a phone ---
+
+fn pages(style: bool) -> impl View {
+    let tabs = tab_control(
+        signal(0),
+        vec![
+            tab_item("One", label("1")),
+            tab_item("Two", label("2")).enabled(false),
+        ],
+    );
+    let tabs = if style {
+        tabs.strip_style(|s, _, _| TabsStyle {
+            indicator: PINK,
+            selected_text: PINK,
+            radius: 2.0,
+            ..s
+        })
+    } else {
+        tabs
+    };
+    tabs.frame_width(300.0).frame_height(120.0)
+}
+
+fn rects(ui: &TestApp) -> Vec<(f64, f64)> {
+    ui.commands()
+        .iter()
+        .filter_map(|c| match c {
+            RenderCommand::FillRect { rect, .. } => Some((rect.width(), rect.height())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn tabs_take_their_sizes_from_the_theme() {
+    let theme = Theme::sagui().configure(|t| {
+        t.tabs.height = 60.0;
+        t.tabs.indicator = 7.0;
+        t.tabs.padding_x = 30.0;
+    });
+    let mut plain = mount(Theme::sagui(), || pages(false));
+    let mut ui = mount(theme, || pages(false));
+    assert!(rects(&ui).iter().any(|&(_, h)| h == 7.0));
+    assert!(!rects(&plain).iter().any(|&(_, h)| h == 7.0));
+    let second = |ui: &mut TestApp| ui.by_role(Role::Tab).name("Two").bounds();
+    assert_eq!(second(&mut plain).height() + 24.0, second(&mut ui).height());
+    assert_eq!(second(&mut plain).width() + 36.0, second(&mut ui).width());
+
+    let pill = |radius| {
+        let theme = Theme::sagui().configure(move |t| t.tabs.radius = radius);
+        let ui = mount(theme, || {
+            tab_control(signal(0), vec![tab_item("One", label("1"))]).style(TabStyle::Pill)
+        });
+        boxes(&ui)[0].2
+    };
+    assert_eq!((pill(7.0), pill(2.0)), (7.0, 2.0));
+}
+
+#[test]
+fn a_strip_style_changes_only_its_own_strip() {
+    let changed = changed(pages);
+    assert!(!changed.is_empty());
+    let ui = mount(Theme::sagui(), || vstack((pages(true), pages(false))));
+    let pink_boxes = rects_of(&ui, PINK);
+    assert_eq!(pink_boxes, 1, "one marker");
+}
+
+fn rects_of(ui: &TestApp, color: Color) -> usize {
+    ui.commands()
+        .iter()
+        .filter(
+            |c| matches!(c, RenderCommand::FillRect { brush: Brush::Solid(b), .. } if *b == color),
+        )
+        .count()
+}
+
+#[test]
+fn a_scroll_bar_takes_its_widths_from_the_theme() {
+    let theme = Theme::sagui().configure(|t| {
+        t.scrollbar.width = 9.0;
+        t.scrollbar.hover_width = 22.0;
+    });
+    let mut ui = mount(theme, || {
+        scroll_viewer(label("Tall").height(900.0))
+            .frame_width(300.0)
+            .frame_height(200.0)
+    });
+    let thumb = |ui: &TestApp| boxes(ui).iter().find(|b| b.1 > 20.0).map(|b| b.0).unwrap();
+    assert_eq!(thumb(&ui), 9.0);
+    // Wider than the usual area that takes the pointer: it grows with the bar.
+    ui.move_to(Point::new(299.0 - 2.0, 40.0));
+    ui.advance_time(Duration::from_secs(1));
+    assert_eq!(thumb(&ui), 22.0);
+    ui.move_to(Point::new(300.0 - 20.0, 40.0));
+    ui.advance_time(Duration::from_secs(1));
+    assert_eq!(thumb(&ui), 22.0);
+}
+
+#[test]
+fn a_table_header_has_its_own_height() {
+    let top = |height: f32| {
+        let theme = Theme::sagui().configure(move |t| t.table.header_height = height);
+        let mut ui = mount(theme, || {
+            table(signal(vec![1u32]), |n| *n)
+                .columns([Column::number("Number", |n: &u32| f64::from(*n))])
+                .frame_height(200.0)
+        });
+        ui.by_text("1").bounds().y0
+    };
+    assert_eq!(top(52.0) - top(32.0), 20.0);
+}
+
+fn fields(style: bool) -> impl View {
+    let pink = |s: InputStyle, _: &Theme, _: NodeFlags| InputStyle {
+        background: PINK,
+        border: PINK,
+        radius: 0.0 * s.radius,
+    };
+    let (mut one, mut two, mut three) = (
+        text_box(signal(String::from("a"))),
+        multi_line_text_box(signal(String::from("b"))),
+        numeric_up_down(signal(1i32)),
+    );
+    if style {
+        (one, two, three) = (one.style(pink), two.style(pink), three.style(pink));
+    }
+    vstack((one, two, three))
+}
+
+#[test]
+fn a_style_changes_the_three_text_fields_and_only_them() {
+    let ui = mount(Theme::sagui(), || vstack((fields(true), fields(false))));
+    let pink = fills(&ui).iter().filter(|c| **c == PINK).count();
+    assert_eq!(pink, 3);
+}
+
+#[test]
+fn a_styled_field_keeps_the_colours_of_disabled_and_wrong() {
+    let pink = |s: InputStyle, _: &Theme, _: NodeFlags| InputStyle {
+        background: PINK,
+        border: PINK,
+        ..s
+    };
+    let off = mount(Theme::sagui(), || {
+        text_box(signal(String::new())).enabled(false).style(pink)
+    });
+    assert!(!frame(&off).iter().any(|c| c.contains(&format!("{PINK:?}"))));
+
+    let wrong = mount(Theme::sagui(), || {
+        text_box(signal(String::new()))
+            .validate(|_| Err::<(), _>("Wrong"))
+            .style(pink)
+    });
+    let danger = Theme::sagui().colors.danger;
+    let borders: Vec<Color> = wrong
+        .commands()
+        .iter()
+        .filter_map(|c| match c {
+            RenderCommand::StrokeRoundedRect {
+                brush: Brush::Solid(color),
+                ..
+            } => Some(*color),
+            _ => None,
+        })
+        .collect();
+    assert!(borders.contains(&danger) && !borders.contains(&PINK));
+    assert!(fills(&wrong).contains(&PINK));
 }

@@ -53,6 +53,8 @@ pub(crate) enum Hover {
 pub(crate) struct Look {
     pub row: f64,
     pub header: f64,
+    /// Room for the horizontal scroll bar.
+    pub bar: f64,
     /// Inside a cell, left and right.
     pub pad: f64,
     /// The measured height of one line of cell text.
@@ -70,7 +72,8 @@ impl Look {
     fn of(theme: &Theme) -> Self {
         Self {
             row: f64::from(theme.row.height),
-            header: f64::from(theme.row.height),
+            header: f64::from(theme.table.header_height),
+            bar: Scrollbar::HIT_WIDTH.max(crate::chrome::scrollbar_gutter(theme)),
             pad: f64::from(theme.row.padding_x),
             text: f64::from(theme.typography.body.line_height),
             inset: f64::from(theme.floating.padding),
@@ -516,7 +519,7 @@ impl Core {
         self.fit_columns();
         if self.columns.max_scroll() > 0.5 {
             // The rows end where the scrollbar begins.
-            self.bar_room = Scrollbar::HIT_WIDTH.min(self.body.height().max(0.));
+            self.bar_room = self.look.bar.min(self.body.height().max(0.));
             self.body.y1 -= self.bar_room;
             self.fit_columns();
         }
