@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 143/151 tasks. 0.4.1: 16/16, 0.5.0: 127/135 |
-| Next action | M29 to M32, N06, then E04, E07, E08 |
-| Last verified task | M33 |
+| Progress | 144/151 tasks. 0.4.1: 16/16, 0.5.0: 128/135 |
+| Next action | M29 to M32, then E04, E07, E08 |
+| Last verified task | N06 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -76,6 +76,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24, 008e402 | M26 | 2,164 tests on Debian 13; X11 with openbox, Wayland with headless weston; web pages, tray over D-Bus, light and dark, custom title bar and Alt+Tab tried | a real Linux desktop, a drawn tray icon, input on Wayland, other window managers; a stopped X server still ends the application inside winit |
 | 2026-12-24, 6034054 | E03 I10 M12 | full check with 2,225 tests; 8 tests of links that failed before; frame times in Chrome and Firefox in wasm.md | no real screen reader was used; Safari never tried |
 | 2026-12-24, 02a1083 | M33 | 2,251 tests on Windows, 2,259 on Debian; 1,236 glyphs equal to an independent reader; 100,000 damaged fonts | Fedora's own font and desktop never tried |
+| 2026-12-24, 1b7da9c | N06 | 2,397 tests; draw commands equal to before over 33,800 and 10,224 frames; all sizes within limits | none |
 
 ## Decisions already made
 
@@ -213,7 +214,7 @@ What each widget lacks, and whether an application could add it with today's pub
 - [x] **N03** Ship `Theme::sagui()` as the default and `Theme::windows()`, both in light and dark, with `.accent(…)`, `.radius(…)` and `.density(…)`. Changing the accent must recompute its text, selection and pill colours and keep them readable.
 - [x] **N04** Follow the system light/dark setting by default, with a clear way to force one. Following the Windows accent colour is optional.
 - [x] **N05** Make every widget read corners, heights, gaps and text sizes from the theme. In 0.4.0 only the button reads `radius`, nothing reads `spacing`, and 71 corner sizes are written in the code. Finish with a test that sets extreme values and finds no widget ignoring them.
-- [ ] **N06** Give each widget its own small set of overridable tokens, for example `theme.button.radius`. A `.style(…)` closure receives the finished default style, so an app can change one value. Finished after an audit on 2026-12-24: tokens for every main control, `.style` where one control alone is worth changing.
+- [x] **N06** Give each widget its own small set of overridable tokens, for example `theme.button.radius`. A `.style(…)` closure receives the finished default style, so an app can change one value. Finished after an audit on 2026-12-24: tokens for every main control, `.style` where one control alone is worth changing.
 - [x] **N07** Add text presets for title, heading, label, description, caption and code, plus `.danger()`, `.warning()` and `.success()` that follow the theme. Give text blocks `.padding(…)`, which they lack.
 - [x] **N08** Test contrast for both themes, both modes, every built-in accent and a range of custom accents: 4.5:1 for text and 3:1 for control outlines, including on selected rows.
 - [x] **N09** Measure the cost of passing the larger theme to paint calls. Share it instead of copying it if that matters.
