@@ -865,7 +865,6 @@ mod desktop {
 }
 
 /// crates/sagui/docs/controls.md
-#[allow(dead_code)]
 mod theme_button {
     use sagui::headless::TestApp;
     use sagui::prelude::*;
@@ -889,8 +888,11 @@ mod theme_button {
     #[test]
     fn the_first_click_changes_the_theme() {
         let mode = signal(ThemeMode::System);
-        let mut ui = TestApp::new(theme_button(mode)).theme_mode(mode);
+        let mut ui = TestApp::builder()
+            .mount(move || theme_button(mode))
+            .theme_mode(mode);
         ui.set_system_dark(true);
+        ui.pump_frame();
         ui.button("Light").click();
         assert!(!ui.theme().dark);
         ui.button("Dark").click();
@@ -898,6 +900,7 @@ mod theme_button {
     }
 }
 
+#[allow(dead_code)]
 mod controls {
     use sagui::prelude::*;
 
