@@ -141,7 +141,9 @@ impl TestHarness {
                 // Child windows post to the opener's queue and ask the same
                 // system, as they share one event loop on a real host.
                 let (tasks, system) = (self.tasks.clone(), self.system.clone());
-                TestBuilder::sharing(self.tree.new_child_tree(), tasks, system)
+                let mut tree = self.tree.new_child_tree();
+                tree.set_window_title(request.title);
+                TestBuilder::sharing(tree, tasks, system)
                     .size(request.size.width, request.size.height)
                     .scale(self.tree.dpi_scale())
                     .theme(self.tree.theme())

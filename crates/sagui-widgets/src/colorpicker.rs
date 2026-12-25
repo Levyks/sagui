@@ -29,6 +29,7 @@ pub struct ColorPicker {
     alpha: bool,
     swatches: Vec<Color>,
     width: ReactiveProp<f64>,
+    style: crate::textbox::InputRestyle,
 }
 
 const PRESETS: [Color; 8] = [
@@ -57,6 +58,7 @@ pub fn color_picker(color: impl Bind<Color>) -> ColorPicker {
         alpha: false,
         swatches: PRESETS.to_vec(),
         width: 140.0.into_reactive(),
+        style: None,
     }
 }
 
@@ -81,6 +83,8 @@ impl ColorPicker {
         self.hug_width()
     }
 
+    crate::textbox::input_style_method!(style);
+
     common_modifiers!();
     common_height!();
     common_size!();
@@ -102,6 +106,7 @@ impl View for ColorPicker {
             pick: signal(None),
             invalid,
             fade: Default::default(),
+            style: self.style,
         };
         let id = self.options.insert(tree, self.color, widget);
         modifiers.apply(tree, id)
@@ -131,6 +136,7 @@ struct ColorField {
     pick: RwSignal<Option<Color>>,
     invalid: Rc<Cell<bool>>,
     fade: crate::button::Fade,
+    style: crate::textbox::InputRestyle,
 }
 
 impl ColorField {
@@ -230,11 +236,18 @@ impl Widget for ColorField {
     }
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let invalid = self.invalid.get();
-        chrome::field_with(cx, bounds, state, invalid, false, &None, |cx| {
-            let radius = f64::from(cx.theme().input.radius);
-            let fill = self.fade.fill(cx, state, radius);
-            crate::button::paint_surface(cx, bounds, &fill);
-        });
+        chrome::field_with(
+            cx,
+            bounds,
+            state,
+            invalid,
+            false,
+            &self.style,
+            |cx, style| {
+                let fill = self.fade.fill(cx, state, style.radius);
+                crate::button::paint_surface(cx, bounds, &fill);
+            },
+        );
         let theme = cx.theme();
         let c = theme.colors;
         let inset = f64::from(theme.input.padding_y);

@@ -1,4 +1,4 @@
-pub use kurbo::{Affine, BezPath, Insets, Point, Rect, RoundedRect, Size, Vec2};
+pub use kurbo::{Affine, BezPath, Insets, Point, Rect, RoundedRect, RoundedRectRadii, Size, Vec2};
 
 /// Two-pass layout constraints passed into `measure`.
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -171,6 +171,7 @@ impl CodeBox {
     crate::form::field_methods!(String);
     crate::form::string_methods!();
     area_methods!();
+    crate::textbox::input_style_method!(area.restyle);
 
     /// The language that is highlighted, such as [`syntax::JSON`](crate::syntax::JSON)
     /// or one of the application's. The default is [`PLAIN`].
@@ -325,12 +326,18 @@ impl CodeLayer for Code {
         self.numbers
     }
 
-    fn paint_gutter(&self, cx: &mut PaintCx<'_>, bounds: Rect, width: f64) {
+    fn paint_gutter(
+        &self,
+        cx: &mut PaintCx<'_>,
+        bounds: Rect,
+        width: f64,
+        style: &crate::textbox::InputStyle,
+    ) {
         let theme = *cx.theme();
         // Only rounded-rect and rect fills, which every backend draws exactly: a rounded
         // rect that overshoots the gutter, then the overshoot painted back.
         let inner = bounds.inset(-1.0);
-        let radius = (f64::from(theme.input.radius) - 1.0).max(0.0);
+        let radius = (style.radius - 1.0).max(0.0);
         let right = (bounds.x0 + width).min(inner.x1);
         if right <= inner.x0 {
             return;
@@ -340,7 +347,7 @@ impl CodeLayer for Code {
         cx.fill_rounded_rect(RoundedRect::from_rect(rounded, radius), theme.colors.hover);
         if over > right {
             let back = Rect::new(right, inner.y0, over, inner.y1);
-            cx.fill_rect(back, theme.colors.surface);
+            cx.fill_rect(back, style.background);
         }
     }
 

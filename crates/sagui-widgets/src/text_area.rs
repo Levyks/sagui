@@ -40,7 +40,13 @@ pub(crate) trait CodeLayer {
     fn color(&self, kind: TokenKind, theme: &Theme) -> Color;
     fn line_numbers(&self) -> bool;
     /// The background of the line numbers, `width` wide from the left edge of the box.
-    fn paint_gutter(&self, cx: &mut PaintCx<'_>, bounds: Rect, width: f64);
+    fn paint_gutter(
+        &self,
+        cx: &mut PaintCx<'_>,
+        bounds: Rect,
+        width: f64,
+        style: &crate::textbox::InputStyle,
+    );
     /// The number of line `line`, counted from 0.
     fn paint_number(&self, cx: &mut PaintCx<'_>, line: usize, at: Point, size: f64);
     /// [`Widget::preview_key`]; `editable` is whether the box can be typed in now.
@@ -1213,11 +1219,19 @@ impl Widget for TextAreaWidget {
         let font = self.font();
         let invalid = self.invalid.get();
         let (read_only, restyle) = (self.read_only, &self.restyle);
-        crate::chrome::field_with(cx, bounds, state, invalid, read_only, restyle, |cx| {
-            if let Some(code) = self.code.as_deref().filter(|_| self.line_numbers) {
-                code.paint_gutter(cx, bounds, gutter_w);
-            }
-        });
+        crate::chrome::field_with(
+            cx,
+            bounds,
+            state,
+            invalid,
+            read_only,
+            restyle,
+            |cx, style| {
+                if let Some(code) = self.code.as_deref().filter(|_| self.line_numbers) {
+                    code.paint_gutter(cx, bounds, gutter_w, style);
+                }
+            },
+        );
 
         // Content rect: bounds minus padding (rows never paint over the border/padding).
         let content = Rect::new(

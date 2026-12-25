@@ -1567,7 +1567,7 @@ impl SingleLineEditor {
         let invalid = self.invalid.as_ref().is_some_and(|i| i.get());
         let quiet = self.read_only && !self.plain;
         let restyle = &self.restyle;
-        crate::chrome::field_with(cx, bounds, state, invalid, quiet, restyle, |_| {});
+        crate::chrome::field_with(cx, bounds, state, invalid, quiet, restyle, |_, _| {});
         self.paint_text(cx, bounds, state, placeholder);
     }
 
