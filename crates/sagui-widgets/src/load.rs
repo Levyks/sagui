@@ -6,7 +6,9 @@ use sagui_core::{
     host::{ui_dispatcher, window_hidden},
     id::{NodeId, SignalId},
     localization::{Localization, Message},
-    reactive::{self, Effect, FxHashSet, Memo, RwSignal, batch, on_cleanup, signal, untracked},
+    reactive::{
+        self, Effect, FxHashSet, Memo, ReadSignal, RwSignal, batch, on_cleanup, signal, untracked,
+    },
     render::PaintCx,
     task::{MaybeSend, Task, has_spawner, start},
     timer::{Debounced, debounce},
@@ -62,7 +64,7 @@ struct Shared {
     timed: Cell<bool>,
     /// The timer of [`Load::every`] has passed and nothing was asked since.
     due: RwSignal<bool>,
-    hidden: Option<RwSignal<bool>>,
+    hidden: Option<ReadSignal<bool>>,
     task: RefCell<Option<Task>>,
     /// Views of this load in the tree.
     views: Cell<usize>,
