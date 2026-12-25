@@ -1,8 +1,10 @@
 //! [`Badge`] status pills and the [`count_pill`].
 
+use crate::chrome::Restyle;
 use crate::label::{IntoTextSource, TextSource};
 use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
+use sagui_core::geometry::RoundedRect;
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
@@ -10,6 +12,7 @@ use sagui_core::render::{Icon, PaintCx};
 use sagui_core::style::Theme;
 use sagui_core::tree::{NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
+use std::rc::Rc;
 
 /// The colours of a [`Badge`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -64,6 +67,26 @@ fn colors(theme: &Theme, tone: Tone, disabled: bool) -> (Option<Color>, Color) {
     }
 }
 
+/// What a badge paints, for [`Badge::style`].
+///
+/// Each call gets the style that the theme gives for the state and returns the
+/// one to paint. Later releases may add fields, so write a style from the given
+/// one, with `..s`:
+/// `BadgeStyle { radius: 4.0, ..s }`.
+#[derive(Clone, Copy, Debug)]
+pub struct BadgeStyle {
+    /// Fill of the pill; transparent for none.
+    pub background: Color,
+    /// Text and icon.
+    pub foreground: Color,
+    pub border: Option<Color>,
+    pub radius: f64,
+}
+
+/// Paints the pill as the style says, from the style of the theme, and returns
+/// the colour of the text.
+type Custom = dyn Fn(&mut PaintCx<'_>, Rect, BadgeStyle, NodeFlags) -> Color;
+
 /// A short status in a pill, made by [`badge`] or [`count_pill`].
 pub struct Badge {
     modifiers: sagui_core::tree::Modifiers,
@@ -72,6 +95,7 @@ pub struct Badge {
     tone: ReactiveProp<BadgeTone>,
     /// Whether the text is a count, whose zero is shown muted.
     count: bool,
+    style: Restyle<Custom>,
 }
 
 /// A short status such as "Draft", neutral until a tone is chosen. It takes no
@@ -87,6 +111,7 @@ pub fn badge(text: impl IntoTextSource) -> Badge {
         icon: None,
         tone: ReactiveProp::Static(BadgeTone::Neutral),
         count: false,
+        style: None,
     }
 }
 
@@ -127,6 +152,35 @@ impl Badge {
     /// An icon before the text. It is decorative: the text is what is read.
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// Adjusts the look. `f` receives the style the theme and the tone give and
+    /// the state of the widget, and returns the style to paint. A disabled
+    /// badge keeps the disabled colours.
+    pub fn style(
+        mut self,
+        f: impl Fn(BadgeStyle, &Theme, NodeFlags) -> BadgeStyle + 'static,
+    ) -> Self {
+        self.style = Some(Rc::new(Box::new(
+            move |cx: &mut PaintCx<'_>, bounds, default: BadgeStyle, state: NodeFlags| {
+                let theme = *cx.theme();
+                let mut style = f(default, &theme, state);
+                if state.contains(NodeFlags::DISABLED) {
+                    style.background = default.background;
+                    style.foreground = default.foreground;
+                    style.border = style.border.map(|_| theme.colors.hairline);
+                }
+                let shape = RoundedRect::from_rect(bounds, style.radius.max(0.0));
+                if style.background.a != 0 {
+                    cx.fill_rounded_rect(shape, style.background);
+                }
+                if let Some(border) = style.border {
+                    cx.stroke_rounded_rect(shape, border, 1.0);
+                }
+                style.foreground
+            },
+        )));
         self
     }
 
@@ -209,18 +263,33 @@ impl Widget for BadgeWidget {
             Some(_) => icon_side(&theme) + f64::from(theme.metrics.gap_label),
             None => 0.0,
         };
-        let height = f64::from(caption.line_height + theme.metrics.gap_label);
-        let width = lead + self.text_size.width + f64::from(theme.metrics.gap_label) * 4.0;
+        let height = f64::from(caption.line_height + theme.badge.padding_y * 2.0);
+        let width = lead + self.text_size.width + f64::from(theme.badge.padding_x) * 2.0;
         constraints.constrain(Size::new(width.max(height), height))
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
         let (fill, ink) = colors(&theme, self.tone(), state.contains(NodeFlags::DISABLED));
-        if let Some(fill) = fill {
-            let radius = bounds.height() as f32 * 0.5;
-            cx.fill_rounded_rect(crate::chrome::rounded(bounds, radius), fill);
-        }
+        let pill = bounds.height() as f32 * 0.5;
+        let radius = theme.badge.radius.unwrap_or(pill);
+        let ink = match &self.source.style {
+            Some(custom) => {
+                let style = BadgeStyle {
+                    background: fill.unwrap_or(Color::TRANSPARENT),
+                    foreground: ink,
+                    border: None,
+                    radius: radius.into(),
+                };
+                custom(cx, bounds, style, state)
+            }
+            None => {
+                if let Some(fill) = fill {
+                    cx.fill_rounded_rect(crate::chrome::rounded(bounds, radius), fill);
+                }
+                ink
+            }
+        };
         let icon = icon_side(&theme);
         let lead = match self.source.icon {
             Some(_) => icon + f64::from(theme.metrics.gap_label),

@@ -495,6 +495,9 @@ fn sizes_come_from_the_theme() {
     let theme = Theme::sagui().configure(|t| {
         t.button.height = 70.0;
         t.check.size = 40.0;
+        t.toggle.height = 42.0;
+        t.slider.thumb = 40.0;
+        t.progress.height = 15.0;
         t.metrics.icon_size = 50.0;
         t.typography.caption.line_height = 36.0;
     });

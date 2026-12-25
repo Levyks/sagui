@@ -1,3 +1,4 @@
+use crate::chrome::Restyle;
 use crate::label::{IntoTextSource, TextSource};
 use rustc_hash::FxHashSet;
 use sagui_core::animation::Transition;
@@ -12,6 +13,21 @@ use sagui_core::tree::{Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree
 use std::cell::Cell;
 use std::rc::Rc;
 
+/// What a switch paints, for [`ToggleSwitch::style`].
+///
+/// Each call gets the style that the theme gives for the state and returns the
+/// one to paint. Later releases may add fields, so write a style from the given
+/// one, with `..s`:
+/// `ToggleStyle { knob: Color::WHITE, ..s }`.
+#[derive(Clone, Copy, Debug)]
+pub struct ToggleStyle {
+    pub track: Color,
+    pub knob: Color,
+}
+
+/// Track and knob at `t` of the way from off to on.
+type Custom = dyn Fn(&Theme, NodeFlags, f64, f64) -> ToggleStyle;
+
 pub struct ToggleSwitch {
     modifiers: sagui_core::tree::Modifiers,
     text: TextSource,
@@ -19,6 +35,7 @@ pub struct ToggleSwitch {
     /// `None` follows the theme.
     font_size: Option<ReactiveProp<f64>>,
     options: crate::form::InputOptions<bool>,
+    style: Restyle<Custom>,
 }
 
 /// Creates a two-way reactive `ToggleSwitch` bound to `on`.
@@ -29,11 +46,37 @@ pub fn toggle_switch(text: impl IntoTextSource, on: impl Bind<bool>) -> ToggleSw
         on: on.bind(),
         font_size: None,
         options: Default::default(),
+        style: None,
     }
 }
 
 impl ToggleSwitch {
     crate::form::input_methods!(bool);
+
+    /// Adjusts the colours. `f` receives the style of the theme, the state of
+    /// the widget and whether the switch is on, and returns the style to paint.
+    /// While the knob moves or the pointer comes over, it is called for both
+    /// ends and the two are blended, so it never sees a state in between. A
+    /// disabled switch keeps the disabled colours.
+    pub fn style(
+        mut self,
+        f: impl Fn(ToggleStyle, &Theme, NodeFlags, bool) -> ToggleStyle + 'static,
+    ) -> Self {
+        self.style = Some(Rc::new(Box::new(
+            move |theme: &Theme, state: NodeFlags, t, hover| {
+                let look = |on, state: NodeFlags| {
+                    let style = colors(theme, on, state);
+                    if state.contains(NodeFlags::DISABLED) {
+                        style
+                    } else {
+                        f(style, theme, state, on)
+                    }
+                };
+                blend(look, state, t, hover)
+            },
+        )));
+        self
+    }
 
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
         self.font_size = Some(size.into_reactive());
@@ -55,6 +98,7 @@ struct ToggleSwitchWidget {
     hover: Transition,
     /// Set while there is an error to show.
     invalid: Rc<Cell<bool>>,
+    style: Restyle<Custom>,
 }
 
 impl ToggleSwitch {
@@ -82,6 +126,7 @@ impl View for ToggleSwitch {
                 knob: Default::default(),
                 hover: Default::default(),
                 invalid: Default::default(),
+                style: self.style,
             };
             options.invalid = Some(view.invalid.clone());
             options.insert(tree, view.on.clone(), view)
@@ -101,24 +146,42 @@ impl ToggleSwitchWidget {
     }
 }
 
-/// The switch is two checkboxes long and a little taller than one.
 fn track_size(theme: &Theme) -> Size {
-    let side = f64::from(theme.check.size);
-    Size::new(side * 2.0, side + 2.0)
+    Size::new(theme.toggle.width.into(), theme.toggle.height.into())
 }
 
 /// Track and knob.
-fn colors(theme: &Theme, on: bool, state: NodeFlags) -> (Color, Color) {
+fn colors(theme: &Theme, on: bool, state: NodeFlags) -> ToggleStyle {
     let c = theme.colors;
     let disabled = state.contains(NodeFlags::DISABLED);
     // A light knob on the grey track, in both modes.
     let light = if theme.dark { c.text } else { c.surface };
-    match () {
+    let (track, knob) = match () {
         () if disabled && on => (c.field, c.surface),
         () if disabled => (c.disabled_fill, c.field),
         () if on => (c.accent, c.on_accent),
         () if state.contains(NodeFlags::HOVERED) => (c.muted, light),
         () => (c.control, light),
+    };
+    ToggleStyle { track, knob }
+}
+
+/// The colours at `t` of the way from off to on, the pointer `hover` of the way
+/// over it. The track under the pointer is stronger while the switch is off.
+fn blend(
+    look: impl Fn(bool, NodeFlags) -> ToggleStyle,
+    state: NodeFlags,
+    t: f64,
+    hover: f64,
+) -> ToggleStyle {
+    let idle = state - NodeFlags::HOVERED;
+    let (rest, over) = (look(false, idle), look(false, idle | NodeFlags::HOVERED));
+    let lit = look(true, state);
+    let off = crate::chrome::mix(rest.track, over.track, hover);
+    let knob = crate::chrome::mix(rest.knob, over.knob, hover);
+    ToggleStyle {
+        track: crate::chrome::mix(off, lit.track, t),
+        knob: crate::chrome::mix(knob, lit.knob, t),
     }
 }
 
@@ -192,17 +255,11 @@ impl Widget for ToggleSwitchWidget {
             f64::from(u8::from(on)),
             theme.motion.slide,
         );
-        // The track under the pointer is stronger while the switch is off.
-        let idle = state - NodeFlags::HOVERED;
         let hover = self.hover.highlight(cx, state.contains(NodeFlags::HOVERED));
-        let off = crate::chrome::mix(
-            colors(&theme, false, idle).0,
-            colors(&theme, false, idle | NodeFlags::HOVERED).0,
-            hover,
-        );
-        let lit = colors(&theme, true, state);
-        let fill = crate::chrome::mix(off, lit.0, t);
-        let knob = crate::chrome::mix(colors(&theme, false, idle).1, lit.1, t);
+        let ToggleStyle { track: fill, knob } = match &self.style {
+            Some(custom) => custom(&theme, state, t, hover),
+            None => blend(|on, state| colors(&theme, on, state), state, t, hover),
+        };
         cx.fill_rounded_rect(RoundedRect::from_rect(track, radius), fill);
         if self.invalid.get() && !state.contains(NodeFlags::DISABLED) {
             cx.stroke_rounded_rect(
