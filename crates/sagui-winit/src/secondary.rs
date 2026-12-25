@@ -31,6 +31,8 @@ pub(crate) struct SecondaryWindow {
     pub(crate) title_theme: Option<winit::window::Theme>,
     pub(crate) render_list: RenderList,
     pub(crate) cursor_pos: Point,
+    /// What the pointer was last told to look like.
+    pub(crate) cursor_shown: winit::window::CursorIcon,
     pub(crate) clicks: ClickTracker,
     pub(crate) ime_area: Option<Rect>,
     pub(crate) touch: TouchGesture,
@@ -118,6 +120,7 @@ impl WinitAppHandler {
             title_theme,
             render_list: RenderList::new(),
             cursor_pos: Point::ORIGIN,
+            cursor_shown: Default::default(),
             clicks: ClickTracker::default(),
             ime_area: None,
             touch: TouchGesture::new(),
@@ -287,6 +290,16 @@ impl WinitAppHandler {
                     );
                 }
             }
+            WindowEvent::ModifiersChanged(_) => {
+                if let Some(sec) = self.secondary_windows.get_mut(idx)
+                    && sec.tree.is_dragging()
+                {
+                    sec.tree.dispatch_event(&Event::PointerMove {
+                        pos: sec.cursor_pos,
+                        modifiers,
+                    });
+                }
+            }
             WindowEvent::MouseWheel { delta, .. } => {
                 if let Some(sec) = self.secondary_windows.get_mut(idx) {
                     let (dx, dy) = wheel_lines(delta, sec.window.scale_factor());
@@ -370,6 +383,7 @@ impl WinitAppHandler {
         let Some(sec) = self.secondary_windows.get_mut(idx) else {
             return;
         };
+        crate::show_cursor(&sec.window, &sec.tree, None, &mut sec.cursor_shown);
         let new_windows = sec.tree.take_new_window_requests();
         if drain_window_commands(&mut sec.tree, Some(&sec.window), None) {
             self.close_secondary(idx);

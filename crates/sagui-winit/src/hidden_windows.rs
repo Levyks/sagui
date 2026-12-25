@@ -9,7 +9,7 @@ use sagui_core::{
     reactive::IntoReactive,
     render::PaintCx,
     style::{IntoThemeSource, Theme, ThemeMode},
-    tree::{Cx, NodeFlags, TreeLayoutCx, View, Widget},
+    tree::{CursorType, Cx, NodeFlags, TreeLayoutCx, View, Widget},
 };
 use winit::{
     event::{DeviceId, Ime, MouseButton as NativeMouseButton},
@@ -33,6 +33,13 @@ impl View for Probe {
 }
 
 impl Widget for Probe {
+    fn cursor(&self) -> Option<CursorType> {
+        match self {
+            Self::Main { .. } => Some(CursorType::Pointer),
+            Self::Secondary => Some(CursorType::Text),
+            Self::Popup => None,
+        }
+    }
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
     }
@@ -159,6 +166,19 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
                 .frame_count,
             1
         );
+        // Each window has the pointer its own tree asks for.
+        for window in [id, second] {
+            app.window_event(
+                el,
+                window,
+                WindowEvent::CursorMoved {
+                    device_id: DeviceId::dummy(),
+                    position: PhysicalPosition::new(24., 24.),
+                },
+            );
+        }
+        assert_eq!(app.cursor_shown, CursorIcon::Pointer);
+        assert_eq!(app.secondary_windows[0].cursor_shown, CursorIcon::Text);
         app.click_hidden(el, second);
         assert!(app.secondary_windows[0].tree.has_open_popups());
         assert!(!app.tree.has_open_popups());

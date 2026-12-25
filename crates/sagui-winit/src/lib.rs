@@ -385,6 +385,8 @@ pub(crate) struct WinitAppHandler {
     identity: Option<Box<Identity>>,
     title: String,
     title_signal: Option<ReadSignal<String>>,
+    /// What the main window's pointer was last told to look like.
+    cursor_shown: CursorIcon,
     initial_size: Size,
     decorations: bool,
     resizable: bool,
@@ -623,6 +625,7 @@ impl WinitAppHandler {
             identity: config.identity,
             title: config.title,
             title_signal: config.title_signal,
+            cursor_shown: CursorIcon::Default,
             initial_size: config.size,
             decorations: config.decorations,
             resizable: config.resizable,
@@ -1601,6 +1604,11 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         // Debounced callbacks. Their writes wake the loop through the observer.
         // A long press that picks something up writes nothing, so look for it.
         let idle = !self.tree.is_dragging();
+        let idle_secondaries: Vec<bool> = self
+            .secondary_windows
+            .iter()
+            .map(|w| !w.tree.is_dragging())
+            .collect();
         let elapsed = self.start_time.elapsed();
         let trees = std::iter::once(&mut self.tree)
             .chain(self.secondary_windows.iter_mut().map(|w| &mut w.tree))
@@ -1616,6 +1624,11 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             && let Some(w) = &self.window
         {
             w.request_redraw();
+        }
+        for (sec, idle) in self.secondary_windows.iter().zip(idle_secondaries) {
+            if idle && sec.tree.is_dragging() {
+                sec.window.request_redraw();
+            }
         }
         event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
@@ -1756,8 +1769,11 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             // Not reported as an event while the title bars are told a theme.
             self.read_system_theme(event_loop);
             if self.reduced_motion.is_none() {
-                self.tree
-                    .set_reduced_motion(motion::system_reduced_motion());
+                let reduced = motion::system_reduced_motion();
+                self.tree.set_reduced_motion(reduced);
+                for secondary in &mut self.secondary_windows {
+                    secondary.tree.set_reduced_motion(reduced);
+                }
             }
             // A file dialog belongs to the window the user works in. A menu from the
             // tray is gone by the time one opens.
@@ -1939,7 +1955,6 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 if self.tree.is_dragging() {
                     self.tree.cancel_drag();
                     if let Some(w) = &self.window {
-                        w.set_cursor(map_cursor_type(self.tree.active_cursor()));
                         w.request_redraw();
                     }
                 }
@@ -1984,24 +1999,10 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     .map(|w| w.scale_factor())
                     .unwrap_or(1.0);
                 self.cursor_pos = logical_point(position, scale);
-                let mut edge_cursor = None;
-                if !self.decorations
-                    && self.resizable
-                    && let Some(w) = &self.window
-                    && !w.is_maximized()
-                {
-                    edge_cursor = resize_direction_at(self.cursor_pos, w.inner_size(), scale)
-                        .map(resize_cursor);
-                }
                 self.tree.dispatch_event(&Event::PointerMove {
                     pos: self.cursor_pos,
                     modifiers: self.modifiers,
                 });
-                if let Some(w) = &self.window {
-                    let cursor =
-                        edge_cursor.unwrap_or_else(|| map_cursor_type(self.tree.active_cursor()));
-                    w.set_cursor(cursor);
-                }
                 if self.tree.needs_redraw()
                     && let Some(w) = &self.window
                 {
@@ -2042,14 +2043,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                         modifiers: self.modifiers,
                     },
                 };
-                let dragging = self.tree.is_dragging();
                 self.tree.dispatch_event(&ev);
-                if dragging
-                    && !self.tree.is_dragging()
-                    && let Some(w) = &self.window
-                {
-                    w.set_cursor(map_cursor_type(self.tree.active_cursor()));
-                }
                 if self.tree.needs_redraw()
                     && let Some(w) = &self.window
                 {
@@ -2147,7 +2141,6 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                             modifiers: self.modifiers,
                         },
                     };
-                    let dragging = self.tree.is_dragging();
                     self.tree.dispatch_event(&ev);
                     #[cfg(all(
                         feature = "inspect",
@@ -2158,12 +2151,6 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     #[cfg(target_arch = "wasm32")]
                     if let Some(page) = &self.page_share {
                         page.used(self.tree.event_used());
-                    }
-                    if dragging
-                        && !self.tree.is_dragging()
-                        && let Some(w) = &self.window
-                    {
-                        w.set_cursor(map_cursor_type(self.tree.active_cursor()));
                     }
                 }
                 if event.state == ElementState::Pressed
@@ -2201,11 +2188,29 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             }
             _ => {}
         }
+        self.show_main_cursor();
         self.process_window_commands(event_loop);
     }
 }
 
 impl WinitAppHandler {
+    /// The main window's pointer: the edges of a window without decorations
+    /// come before what the tree asks for.
+    fn show_main_cursor(&mut self) {
+        let Some(w) = &self.window else {
+            return;
+        };
+        // Not before the pointer was seen: the corner it starts at is an edge.
+        let edge = (self.cursor_pos != Point::ORIGIN
+            && !self.decorations
+            && self.resizable
+            && !w.is_maximized())
+        .then(|| resize_direction_at(self.cursor_pos, w.inner_size(), w.scale_factor()))
+        .flatten()
+        .map(resize_cursor);
+        show_cursor(w, &self.tree, edge, &mut self.cursor_shown);
+    }
+
     fn process_window_commands(&mut self, event_loop: &ActiveEventLoop) -> bool {
         let new_windows = self.tree.take_new_window_requests();
         for req in new_windows {
@@ -2258,6 +2263,16 @@ fn drain_window_commands(
         }
     }
     close
+}
+
+/// Gives `window` the pointer its tree asks for, or `edge` if there is one. The
+/// system is only told of a change; `shown` is what it was told last.
+fn show_cursor(window: &Window, tree: &UiTree, edge: Option<CursorIcon>, shown: &mut CursorIcon) {
+    let cursor = edge.unwrap_or_else(|| map_cursor_type(tree.active_cursor()));
+    if cursor != *shown {
+        *shown = cursor;
+        window.set_cursor(cursor);
+    }
 }
 
 fn map_cursor_type(c: sagui_core::tree::CursorType) -> CursorIcon {
