@@ -107,7 +107,13 @@ fn table_page(tree: &mut UiTree) -> sagui::core::id::NodeId {
 }
 
 /// Frames of one kind, rendered in turn, each with its damage.
-type Frames = (&'static str, Vec<(RenderList, Option<Rect>)>);
+/// What a frame changed.
+#[cfg(not(feature = "v041"))]
+type Changed = sagui::core::render::Damage;
+#[cfg(feature = "v041")]
+type Changed = Rect;
+
+type Frames = (&'static str, Vec<(RenderList, Option<Changed>)>);
 
 fn page(build: fn(&mut UiTree) -> sagui::core::id::NodeId, scale: f64) -> Vec<Frames> {
     let mut tree = UiTree::new();
@@ -163,7 +169,10 @@ fn page(build: fn(&mut UiTree) -> sagui::core::id::NodeId, scale: f64) -> Vec<Fr
     }
     let up = step(&mut tree, wheel(-dy));
     // A button's worth of the page drawn again, over the panel behind it.
-    let small = (full.0.commands().to_vec(), Rect::new(400., 400., 500., 432.));
+    let small = (
+        full.0.commands().to_vec(),
+        Changed::from(Rect::new(400., 400., 500., 432.)),
+    );
     let mut list = RenderList::new();
     small.0.into_iter().for_each(|command| list.push(command));
     vec![
@@ -211,7 +220,7 @@ fn chart() -> Vec<Frames> {
             rect: Rect::new(20., 20., 120., 52.),
             brush: rgb(color).into(),
         });
-        (out, Some(Rect::new(20., 20., 120., 52.)))
+        (out, Some(Changed::from(Rect::new(20., 20., 120., 52.))))
     };
     let mut full = button(0xeaeaef);
     full.1 = None;

@@ -155,6 +155,7 @@ jobs:
           cargo check -p sagui --no-default-features --features winit,native,locale-en --examples
           cargo check -p sagui --all-features --all-targets
           cargo check --manifest-path tests/consumer/Cargo.toml --no-default-features --features gdi
+      - run: cargo check --manifest-path benchmarks/render/Cargo.toml
       - run: cargo test -p sagui --features headless,tray --example tray
       - run: cargo test -p sagui --features headless,icons,devtools --example gallery
       # Against the stand-in for the engine; no web engine is started.
