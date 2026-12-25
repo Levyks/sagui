@@ -7,6 +7,15 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 **Browser**
 
 - Two fingers over the canvas now zoom the page, unless the application is already using the first one.
+- wgpu loads only the graphics API it uses, DirectX 12 first on Windows. It starts faster, and AMD's OpenGL
+  driver, which could hang or crash the process, is no longer loaded: OpenGL is not built on Windows, which
+  also makes an application with wgpu about 540 KB smaller.
+- On Windows a window which wgpu can no longer draw shows what the renderer after it draws, not the last
+  picture of wgpu.
+- Linux: text is drawn where the DejaVu fonts are not installed, Chinese and Korean have their own shapes, and
+  files dropped on X11 reach the view under the pointer.
+- Following a press while layout moves, closing tabs from the overflow menu, lining up controls and moving
+  between renderers are linked only where they can be used or cost much less than before.
 - The component catalog draws with Canvas 2D.
 
 **Default renderers**
