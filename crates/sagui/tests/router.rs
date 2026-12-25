@@ -365,13 +365,7 @@ fn a_host_hears_of_each_change_and_moves_the_router() {
     assert_eq!(router.current(), Route::Editor);
     assert!(told.take().is_empty(), "the host is there already");
     router.back();
-    assert_eq!(
-        told.take(),
-        [RouteStep::Go {
-            by: -1,
-            key: trail[1].0
-        }]
-    );
+    assert_eq!(told.take(), [RouteStep::Go { key: trail[1].0 }]);
 }
 
 #[test]
@@ -390,22 +384,10 @@ fn a_held_browser_back_is_undone_and_redone() {
     });
     host.moved(trail[..1].to_vec());
     assert_eq!(router.current(), Route::Editor);
-    assert_eq!(
-        told.take(),
-        [RouteStep::Go {
-            by: 1,
-            key: trail[1].0
-        }]
-    );
+    assert_eq!(told.take(), [RouteStep::Go { key: trail[1].0 }]);
     held.take().unwrap().proceed();
     assert_eq!(router.current(), Route::Home);
-    assert_eq!(
-        told.take(),
-        [RouteStep::Go {
-            by: -1,
-            key: trail[0].0
-        }]
-    );
+    assert_eq!(told.take(), [RouteStep::Go { key: trail[0].0 }]);
 }
 
 #[test]
@@ -429,11 +411,131 @@ fn a_reload_and_paths_from_outside() {
     let args = |list: &[&str]| list.iter().map(Into::into).collect::<Vec<_>>();
     host.arguments(&args(&["--verbose", "/editor"]), false);
     assert_eq!(router.current(), Route::Editor);
-    // A file of this system is not a page.
-    let file = std::env::current_exe().unwrap();
-    host.arguments(&args(&["--verbose", file.to_str().unwrap(), "//x"]), false);
+    // What no route knows is a flag or a file, not a page.
+    host.arguments(&args(&["/silent", "/tmp/a.txt", "//editor"]), false);
+    host.arguments(&args(&["/S"]), true);
     assert_eq!(router.current(), Route::Editor);
+    host.arguments(&args(&["/silent", "/servers/w"]), false);
+    assert_eq!(router.current(), server("w"));
+    router.back();
     router.back();
     host.arguments(&args(&["/servers/z"]), true);
     assert_eq!(router.current(), server("z"));
+}
+
+fn selected(ui: &TestApp) -> Vec<String> {
+    ui.semantics()
+        .iter()
+        .filter(|n| n.node.is_selected() == Some(true))
+        .map(|n| n.name().to_owned())
+        .collect()
+}
+
+fn pane(router: Router<Route>) -> TestApp {
+    TestApp::builder().size(1200, 600).mount(move || {
+        let mut items = vec![nav_route(Route::Home, "Home")];
+        items.extend(nav_section(
+            "Data",
+            [
+                nav_route(server("all"), "Servers")
+                    .badge("3")
+                    .covers(|route| matches!(route, Route::Server(_))),
+                // Covered by the one before, which wins.
+                nav_route(server("b"), "Second"),
+            ],
+        ));
+        nav_routes(router, items, |route| label(format!("Page {route:?}")))
+            .footer_items(vec![nav_route(Route::Editor, "Editor")])
+            .compact_width(60.0)
+    })
+}
+
+#[test]
+fn the_pane_follows_the_router_and_goes_to_routes() {
+    let router = router(Route::Home);
+    let mut ui = pane(router);
+    assert_eq!(selected(&ui), ["Home"]);
+    router.go(server("b"));
+    ui.pump_frame();
+    assert_eq!(selected(&ui), ["Servers"], "the first that covers it");
+    assert!(shows(&ui, "Page Server(\"b\")"));
+    // From a detail page the item goes to its own route.
+    ui.by_role(Role::Link).name("Servers").click();
+    assert_eq!(router.current(), server("all"));
+    ui.by_role(Role::Link).name("Editor").click();
+    assert_eq!(router.current(), Route::Editor);
+    ui.pump_frame();
+    assert_eq!(selected(&ui), ["Editor"]);
+    router.go(Route::Missing("/x".into()));
+    ui.pump_frame();
+    assert!(selected(&ui).is_empty(), "no item covers it");
+    assert!(ui.go_back());
+    ui.pump_frame();
+    assert_eq!(selected(&ui), ["Editor"]);
+    // The pane stays, the pages are kept.
+    ui.press_key(Key::Left, Modifiers::ALT);
+    assert_eq!(router.current(), server("all"));
+    ui.assert_accessible();
+}
+
+#[test]
+fn back_closes_an_open_pane_before_the_router_goes_back() {
+    let router = router(Route::Home);
+    let mut ui = TestApp::builder().size(400, 600).mount(move || {
+        nav_routes(router, vec![nav_route(Route::Home, "Home")], |route| {
+            label(format!("Page {route:?}"))
+        })
+        .display_mode(PaneDisplayMode::LeftMinimal)
+    });
+    router.go(Route::Editor);
+    ui.pump_frame();
+    ui.by_role(Role::Button).click();
+    assert!(shows(&ui, "Home"), "the pane is open");
+    assert!(ui.go_back());
+    assert_eq!(router.current(), Route::Editor);
+    assert!(!shows(&ui, "Home"));
+    assert!(ui.go_back());
+    assert_eq!(router.current(), Route::Home);
+}
+
+#[test]
+fn the_history_holds_the_last_hundred_pages() {
+    let (router, told) = linked();
+    for page in 0..150 {
+        router.go(server(&page.to_string()));
+    }
+    let RouteStep::Push(trail) = told.take().pop().unwrap() else {
+        panic!();
+    };
+    assert_eq!(trail.len(), 100);
+    assert_eq!(trail[0].1, "/servers/50");
+    let mut back = 0;
+    while router.can_go_back() {
+        router.back();
+        back += 1;
+    }
+    assert_eq!(back, 99);
+    assert_eq!(router.current(), server("50"));
+    // A browser goes further back than the router: it reads the pages again.
+    routes()
+        .unwrap()
+        .moved(vec![(1, "/".into()), (2, "/servers/first".into())]);
+    assert_eq!(router.current(), server("first"));
+    router.back();
+    assert_eq!(router.current(), Route::Home);
+}
+
+#[test]
+fn a_side_button_closes_a_page_over_the_router_alone() {
+    let router = router(Route::Home);
+    let pages = Pages::new();
+    let mut ui = TestApp::new(page_stack(pages, router.view(|_| label("Routed"))));
+    router.go(Route::Editor);
+    pages.push_bare(|| label("Over"));
+    ui.pump_frame();
+    mouse(&mut ui, MouseButton::Back);
+    assert_eq!(pages.depth(), 0);
+    assert_eq!(router.current(), Route::Editor, "only the page");
+    mouse(&mut ui, MouseButton::Back);
+    assert_eq!(router.current(), Route::Home);
 }

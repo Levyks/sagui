@@ -270,16 +270,18 @@ impl UiTree {
                     native.press(self, hit);
                 }
                 self.keep_pointer = false;
+                let popups = self.has_open_popups();
                 let taken = hit.is_some_and(|id| self.bubble_event(id, event) == Propagation::Stop);
                 // A widget that took the press or moved the focus has had its say.
                 if leaves && !taken && !self.focus_asked {
                     self.blur_to(pos, hit);
                 }
-                if !taken
-                    && matches!(button, MouseButton::Back | MouseButton::Forward)
-                    && let Some(keys) = self.history_keys
-                {
-                    keys(self, button == MouseButton::Forward);
+                // A browser leaves the page by these unless something here
+                // took them.
+                if matches!(button, MouseButton::Back | MouseButton::Forward) {
+                    let forward = button == MouseButton::Forward;
+                    let moved = !taken && self.history_keys.is_some_and(|keys| keys(self, forward));
+                    self.event_used = popups || taken || moved;
                 }
                 if button == MouseButton::Left
                     && !self.keep_pointer

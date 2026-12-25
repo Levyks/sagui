@@ -33,6 +33,8 @@ struct Shared {
     wheel_at: Cell<(i32, i32)>,
     /// Whether the canvas had the focus when the last press began.
     focused: Cell<bool>,
+    /// Whether the application took the last press of a side button of the mouse.
+    side: Cell<bool>,
 }
 
 type Listener = (EventTarget, &'static str, Closure<dyn Fn(Event)>);
@@ -242,6 +244,19 @@ impl PageShare {
             });
         }
 
+        // The browser goes back or forward when a side button is let go, unless the
+        // application has a use for it, such as closing a page of its own.
+        for kind in ["mousedown", "pointerup", "mouseup"] {
+            let held = shared.clone();
+            share.listen(target, kind, move |event| {
+                let button = js_sys::Reflect::get(&event, &"button".into());
+                let button = button.ok().and_then(|button| button.as_f64());
+                if held.side.get() && matches!(button, Some(3.0 | 4.0)) {
+                    event.prevent_default();
+                }
+            });
+        }
+
         let (held, own) = (shared.clone(), canvas.clone());
         share.listen(target, "keydown", move |event| {
             let Some(key) = event.dyn_ref::<KeyboardEvent>() else {
@@ -299,6 +314,11 @@ impl PageShare {
         if used {
             self.shared.used.set(true);
         }
+    }
+
+    /// Records whether the application took the press of a side button.
+    pub(crate) fn side_button(&self, taken: bool) {
+        self.shared.side.set(taken);
     }
 
     /// Records whose the moving finger is.

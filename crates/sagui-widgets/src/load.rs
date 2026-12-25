@@ -346,7 +346,7 @@ impl<T: 'static> Load<T> {
         *again.borrow_mut() = Some(timer);
         // With a view, the view takes its turn, so only when it is seen.
         Effect::new(move || {
-            if due.get() && !hidden.is_some_and(RwSignal::get) && shared.views.get() == 0 {
+            if due.get() && !hidden.is_some_and(ReadSignal::get) && shared.views.get() == 0 {
                 untracked(|| self.take_due());
             }
         });
@@ -615,7 +615,7 @@ impl Widget for Loaded {
         let shared = &self.view.shared;
         if shared.due.is_alive()
             && shared.due.get_untracked()
-            && !shared.hidden.is_some_and(RwSignal::get_untracked)
+            && !shared.hidden.is_some_and(ReadSignal::get_untracked)
         {
             (self.view.take_due)();
         }

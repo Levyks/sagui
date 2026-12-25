@@ -339,8 +339,9 @@ pub trait AppRoutesExt {
     /// Makes the pages of `router` reachable from outside: the browser's address,
     /// Back, Forward and reload follow it, a link opens it on Android, and on the
     /// desktop it takes a path from the arguments of a start, also of a second one
-    /// with `App::single_instance`. `unknown` gives the route of a path that no
-    /// route has. See `docs/navigation.md`.
+    /// with `App::single_instance`. `unknown` gives the route of an address or a
+    /// link that no route has; on the desktop such an argument is left alone. See
+    /// `docs/navigation.md`.
     ///
     /// ```
     /// use sagui::prelude::*;
@@ -608,7 +609,6 @@ pub mod prelude {
     pub use sagui_widgets::{CheckBehavior, CheckSet, CheckState, Tree, TreeLoad, TreeRow, tree};
     pub use sagui_widgets::{Choice, OptionState, Select, select, select_of};
     pub use sagui_widgets::{CodeBox, CodeMark, IntoCode, MarkTone, code_box, syntax};
-    pub use sagui_widgets::{CodeBox, IntoCode, code_box, syntax};
     pub use sagui_widgets::{Detail, Details, detail, detail_view, details};
     pub use sagui_widgets::{Dialog, bottom_sheet, dialog};
     pub use sagui_widgets::{DialogButtons, dialog_buttons};
@@ -654,6 +654,7 @@ pub mod prelude {
     };
     pub use sagui_widgets::{info_bar, master_detail, metric_card, status_dot};
     pub use sagui_widgets::{layers as stack, spacer};
+    pub use sagui_widgets::{nav_route, nav_routes};
     pub use sagui_widgets::{pull_to_refresh, zoomable};
 
     #[cfg(feature = "devtools")]
