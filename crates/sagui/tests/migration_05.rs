@@ -579,8 +579,10 @@ mod types_that_may_grow {
     #[test]
     fn the_maximized_signal_is_bound() {
         let maximized = signal(false);
-        let mut config = sagui::core::platform::AppConfig::default();
-        config.maximized_signal = Some(maximized.bind());
+        let config = sagui::core::platform::AppConfig {
+            maximized_signal: Some(maximized.bind()),
+            ..Default::default()
+        };
         assert!(config.maximized_signal.is_some());
     }
 }
