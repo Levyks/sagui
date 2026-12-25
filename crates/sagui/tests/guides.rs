@@ -925,10 +925,13 @@ mod controls {
         })
     }
 
-    #[allow(dead_code)]
     fn payload(body: String) -> impl View {
         card(code_box(body).language(syntax::JSON).quiet().rows(1, 12))
     }
+    // Only compiled. Not an attribute, which would break up the guide's block.
+    const _: () = {
+        let _ = payload;
+    };
 
     fn note(title: RwSignal<String>, pinned: RwSignal<bool>) -> impl View {
         context_menu(

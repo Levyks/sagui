@@ -111,8 +111,11 @@ fn numbers_have_their_thousands_apart() {
     assert_eq!(f.integer(-1_234_567), "-1,234,567");
     assert_eq!(f.number(-0.001, 2), "0.00");
     assert_eq!(f.number(1234.5, 1), "1,234.5");
-    let portuguese = packs::brazilian_portuguese();
-    assert_eq!(portuguese.formats().number(1234.5, 2), "1.234,50");
+    #[cfg(feature = "locale-pt-br")]
+    assert_eq!(
+        packs::brazilian_portuguese().formats().number(1234.5, 2),
+        "1.234,50"
+    );
 }
 
 #[derive(Clone)]
