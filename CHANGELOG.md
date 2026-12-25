@@ -25,6 +25,9 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
   `cx.open_window_remembered(name, ..)` for a secondary one. `App::single_instance(..)` hands a second
   start to the running copy, and `sagui::is_first_instance(..)` asks before a slow start. See
   [Desktop applications](crates/sagui/docs/desktop.md).
+- A secondary window shows the pointer of what is under it, such as a text cursor over a field, and `App::on_file_drop` also hears of files dropped on it. In a browser `open_window` now does nothing but warn: it made a canvas that was not on the page.
+- With GDI, a scaled image no longer fades at its edges.
+- A damaged font file can no longer end the application by asking for gigabytes for one glyph.
 - When the compositor or display server stops, `run` returns with a message instead of a panic on Wayland.
 - Following a press while layout moves, closing tabs from the overflow menu, lining up controls and moving
   between renderers are linked only where they can be used or cost much less than before.
