@@ -60,7 +60,8 @@ pub struct Button {
     shortcut: Option<TextSource>,
     busy: ReactiveProp<bool>,
     /// What went wrong with its [`action`](Button::action).
-    failure: Option<Box<dyn Fn() -> Option<String>>>,
+    /// Behind a trait, so that only a button with an action has its code.
+    failure: Option<Box<dyn Failing>>,
     icon_only: bool,
 
     on_click: Option<ClickHandler>,
@@ -230,7 +231,11 @@ impl Button {
                 .or_else(|| name.as_ref().map(TextSource::eval))
                 .unwrap_or_default()
         }));
-        self.failure = Some(Box::new(move || action.error()));
+        self.failure = Some(Box::new(Failure {
+            read: move || action.error(),
+            message: None,
+            untold: String::new(),
+        }));
         self.busy(move || action.busy())
             .on_click(move || action.run(()))
     }
@@ -300,6 +305,57 @@ pub(crate) fn joined<R>(build: impl FnOnce() -> R) -> (R, bool, Vec<Rc<Slot>>) {
     (built, taken > 0, SLOTS.replace(outer_slots))
 }
 
+/// What a button shows of the failure of its [`action`](Button::action).
+trait Failing {
+    /// Reads the action again. `true` if what is shown changed.
+    fn update(&mut self) -> bool;
+    fn localize(&mut self, localization: &Localization);
+    fn mark(&self, theme: &Theme, style: &mut ButtonStyle);
+    #[cfg(feature = "a11y")]
+    fn describe(&self, node: &mut sagui_core::accesskit::Node);
+}
+
+struct Failure<F> {
+    read: F,
+    message: Option<String>,
+    /// Said of a failure that has no words of its own.
+    untold: String,
+}
+
+impl<F: Fn() -> Option<String>> Failing for Failure<F> {
+    fn update(&mut self) -> bool {
+        let message = (self.read)();
+        let changed = self.message != message;
+        self.message = message;
+        changed
+    }
+
+    fn localize(&mut self, localization: &Localization) {
+        localization
+            .message(Message::ActionFailed)
+            .clone_into(&mut self.untold);
+    }
+
+    fn mark(&self, theme: &Theme, style: &mut ButtonStyle) {
+        if self.message.is_some() {
+            style.border = Some(theme.colors.danger);
+        }
+    }
+
+    #[cfg(feature = "a11y")]
+    fn describe(&self, node: &mut sagui_core::accesskit::Node) {
+        if let Some(message) = &self.message {
+            let said = if message.is_empty() {
+                &self.untold
+            } else {
+                message
+            };
+            node.set_description(said.clone());
+            node.set_live(sagui_core::accesskit::Live::Polite);
+        }
+    }
+}
+
 struct ButtonWidget {
     /// An outlined button in a group, which draws the outline for it.
     joined: bool,
@@ -308,10 +364,6 @@ struct ButtonWidget {
     text: String,
     shortcut: String,
     busy: bool,
-    failure: Option<String>,
-    /// Said of a failure that has no words of its own.
-    #[cfg_attr(not(feature = "a11y"), allow(dead_code))]
-    failed_text: String,
     /// Turns of the busy spinner.
     phase: f64,
     font_size: Option<f64>,
@@ -366,8 +418,6 @@ impl View for Button {
                 text,
                 shortcut: String::new(),
                 busy: false,
-                failure: None,
-                failed_text: String::new(),
                 phase: 0.0,
                 font_size: None,
                 padding: None,
@@ -402,10 +452,8 @@ impl Widget for ButtonWidget {
         if let Some(key) = self.source.text_key {
             localization.message(key).clone_into(&mut self.text);
         }
-        if self.source.failure.is_some() {
-            localization
-                .message(Message::ActionFailed)
-                .clone_into(&mut self.failed_text);
+        if let Some(failure) = &mut self.source.failure {
+            failure.localize(localization);
         }
     }
 
@@ -441,9 +489,7 @@ impl Widget for ButtonWidget {
             layout |= update_override(&self.source.padding, &mut self.padding);
             let radius = update_override(&self.source.corner_radius, &mut self.corner_radius);
             let busy = self.source.busy.update(&mut self.busy);
-            let failure = self.source.failure.as_ref().and_then(|failure| failure());
-            let failed = self.failure != failure;
-            self.failure = failure;
+            let failed = self.source.failure.as_mut().is_some_and(|f| f.update());
             self.layout_changed = layout;
             layout | radius | busy | failed
         })
@@ -586,8 +632,8 @@ impl Widget for ButtonWidget {
                 style.background = Color::TRANSPARENT;
             }
         }
-        if self.failure.is_some() {
-            style.border = Some(theme.colors.danger);
+        if let Some(failure) = &self.source.failure {
+            failure.mark(&theme, &mut style);
         }
         paint_surface(cx, bounds, &style);
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
@@ -650,14 +696,8 @@ impl Widget for ButtonWidget {
         if !self.shortcut.is_empty() {
             node.set_keyboard_shortcut(self.shortcut.clone());
         }
-        if let Some(failure) = &self.failure {
-            let said = if failure.is_empty() {
-                &self.failed_text
-            } else {
-                failure
-            };
-            node.set_description(said.clone());
-            node.set_live(sagui_core::accesskit::Live::Polite);
+        if let Some(failure) = &self.source.failure {
+            failure.describe(&mut node);
         }
         if self.busy {
             node.set_busy();
