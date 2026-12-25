@@ -298,6 +298,7 @@ pub struct TextBox {
 
 /// Creates a single-line editable `TextBox` with caret, selection, undo/redo, clear button,
 /// validation error display, and clipboard support.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn text_box(text: impl Bind<String>) -> TextBox {
     TextBox {
         modifiers: Default::default(),

@@ -64,6 +64,10 @@ The default features of sagui draw with the system's Canvas on Android and with 
 
 `SaguiView` can also be placed in a layout of your own. Load the library with `System.loadLibrary` first. There is one application per process, shown by the newest view; an older one takes it back when its window is seen or gets the focus again.
 
+## Look into the running application
+
+The [inspector](inspector.md#android) shows the widgets of the application on the device, why they have their size, and what is wrong with them. It also uses the application for tests and AI agents.
+
 ## Backups and secrets
 
 The template's manifest says `allowBackup="true"`. Android then copies the application's files, databases and preferences to the user's Google account and to a new phone. That is good for documents and settings, but passwords and login tokens go along if the application writes them to those files.
@@ -79,7 +83,7 @@ Encrypt secrets with a key from the Android Keystore, wherever they are. The key
 ## Limits
 
 - One window: `Cx::open_window` does nothing. Tray icons, `FileDialog` (use [`system::pick_files`](system.md)), web views, file drops and window options such as `size` do not apply.
-- The user's text size changes the sizes of the theme. A size you give to one view, or a theme you give to `theme_scope`, stays as it is.
+- The user's text size changes the sizes of the theme. A size you give to one view, or a theme you give to `theme_scope`, stays as it is; [`theme_scope_with`](theming.md#part-of-the-window) starts from the scaled theme.
 - The keyboard is given the whole text of a field on every change, so very long documents will type slowly.
 - AccessKit's Android adapter has [open issues](https://github.com/AccessKit/accesskit/issues), such as changes of check boxes that TalkBack does not say.
 - When Android ends the process while a file picker or another screen of the system is in front, the answer is lost: the application starts anew and the callback never runs.

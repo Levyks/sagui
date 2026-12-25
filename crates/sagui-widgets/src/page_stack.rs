@@ -100,6 +100,7 @@ impl Pages {
 ///     button("Details").on_click(move || pages.push("Details", || label("More here"))),
 /// );
 /// ```
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn page_stack<V: View>(pages: Pages, home: V) -> PageStack<V> {
     PageStack {
         modifiers: Default::default(),

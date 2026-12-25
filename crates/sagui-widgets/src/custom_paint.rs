@@ -18,6 +18,7 @@ pub struct CustomPaint {
 }
 
 /// Creates a custom 2D drawing surface of `(width, height)` that invokes `paint_fn` during paint.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn custom_paint(
     width: impl IntoReactive<f64>,
     height: impl IntoReactive<f64>,

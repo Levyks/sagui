@@ -470,6 +470,9 @@ pub(super) struct Overlay {
     pub(super) node: NodeId,
     pub(super) parent: Option<PopupHandle>,
     pub(super) owner: Option<NodeId>,
+    /// The widget whose scope gives the popup its theme: the owner, or what a
+    /// tooltip or a drag preview is about.
+    themed_by: Option<NodeId>,
     pub(super) anchor: Anchor,
     options: PopupOptions,
     previous_focus: Option<(NodeId, bool)>,
@@ -480,6 +483,13 @@ pub(super) struct Overlay {
 impl Overlay {
     pub(super) fn sheet(&self) -> Option<&'static Sheet> {
         self.options.sheet
+    }
+
+    /// The root of the popup and the widget whose theme it takes. A dialog, which
+    /// fills the window, belongs to the window.
+    pub(super) fn looks_like(&self) -> Option<(NodeId, NodeId)> {
+        let from = self.themed_by.filter(|_| !self.options.fill_window)?;
+        Some((self.node, from))
     }
 
     pub(super) fn is_passive(&self) -> bool {
@@ -660,6 +670,13 @@ impl UiTree {
     /// tray submenus). Tooltips and modal popups stay inside their window.
     pub fn set_external_popups(&mut self, enabled: bool) {
         self.external_popups = enabled;
+    }
+
+    /// Lets the popup, already mounted, take the theme of `from`.
+    pub(super) fn theme_popup_by(&mut self, popup: PopupHandle, from: NodeId) {
+        if let Some(overlay) = self.overlays.iter_mut().find(|o| o.handle == popup) {
+            overlay.themed_by = Some(from);
+        }
     }
 
     pub fn take_external_popup_requests(&mut self) -> Vec<ExternalPopupRequest> {
@@ -875,6 +892,7 @@ impl UiTree {
                 node,
                 parent,
                 owner,
+                themed_by: owner,
                 anchor,
                 options,
                 previous_focus,

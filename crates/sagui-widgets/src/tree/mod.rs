@@ -268,6 +268,7 @@ pub struct Tree<T: 'static, K: 'static> {
 /// A remote source shows loading, error with retry and empty rows, asks for the
 /// next page when the end comes into view, and gets [`Tree::filter_text`] as its
 /// search text.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn tree<T: 'static, K: Clone + Eq + Hash + 'static>(
     source: impl IntoSource<T>,
     key: impl Fn(&T) -> K + 'static,

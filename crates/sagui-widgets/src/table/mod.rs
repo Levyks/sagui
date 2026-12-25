@@ -115,6 +115,7 @@ pub struct Table<T: 'static, K: 'static> {
 ///     ])
 /// }
 /// ```
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn table<T: 'static, K: Clone + Eq + Hash + 'static>(
     items: impl IntoSource<T> + 'static,
     key: impl Fn(&T) -> K + 'static,

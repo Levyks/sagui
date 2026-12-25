@@ -56,6 +56,7 @@ $symbols = [ordered]@{
     'bar of selected text' = 'text_tools', 'BarWidget'
     'two fingers'         = 'touch', 'TouchGesture', 'pinch_touch'
     'system services'     = 'system', 'Desktop'
+    'theme scopes'        = 'tree', 'UiTree', 'sync_scopes'
 }
 
 $flags = $env:RUSTFLAGS

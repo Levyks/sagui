@@ -10,6 +10,7 @@ use sagui_core::{
     tree::{Cx, SemanticChild},
 };
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub(crate) fn grid(table: &Inner) -> Node {
     let core = &table.core;
     let mut node = Node::new(Role::Grid);

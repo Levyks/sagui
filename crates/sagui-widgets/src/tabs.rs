@@ -184,6 +184,7 @@ pub struct TabControl<K = String> {
 }
 
 /// Creates a `TabControl` bound to a reactive `selected` tab index.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn tab_control(selected: RwSignal<usize>, tabs: impl IntoReactive<Vec<TabItem>>) -> TabControl {
     TabControl {
         to_key: std::rc::Rc::new(|key| Some(key.to_owned())),
@@ -207,6 +208,7 @@ pub fn tab_control(selected: RwSignal<usize>, tabs: impl IntoReactive<Vec<TabIte
 /// live key. The selected key is preserved through reorder. When the selected tab is
 /// removed, the one that took its place is selected, or the last if it was at the
 /// end. A page may read the source by key for live details.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn keyed_tabs<T: 'static, K: Clone + Eq + std::hash::Hash + 'static, V: View + 'static>(
     items: RwSignal<Vec<T>>,
     selected: RwSignal<Option<K>>,

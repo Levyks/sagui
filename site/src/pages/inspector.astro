@@ -1,0 +1,168 @@
+---
+import Base from '../layouts/Base.astro';
+import Footer from '../components/Footer.astro';
+import Source from '../components/Source.astro';
+import { url } from '../lib/demos';
+import problems from '../data/inspected/problems.txt?raw';
+import act from '../data/inspected/act.txt?raw';
+const guide = (path: string) => url(`guides/${path}`);
+const wrong = `// Meant to be in the middle of the window.
+row![spacer(), settings().flex(1), spacer()]`;
+const right = `col![settings().centered(360.0)]`;
+const asked = `{ "steps": [
+  { "do": "fill", "widget": "Your name", "text": "Téo Ribeiro" },
+  { "do": "click", "widget": "Nothing" }
+] }`;
+---
+<Base title="Inspector and AI agents" section="inspector" description="Developer tools for sagui applications: a window for you, and commands and an MCP server for AI agents. On the desktop, in the browser and on Android.">
+  <main id="main" class="wrap">
+    <header>
+      <h1>See what your app is&nbsp;doing</h1>
+      <div>
+        <p><code>sagui-inspect</code> looks into a running sagui application and uses it. You get a window like the developer tools of a browser. An AI agent gets commands and an MCP server. Both see the same application, so what you pick there is what “this button” means to the agent.</p>
+        <p class="links"><a href={guide('inspector/')}>Inspector guide</a> <a href={guide('ai-agents/')}>Guide for AI agents</a></p>
+      </div>
+    </header>
+
+    <section class="story">
+      <h2>A mistake that was looked at and missed</h2>
+      <p class="lead">In our trials, an agent centred a page this way. It opened a picture of its page and reported that nothing was wrong. We made the same mistake again, in a page of our own.</p>
+      <div class="pair">
+        <figure><img src={url('inspected/before.webp')} width="520" height="400" alt="A settings page squeezed into the middle third of its window. The labels of both check boxes are cut off." /><figcaption>The application</figcaption></figure>
+        <figure><img src={url('inspected/window.webp')} width="980" height="536" alt="The inspector beside it: the widgets as a tree with their source lines, three of them marked. The check box is selected, and the details say that its text is cut off by 59 pixels." /><figcaption>The inspector, with the first check box picked</figcaption></figure>
+      </div>
+      <div class="two">
+        <div>
+          <h3>What you see</h3>
+          <p>Three widgets carry a mark. The details of the check box name the line of code that made it, and why it is 157 pixels wide: it takes all the room its parent gives. So the parent is the place to look.</p>
+          <div class="box"><Source code={wrong} name="settings.rs" /></div>
+          <p>A <code>spacer()</code> takes room as <code>.flex(1)</code> does, so the page got a third of the window.</p>
+        </div>
+        <div>
+          <h3>What an agent reads</h3>
+          <p>The answer of the MCP server to <code>problems</code>, unchanged:</p>
+          <div class="box wraps"><Source code={problems.trim()} lang="text" name="problems" /></div>
+        </div>
+      </div>
+      <div class="pair after">
+        <figure><img src={url('inspected/after.webp')} width="520" height="400" loading="lazy" alt="The same page, corrected. Everything can be read." /></figure>
+        <div>
+          <h3>After the correction</h3>
+          <div class="box"><Source code={right} name="settings.rs" /></div>
+          <p>Asked again, <code>problems</code> says “No problems found.” Each step is a command too, so a person or a script can do the same.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="uses">
+      <div>
+        <h2>Why is it there?</h2>
+        <p>Pick any widget in the application. The inspector shows its size, what decided that size, how much room it was allowed, and the line of your code to open.</p>
+      </div>
+      <div>
+        <h2>Let an agent check its work</h2>
+        <p>It starts the application, uses what it changed, asks for problems at a small size as well, and looks at one picture at the end. <a href={guide('headless-testing/')}>Tests without a window</a> then keep the behaviour.</p>
+      </div>
+      <div>
+        <h2>A phone or a page, from your desk</h2>
+        <p>An application <a href={guide('inspector/#android')}>on an Android device</a> or <a href={guide('inspector/#pages-in-a-browser')}>in a browser tab</a> answers the same window and the same commands.</p>
+      </div>
+    </section>
+
+    <section class="split">
+      <div class="intro">
+        <h2>It uses the app as you do</h2>
+        <p>Widgets go by the names a user reads. After each step the answer says what changed on screen, so an agent does not need a picture for every click.</p>
+      </div>
+      <div class="exchange">
+        <div class="box"><Source code={asked} lang="json" name="act" /></div>
+        <div class="box wraps"><Source code={act.trim()} lang="text" name="answer" /></div>
+      </div>
+    </section>
+
+    <section class="split">
+      <div class="intro">
+        <h2>Three steps</h2>
+        <p><a href={guide('inspector/#set-it-up')}>Everything about setting it up</a></p>
+      </div>
+      <ol>
+        <li><h3>Install the program</h3><div class="box"><Source code="cargo install sagui-inspector" lang="shell" name="once" /></div></li>
+        <li><h3>Run your application with the feature</h3><div class="box"><Source code="sagui-inspect run -- cargo run --features sagui/inspect" lang="shell" name="in your project" /></div><p>Your <code>Cargo.toml</code> stays as it is. Press Ctrl+Shift+I in the application for the window.</p></li>
+        <li><h3>Tell your agent</h3><p>One that can run commands needs <a href={guide('ai-agents/')}>a few lines in its instructions</a>. For one that speaks the Model Context Protocol, add this as a server on standard input and output:</p><div class="box"><Source code="sagui-inspect mcp" lang="shell" name="MCP server" /></div></li>
+      </ol>
+    </section>
+
+    <section class="split">
+      <div class="intro">
+        <h2>What it opens up</h2>
+        <p><a href={guide('inspector/#safety')}>Safety, in full</a></p>
+      </div>
+      <div class="plain">
+        <p>While you run your application with this feature, whoever holds its token can read everything on its window and use it as you can, so it works only in debug builds, only on your own computer or through adb, and a normal release build contains none of it.</p>
+        <p>With <code>sagui-inspect mcp --read-only</code> an agent can look, but not click, type, or change the size or the theme. It still reads everything on the window, and text from strangers can fool it.</p>
+      </div>
+    </section>
+
+    <section class="split">
+      <div class="intro">
+        <h2>How well do agents do?</h2>
+        <p><a href="https://github.com/Levyks/sagui/blob/main/benchmarks/agents/README.md">The tasks, the method and what went wrong</a></p>
+      </div>
+      <div class="plain">
+        <table>
+          <thead><tr><th>Eight small tasks</th><th>Sonnet</th><th>Haiku</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Hidden tests passed</th><td>51 of 51</td><td>48 of 51</td></tr>
+            <tr><th scope="row">Pages with text cut off</th><td>0</td><td>2</td></tr>
+            <tr><th scope="row">Pages plainly broken</th><td>0</td><td>1</td></tr>
+          </tbody>
+        </table>
+        <p>On 24 December 2026, with an early state of 0.5 and its guides, and <strong>without the inspector</strong>. So this says how well agents can use sagui, not yet how much the inspector helps them. Each task ran once, so a single difference may be luck, and one of Haiku’s three failures came from unclear wording in the task.</p>
+      </div>
+    </section>
+  </main>
+  <Footer />
+</Base>
+<style>
+  header { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 24px 64px; align-items: end; padding: 64px 0 0; }
+  h1 { font-size: clamp(2.3rem, 5vw, 3.6rem); line-height: 1.05; letter-spacing: -0.033em; }
+  header p { font-size: 1.08rem; color: var(--muted); }
+  .links { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 14px; }
+  .links a, .intro a { color: var(--text); font-weight: 500; font-size: 1rem; }
+  section { margin-top: 96px; }
+  h2 { font-size: 1.62rem; letter-spacing: -0.022em; }
+  h3 { font-size: 1.05rem; letter-spacing: 0; margin-bottom: 8px; }
+  p { color: var(--muted); }
+  p code { font-size: 0.88em; color: var(--text); }
+  .lead { margin-top: 10px; max-width: 68ch; }
+  figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line-strong); border-radius: 10px; background: #18181d; }
+  figcaption { margin-top: 8px; font-size: 0.88rem; color: var(--muted); }
+  .pair { display: grid; grid-template-columns: minmax(0, 520fr) minmax(0, 980fr); gap: 20px; align-items: start; margin-top: 28px; }
+  .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 32px 48px; margin-top: 40px; }
+  .box { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin-top: 14px; }
+  .box + p { margin-top: 14px; }
+  .wraps :global(pre) { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .after { margin-top: 48px; gap: 20px 48px; align-items: center; }
+  .uses { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px 48px; padding-top: 40px; border-top: 1px solid var(--line); }
+  .uses h2 { font-size: 1.24rem; }
+  .uses p { margin-top: 10px; }
+  .split { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 20px 56px; }
+  .intro p { margin-top: 12px; }
+  .split > *, .two > *, .pair > * { min-width: 0; }
+  .exchange > .box:first-child, .plain > :first-child { margin-top: 0; }
+  ol { margin: 0; padding: 0; list-style: none; counter-reset: step; display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  li { counter-increment: step; }
+  li h3::before { content: counter(step) '. '; }
+  li .box { margin-top: 10px; }
+  .plain p { max-width: 68ch; }
+  .plain p + p, table + p { margin-top: 14px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 11px 16px 11px 0; border-bottom: 1px solid var(--line); text-align: left; font-weight: 400; }
+  thead th { padding-top: 0; font-size: 0.88rem; color: var(--muted); }
+  strong { color: var(--text); font-weight: 600; }
+  @media (max-width: 940px) {
+    header, .split, .two, .uses, .pair { grid-template-columns: minmax(0, 1fr); }
+    header { padding-top: 40px; }
+    section { margin-top: 72px; }
+  }
+</style>

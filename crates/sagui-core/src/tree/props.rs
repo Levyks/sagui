@@ -79,9 +79,54 @@ impl std::fmt::Debug for NodeRef {
 }
 
 /// Reactive sources for universal properties. Cached values are exposed through NodeProps.
+///
+/// Most nodes have none, so they are one pointer until a property is bound.
 #[derive(Default)]
-pub struct NodeBindings {
-    theme: Option<ReactiveProp<Option<crate::style::Theme>>>,
+pub struct NodeBindings(Option<Box<Sources>>);
+
+impl NodeBindings {
+    /// One copy: every setter of a property comes through here.
+    #[inline(never)]
+    fn set(&mut self) -> &mut Sources {
+        self.0.get_or_insert_default()
+    }
+
+    /// Where the tree puts the theme around this node, for `theme_scope_with`.
+    pub(super) fn outer_theme(&self) -> Option<reactive::RwSignal<crate::style::Theme>> {
+        self.0.as_ref().and_then(|sources| sources.outer_theme)
+    }
+
+    pub(super) fn has_theme(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|sources| sources.theme.is_some())
+    }
+
+    pub(super) fn theme_sync(&self) -> Option<fn(&mut UiTree) -> bool> {
+        Some(self.0.as_ref()?.theme.as_ref()?.sync)
+    }
+}
+
+/// What a `theme_scope` of either kind binds.
+struct ScopeTheme {
+    source: ReactiveProp<Option<crate::style::Theme>>,
+    /// Brings scopes and popups up to date. Only a scope names it, so that an
+    /// application without one links none of it.
+    sync: fn(&mut UiTree) -> bool,
+}
+
+impl ScopeTheme {
+    fn boxed(source: ReactiveProp<Option<crate::style::Theme>>) -> Box<Self> {
+        let sync = UiTree::sync_scopes;
+        Box::new(Self { source, sync })
+    }
+}
+
+#[derive(Default)]
+struct Sources {
+    /// Boxed again: a whole theme is far larger than all the rest.
+    theme: Option<Box<ScopeTheme>>,
+    outer_theme: Option<reactive::RwSignal<crate::style::Theme>>,
     flex: Option<ReactiveProp<f64>>,
     margin: Option<ReactiveProp<Insets>>,
     h_align: Option<ReactiveProp<Alignment>>,
@@ -173,11 +218,11 @@ impl Default for NodeProps {
 
 impl NodeProps {
     pub(super) fn bind_tooltip_text(&mut self, text: ReactiveProp<String>) {
-        self.bindings.tooltip_text = Some(text.map(Some));
+        self.bindings.set().tooltip_text = Some(text.map(Some));
     }
 
     pub(super) fn tooltip_source(&self) -> Option<ReactiveProp<String>> {
-        let source = self.bindings.tooltip_text.clone()?;
+        let source = self.bindings.0.as_ref()?.tooltip_text.clone()?;
         Some(source.map(Option::unwrap_or_default))
     }
 
@@ -185,31 +230,34 @@ impl NodeProps {
     /// the current read dependencies.
     pub(super) fn eval_reactive(&mut self) -> (bool, bool, bool, FxHashSet<SignalId>) {
         let ((layout_changed, paint_changed, theme_changed), deps) = reactive::track_reads(|| {
-            let binding = &self.bindings;
-            let theme_changed = binding.theme.as_ref().is_some_and(|source| {
-                let next = source.eval();
-                let changed = next.as_ref() != self.scoped_theme.as_deref();
-                if changed {
-                    self.scoped_theme = next.map(Box::new);
-                }
-                changed
-            });
-            let layout_changed = theme_changed
-                | update_bound(&binding.flex, &mut self.flex)
-                | update_bound(&self.visible_prop, &mut self.cached_visible)
-                | update_bound(&binding.margin, &mut self.margin)
-                | update_bound(&binding.h_align, &mut self.h_align)
-                | update_bound(&binding.v_align, &mut self.v_align)
-                | update_bound(&binding.width, &mut self.width)
-                | update_bound(&binding.height, &mut self.height)
-                | update_bound(&binding.min_width, &mut self.min_width)
-                | update_bound(&binding.min_height, &mut self.min_height)
-                | update_bound(&binding.max_width, &mut self.max_width)
-                | update_bound(&binding.max_height, &mut self.max_height);
-            let paint_changed = update_bound(&self.enabled_prop, &mut self.cached_enabled)
-                | update_bound(&binding.cursor, &mut self.cursor)
-                | update_bound(&binding.tooltip_text, &mut self.tooltip_text)
-                | update_bound(&binding.clip_to_bounds, &mut self.cached_clip_to_bounds);
+            let (mut layout_changed, mut theme_changed) = (false, false);
+            let mut paint_changed = update_bound(&self.enabled_prop, &mut self.cached_enabled);
+            layout_changed |= update_bound(&self.visible_prop, &mut self.cached_visible);
+            // Most nodes have nothing bound, and nothing is made up for them.
+            if let Some(binding) = self.bindings.0.as_deref() {
+                theme_changed = binding.theme.as_ref().is_some_and(|scope| {
+                    let next = scope.source.eval();
+                    let changed = next.as_ref() != self.scoped_theme.as_deref();
+                    if changed {
+                        self.scoped_theme = next.map(Box::new);
+                    }
+                    changed
+                });
+                layout_changed |= theme_changed
+                    | update_bound(&binding.flex, &mut self.flex)
+                    | update_bound(&binding.margin, &mut self.margin)
+                    | update_bound(&binding.h_align, &mut self.h_align)
+                    | update_bound(&binding.v_align, &mut self.v_align)
+                    | update_bound(&binding.width, &mut self.width)
+                    | update_bound(&binding.height, &mut self.height)
+                    | update_bound(&binding.min_width, &mut self.min_width)
+                    | update_bound(&binding.min_height, &mut self.min_height)
+                    | update_bound(&binding.max_width, &mut self.max_width)
+                    | update_bound(&binding.max_height, &mut self.max_height);
+                paint_changed |= update_bound(&binding.cursor, &mut self.cursor)
+                    | update_bound(&binding.tooltip_text, &mut self.tooltip_text)
+                    | update_bound(&binding.clip_to_bounds, &mut self.cached_clip_to_bounds);
+            }
             (layout_changed, paint_changed, theme_changed)
         });
         (layout_changed, paint_changed, theme_changed, deps)
@@ -299,7 +347,7 @@ pub trait ViewExt: View + Sized {
         StyledView {
             inner: self,
             apply: Box::new(move |p| {
-                p.bindings.clip_to_bounds = Some(prop);
+                p.bindings.set().clip_to_bounds = Some(prop);
             }),
             node_ref: None,
         }
@@ -335,7 +383,7 @@ pub trait ViewExt: View + Sized {
         let source = value.into_reactive();
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.margin = Some(source)),
+            apply: Box::new(move |props| props.bindings.set().margin = Some(source)),
             node_ref: None,
         }
     }
@@ -351,8 +399,8 @@ pub trait ViewExt: View + Sized {
         StyledView {
             inner: self,
             apply: Box::new(move |props| {
-                props.bindings.h_align = Some(first);
-                props.bindings.v_align = Some(second);
+                props.bindings.set().h_align = Some(first);
+                props.bindings.set().v_align = Some(second);
             }),
             node_ref: None,
         }
@@ -363,7 +411,7 @@ pub trait ViewExt: View + Sized {
         let source = value.into_reactive();
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.h_align = Some(source)),
+            apply: Box::new(move |props| props.bindings.set().h_align = Some(source)),
             node_ref: None,
         }
     }
@@ -373,7 +421,7 @@ pub trait ViewExt: View + Sized {
         let source = value.into_reactive();
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.v_align = Some(source)),
+            apply: Box::new(move |props| props.bindings.set().v_align = Some(source)),
             node_ref: None,
         }
     }
@@ -395,7 +443,7 @@ pub trait ViewExt: View + Sized {
         let source = dimension(value);
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.width = Some(source)),
+            apply: Box::new(move |props| props.bindings.set().width = Some(source)),
             node_ref: None,
         }
     }
@@ -405,7 +453,7 @@ pub trait ViewExt: View + Sized {
         let source = dimension(value);
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.height = Some(source)),
+            apply: Box::new(move |props| props.bindings.set().height = Some(source)),
             node_ref: None,
         }
     }
@@ -417,7 +465,7 @@ pub trait ViewExt: View + Sized {
             .map(|size| size.map(|size| size.max(0.0)));
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.width = Some(source)),
+            apply: Box::new(move |props| props.bindings.set().width = Some(source)),
             node_ref: None,
         }
     }
@@ -429,7 +477,7 @@ pub trait ViewExt: View + Sized {
             .map(|size| size.map(|size| size.max(0.0)));
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.height = Some(source)),
+            apply: Box::new(move |props| props.bindings.set().height = Some(source)),
             node_ref: None,
         }
     }
@@ -445,8 +493,8 @@ pub trait ViewExt: View + Sized {
         StyledView {
             inner: self,
             apply: Box::new(move |props| {
-                props.bindings.width = Some(first);
-                props.bindings.height = Some(second);
+                props.bindings.set().width = Some(first);
+                props.bindings.set().height = Some(second);
             }),
             node_ref: None,
         }
@@ -463,8 +511,8 @@ pub trait ViewExt: View + Sized {
         StyledView {
             inner: self,
             apply: Box::new(move |props| {
-                props.bindings.min_width = Some(first);
-                props.bindings.min_height = Some(second);
+                props.bindings.set().min_width = Some(first);
+                props.bindings.set().min_height = Some(second);
             }),
             node_ref: None,
         }
@@ -481,8 +529,8 @@ pub trait ViewExt: View + Sized {
         StyledView {
             inner: self,
             apply: Box::new(move |props| {
-                props.bindings.max_width = Some(first);
-                props.bindings.max_height = Some(second);
+                props.bindings.set().max_width = Some(first);
+                props.bindings.set().max_height = Some(second);
             }),
             node_ref: None,
         }
@@ -493,7 +541,7 @@ pub trait ViewExt: View + Sized {
         let source = dimension(value);
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.min_width = Some(source)),
+            apply: Box::new(move |props| props.bindings.set().min_width = Some(source)),
             node_ref: None,
         }
     }
@@ -503,7 +551,7 @@ pub trait ViewExt: View + Sized {
         let source = dimension(value);
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.max_width = Some(source)),
+            apply: Box::new(move |props| props.bindings.set().max_width = Some(source)),
             node_ref: None,
         }
     }
@@ -513,7 +561,7 @@ pub trait ViewExt: View + Sized {
         let source = dimension(value);
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.min_height = Some(source)),
+            apply: Box::new(move |props| props.bindings.set().min_height = Some(source)),
             node_ref: None,
         }
     }
@@ -523,7 +571,7 @@ pub trait ViewExt: View + Sized {
         let source = dimension(value);
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.max_height = Some(source)),
+            apply: Box::new(move |props| props.bindings.set().max_height = Some(source)),
             node_ref: None,
         }
     }
@@ -533,7 +581,7 @@ pub trait ViewExt: View + Sized {
         let source = value.into_reactive().map(Some);
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.cursor = Some(source)),
+            apply: Box::new(move |props| props.bindings.set().cursor = Some(source)),
             node_ref: None,
         }
     }
@@ -544,7 +592,7 @@ pub trait ViewExt: View + Sized {
         StyledView {
             inner: self,
             apply: Box::new(move |props| {
-                props.bindings.tooltip_text = Some(source);
+                props.bindings.set().tooltip_text = Some(source);
                 let tooltip = super::Tooltip::text(String::new());
                 props.tooltip = Some(std::rc::Rc::new(tooltip));
             }),
@@ -581,7 +629,7 @@ pub trait ViewExt: View + Sized {
         let weight = weight.into_reactive();
         StyledView {
             inner: self,
-            apply: Box::new(move |p| p.bindings.flex = Some(weight)),
+            apply: Box::new(move |p| p.bindings.set().flex = Some(weight)),
             node_ref: None,
         }
     }
@@ -603,8 +651,8 @@ pub trait ViewExt: View + Sized {
             inner: self,
             apply: Box::new(move |p| {
                 p.fill_width = Some(true);
-                p.bindings.max_width = Some(source);
-                p.bindings.h_align = Some(align);
+                p.bindings.set().max_width = Some(source);
+                p.bindings.set().h_align = Some(align);
             }),
             node_ref: None,
         }
@@ -748,21 +796,40 @@ impl View for AnyView {
 }
 
 /// Changes accumulated by concrete builders. Empty builders do not allocate.
-#[derive(Default)]
-pub struct Modifiers(Vec<StyledView<()>>);
+#[cfg_attr(not(all(feature = "inspect", debug_assertions)), derive(Default))]
+pub struct Modifiers {
+    list: Vec<StyledView<()>>,
+    /// Where the builder was made, for the inspector.
+    #[cfg(all(feature = "inspect", debug_assertions))]
+    source: &'static std::panic::Location<'static>,
+}
+#[cfg(all(feature = "inspect", debug_assertions))]
+impl Default for Modifiers {
+    /// Constructors of views are `track_caller` too, so this is the line of the
+    /// application that called them.
+    #[track_caller]
+    fn default() -> Self {
+        Self {
+            list: Vec::new(),
+            source: std::panic::Location::caller(),
+        }
+    }
+}
 impl Modifiers {
     pub fn push(&mut self, modifier: StyledView<()>) {
-        self.0.push(modifier);
+        self.list.push(modifier);
     }
     pub fn apply(self, tree: &mut UiTree, id: NodeId) -> NodeId {
-        if !self.0.is_empty() {
-            for m in &self.0 {
+        #[cfg(all(feature = "inspect", debug_assertions))]
+        tree.note_source(id, self.source);
+        if !self.list.is_empty() {
+            for m in &self.list {
                 if let Some(reference) = &m.node_ref {
                     reference.bind(tree, id);
                 }
             }
             tree.modify_node_props(id, |props| {
-                for m in self.0 {
+                for m in self.list {
                     (m.apply)(props)
                 }
             });
@@ -779,7 +846,84 @@ pub fn theme_scope<V: View>(
     let value = theme.into_reactive().map(Some);
     StyledView {
         inner: view,
-        apply: Box::new(move |p| p.bindings.theme = Some(value)),
+        apply: Box::new(move |p| match p.bindings.set().outer_theme.take() {
+            // A `theme_scope_with` on the same view starts from this theme.
+            Some(inner) => {
+                reactive::Effect::new(move || {
+                    if let Some(theme) = value.eval() {
+                        inner.set_if_changed(theme);
+                    }
+                });
+            }
+            // Of two whole themes on one view the inner one counts.
+            None => {
+                p.bindings
+                    .set()
+                    .theme
+                    .get_or_insert_with(|| ScopeTheme::boxed(value));
+            }
+        }),
         node_ref: None,
+    }
+}
+
+/// Makes the theme of this subtree from the theme around it, so that it follows
+/// the window's light or dark mode, accent, density and text size.
+///
+/// `derive` runs again when the outer theme changes, or a signal that it reads.
+/// The outer theme has the user's text size already.
+///
+/// ```
+/// use sagui_core::style::Theme;
+/// use sagui_core::tree::{View, props::theme_scope_with};
+///
+/// fn wide_buttons(view: impl View) -> impl View {
+///     theme_scope_with(
+///         |theme: Theme| theme.configure(|t| t.button.padding_x = 24.0),
+///         view,
+///     )
+/// }
+/// ```
+pub fn theme_scope_with<V: View>(
+    derive: impl Fn(crate::style::Theme) -> crate::style::Theme + 'static,
+    view: V,
+) -> impl View {
+    DerivedScope { view, derive }
+}
+
+struct DerivedScope<V, F> {
+    view: V,
+    derive: F,
+}
+
+impl<V: View, F: Fn(crate::style::Theme) -> crate::style::Theme + 'static> View
+    for DerivedScope<V, F>
+{
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        let Self { view, derive } = self;
+        let id = view.build(tree);
+        let around = tree.theme();
+        tree.modify_node_props(id, |p| {
+            // A whole theme on the same view is inside this scope and counts.
+            let bindings = p.bindings.set();
+            if bindings.theme.is_some() && bindings.outer_theme.is_none() {
+                return;
+            }
+            let outer = reactive::signal(around);
+            match bindings.outer_theme.replace(outer) {
+                // Another of these is inside: it starts from what this one makes.
+                Some(inner) => {
+                    reactive::Effect::new(move || {
+                        inner.set_if_changed(derive(outer.get()));
+                    });
+                }
+                None => {
+                    let value = move || Some(derive(outer.get()));
+                    bindings.theme = Some(ScopeTheme::boxed(ReactiveProp::Dynamic(Rc::new(value))));
+                }
+            }
+        });
+        tree.follow_outer_theme(id);
+        id
     }
 }

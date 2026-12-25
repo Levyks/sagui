@@ -30,6 +30,10 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - **Breaking:** a default Windows application moves from software drawing to Direct2D, so text looks different and it uses more memory. See [default renderers](crates/sagui/docs/migrating-to-0.5.md#default-renderers).
 - **Breaking:** `winit` without any renderer feature is now a compile error which names them.
 
+**Inspector**
+
+- `sagui-inspect`, an inspector like the developer tools of a browser: pick a widget in the running application, see the line of code that made it and why it has its size, and find text that is cut off, controls that are covered and other problems. It has a window (Ctrl+Shift+I), commands, and an MCP server for AI agents. It also looks into pages in a browser, with `sagui-inspect web`, and applications on Android, with `sagui-inspect android`. Turn it on with the feature `inspect`; release builds contain none of it. See [Inspector](crates/sagui/docs/inspector.md).
+
 **New controls**
 
 - `select`: search that ignores case and accents, several choices as chips, groups, disabled items, items made from typed text, your own rows, and remote sources with paging, loading, errors and retry. `select_of` takes any type that implements `Choice`.
@@ -81,6 +85,8 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - Sliders, switches, progress bars, badges, toasts and tooltips have theme tokens of their own: `theme.slider`, `toggle`, `progress`, `badge`, `toast` and `motion.tooltip_delay`.
 - So have tab strips, scroll bars, table headers, the bars of a phone and the corner of a sheet: `theme.tabs`, `scrollbar`, `table`, `bars` and `floating.sheet_radius`.
 - `.strip_style(…)` on tab controls, and `.style(…)` on text boxes, password boxes, multi line text boxes and number fields.
+- `theme_scope_with(|theme| …, view)` makes the theme of one part of the window from the theme around it, so that it follows light and dark, accent, density and text size.
+- Lists, menus, tooltips, popups and drag previews opened from inside a theme scope have its theme, not the window's.
 - `.style(…)` on check boxes, radio buttons and groups, switches, sliders, range sliders, progress bars and badges changes the colours and shape of one control, as on buttons.
 - A link of a `markup_text_block` is a Tab stop and a link to screen readers, with a focus ring, Enter and the screen reader's click. It is followed when the mouse is released over it, not when pressed. The block's text is read, which it was not before.
 - A `selectable` text block can be copied from the keyboard with Ctrl+C and by a screen reader's Copy action.

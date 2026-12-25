@@ -5,6 +5,8 @@ mod a11y;
 mod drag;
 mod finger;
 mod input;
+#[cfg(feature = "inspect")]
+pub mod inspect;
 mod layout;
 mod native;
 mod overlay;
@@ -1027,6 +1029,8 @@ struct Node {
     // Ink emitted by the last paint, including unclipped descendants.
     subtree_ink: Option<Rect>,
     scopes: Vec<ReactiveScope>,
+    #[cfg(all(feature = "inspect", debug_assertions))]
+    source: Option<&'static std::panic::Location<'static>>,
 }
 
 /// The size of text the user wants, and how to get it: only a host that asks for it
@@ -1035,6 +1039,9 @@ type ScaleText = (fn(Theme, f32) -> Theme, f32);
 
 /// [`UiTree::mark_layout_dirty`], as handed over by what needs it.
 type Relayout = fn(&mut UiTree, NodeId);
+
+/// What brings scopes and popups up to date, and the nodes of `theme_scope_with`.
+type Scopes = (fn(&mut UiTree) -> bool, Vec<NodeId>);
 
 /// Arena-backed widget tree that owns all nodes, bounds, focus, overlays, signal subscriptions, and input state.
 pub struct UiTree {
@@ -1065,6 +1072,9 @@ pub struct UiTree {
     /// A key press is being routed, so focus moved now is keyboard focus.
     in_key_event: bool,
     viewport: Size,
+    /// The app's own theme mode, while the inspector shows another.
+    #[cfg(feature = "inspect")]
+    own_mode: Option<(Option<ReactiveProp<ThemeMode>>, Option<bool>)>,
     /// See [`UiTree::event_used`].
     event_used: bool,
     signal_subs: FxHashMap<SignalId, SmallVec<[SignalSubscriber; 4]>>,
@@ -1133,6 +1143,9 @@ pub struct UiTree {
     text_scale: Option<ScaleText>,
     /// What `theme_source` last gave.
     source_theme: Theme,
+    /// `None` until a `theme_scope` of either kind is mounted, so that other
+    /// applications link nothing.
+    scopes: Option<Scopes>,
     /// The system's appearance, `None` where the host was not told, and the
     /// scope that owns it. Secondary trees share the signal.
     system_dark: RwSignal<Option<bool>>,
@@ -1284,6 +1297,8 @@ impl UiTree {
             queued_popups: Vec::new(),
             in_key_event: false,
             viewport: Size::ZERO,
+            #[cfg(feature = "inspect")]
+            own_mode: None,
             event_used: false,
             signal_subs: FxHashMap::default(),
             hovered: None,
@@ -1325,6 +1340,7 @@ impl UiTree {
             theme_mode: None,
             text_scale: None,
             source_theme: Theme::sagui(),
+            scopes: None,
             system_dark,
             system_scope: Some(std::rc::Rc::new(system_scope)),
             localization,
@@ -1724,6 +1740,8 @@ impl UiTree {
             move_children: None,
             subtree_ink: None,
             scopes: Vec::new(),
+            #[cfg(all(feature = "inspect", debug_assertions))]
+            source: None,
         });
 
         for child in children {
@@ -1759,6 +1777,9 @@ impl UiTree {
                 self.dnd = Some(driver);
             }
             let (_, _, _, deps) = node.props.eval_reactive();
+            if let Some(sync) = node.props.bindings.theme_sync() {
+                self.scopes.get_or_insert_with(|| (sync, Vec::new()));
+            }
             if node.props.enabled_prop.is_some() {
                 node.local_disabled = !node.props.cached_enabled;
             }
@@ -2208,6 +2229,74 @@ impl UiTree {
         self.check_tooltip();
     }
 
+    /// Keeps the `theme_scope_with` of `id` told of the theme around it.
+    pub(crate) fn follow_outer_theme(&mut self, id: NodeId) {
+        if let Some((_, derived)) = &mut self.scopes {
+            derived.push(id);
+        }
+    }
+
+    /// The theme of the nearest scope that `id` is in.
+    fn scope_of(&self, id: NodeId) -> Option<&Theme> {
+        let mut at = Some(id);
+        while let Some(node) = at.and_then(|id| self.nodes.get(id)) {
+            if let Some(theme) = &node.props.scoped_theme {
+                return Some(theme);
+            }
+            at = node.parent;
+        }
+        None
+    }
+
+    /// Gives each popup that belongs to a widget the theme of its scope, and each
+    /// `theme_scope_with` the theme around it. Whether something was written, and
+    /// another round is due before anything is laid out.
+    pub(crate) fn sync_scopes(&mut self) -> bool {
+        let Some((sync, mut derived)) = self.scopes.take() else {
+            return false;
+        };
+        let mut told = false;
+        // Owners come before what they open, so one pass reaches every submenu.
+        for index in 0..self.overlays.len() {
+            let Some((root, from)) = self.overlays[index].looks_like() else {
+                continue;
+            };
+            // A scope of its own wins, and a popup whose owner went keeps what it had.
+            if self.nodes[root].props.bindings.has_theme() || !self.nodes.contains_key(from) {
+                continue;
+            }
+            let theme = self.scope_of(from);
+            if theme != self.nodes[root].props.scoped_theme.as_deref() {
+                let theme = theme.map(|theme| Box::new(*theme));
+                self.nodes[root].props.scoped_theme = theme;
+                self.invalidate_all_layout();
+                self.invalidate_all_paint();
+                told = true;
+            }
+        }
+        derived.retain(|&id| {
+            let Some(node) = self.nodes.get(id) else {
+                return false;
+            };
+            let Some(signal) = node.props.bindings.outer_theme() else {
+                return false;
+            };
+            let from = node.parent.or_else(|| {
+                let mut popups = self.overlays.iter().filter_map(|o| o.looks_like());
+                popups.find(|&(root, _)| root == id).map(|popup| popup.1)
+            });
+            // With the owner gone, the popup keeps the last theme.
+            if from.is_some_and(|from| !self.nodes.contains_key(from)) {
+                return true;
+            }
+            let around = from.and_then(|from| self.scope_of(from));
+            told |= signal.set_if_changed(*around.unwrap_or(&self.theme));
+            true
+        });
+        self.scopes = Some((sync, derived));
+        told
+    }
+
     /// Re-evaluates any widget whose subscribed signals changed since this tree's last seen epoch.
     pub fn process_reactive_updates(&mut self) {
         for _ in 0..100 {
@@ -2215,6 +2304,8 @@ impl UiTree {
             // Popups are only mounted once the signals have settled.
             if self.last_reactive_epoch == reactive::current_epoch()
                 && !self.popups.is_some_and(|layer| (layer.flush)(self))
+                // Last, when what is around each scope is known.
+                && !self.scopes.as_ref().map(|s| s.0).is_some_and(|sync| sync(self))
             {
                 return;
             }

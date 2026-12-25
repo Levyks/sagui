@@ -19,8 +19,12 @@ export const guides = [
     ['icons', 'Icons', 'The optional set, and your own.'],
     ['localization', 'Localization', 'Languages, dates and numbers.'],
   ] },
-  { title: 'Ship', items: [
+  { title: 'Inspect and AI', items: [
+    ['inspector', 'Inspector', 'Look into a running application.'],
+    ['ai-agents', 'Working with AI agents', 'What an agent should know about sagui.'],
     ['headless-testing', 'Testing without a window', 'Drive the real interface from cargo test.'],
+  ] },
+  { title: 'Ship', items: [
     ['accessibility', 'Accessibility', 'Roles, names and what each platform gets.'],
     ['rendering', 'Rendering', 'Backends and what they promise.'],
     ['android', 'On Android', 'From a template to an installed app.'],

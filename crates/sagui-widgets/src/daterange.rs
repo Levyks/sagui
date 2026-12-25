@@ -27,6 +27,7 @@ pub struct DateRangePicker {
 /// Both ends must be allowed by [`min`](DateRangePicker::min),
 /// [`max`](DateRangePicker::max) and [`disabled_if`](DateRangePicker::disabled_if);
 /// disabled days may lie between them.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn date_range_picker(value: impl Bind<Option<(SimpleDate, SimpleDate)>>) -> DateRangePicker {
     DateRangePicker {
         modifiers: Default::default(),

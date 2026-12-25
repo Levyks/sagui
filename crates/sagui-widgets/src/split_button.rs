@@ -25,6 +25,7 @@ pub struct DropDownButton {
 }
 
 /// Button with a trailing chevron that opens a `PopupMenu` below it on click.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn drop_down_button(label: impl IntoTextSource, items: Vec<MenuItem>) -> DropDownButton {
     DropDownButton {
         modifiers: Default::default(),
@@ -196,6 +197,7 @@ pub struct SplitButton {
 }
 
 /// Primary action button paired with a separate dropdown chevron segment.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn split_button(
     label: impl IntoTextSource,
     on_click: impl FnMut(&mut Cx<'_>) + 'static,

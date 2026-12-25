@@ -86,6 +86,7 @@ pub struct TextBlock {
 
 type MountSelectable = fn(&mut UiTree, TextBlockWidget, ReactiveProp<bool>) -> NodeId;
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn text_block(text: impl IntoTextSource) -> TextBlock {
     TextBlock {
         muted: false.into_reactive(),
@@ -111,6 +112,7 @@ pub fn text_block(text: impl IntoTextSource) -> TextBlock {
 }
 
 /// Shorthand for a mnemonic-enabled `AccessText` (`"_File"` underlines `'F'`).
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn access_text(text: impl IntoTextSource) -> TextBlock {
     text_block(text).mnemonic(true)
 }
@@ -836,6 +838,7 @@ pub struct MarkupTextBlock {
     padding: ReactiveProp<Insets>,
 }
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn markup_text_block(runs: impl IntoMarkupSource) -> MarkupTextBlock {
     MarkupTextBlock {
         modifiers: Default::default(),

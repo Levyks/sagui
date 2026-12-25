@@ -112,6 +112,7 @@ pub struct Canvas {
 }
 
 /// Creates an absolute-positioning [`Canvas`] layout panel.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn canvas(items: Vec<CanvasItem>) -> Canvas {
     Canvas {
         modifiers: Default::default(),

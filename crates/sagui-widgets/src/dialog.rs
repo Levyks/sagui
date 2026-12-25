@@ -521,6 +521,7 @@ impl Widget for Surface {
 /// })
 /// .title("Remove device?")
 /// ```
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn dialog_buttons<T: ViewTuple>(buttons: T) -> DialogButtons<T> {
     DialogButtons {
         modifiers: Default::default(),

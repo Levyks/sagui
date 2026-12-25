@@ -18,6 +18,7 @@ pub struct ToolTip<C> {
 /// The card appears after 500 ms (see [`ToolTip::delay`]); moving to a neighbour right
 /// after shows the neighbour's at once. It takes no input and wraps long text. The
 /// `.tooltip(..)` modifier does the same for any view.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn tooltip<C: View>(child: C, text: impl IntoTextSource) -> ToolTip<C> {
     let text: TextSource = text.into_text_source();
     ToolTip {
@@ -29,6 +30,7 @@ pub fn tooltip<C: View>(child: C, text: impl IntoTextSource) -> ToolTip<C> {
 
 /// [`tooltip`] showing a view, built each time the card appears. The card takes no
 /// input, so do not put controls in it.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn tooltip_view<C: View, V: View + 'static>(
     child: C,
     content: impl Fn() -> V + 'static,
