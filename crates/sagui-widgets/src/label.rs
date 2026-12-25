@@ -122,6 +122,8 @@ pub struct Label {
     font_family: ReactiveProp<FontFamily>,
     font_weight: Option<ReactiveProp<FontWeight>>,
     italic: bool,
+    tabular: bool,
+    letter_spacing: ReactiveProp<i16>,
     color: ReactiveProp<Option<Color>>,
     muted: ReactiveProp<bool>,
     trimming: ReactiveProp<crate::rich_text::TextTrimming>,
@@ -153,6 +155,8 @@ pub fn label(text: impl IntoTextSource) -> Label {
         font_family: ReactiveProp::Static(FontFamily::System),
         font_weight: None,
         italic: false,
+        tabular: false,
+        letter_spacing: ReactiveProp::Static(0),
         color: ReactiveProp::Static(None),
         muted: ReactiveProp::Static(false),
         trimming: ReactiveProp::Static(crate::rich_text::TextTrimming::None),
@@ -182,6 +186,32 @@ impl Label {
     /// Slanted text, in the family's italic face if it has one.
     pub fn italic(mut self) -> Self {
         self.italic = true;
+        self
+    }
+
+    /// Digits of equal width, so that a changing number does not move.
+    ///
+    /// ```
+    /// use sagui_widgets::label;
+    ///
+    /// let total = label("1,204.50").tabular_digits();
+    /// ```
+    pub fn tabular_digits(mut self) -> Self {
+        self.tabular = true;
+        self
+    }
+
+    /// Extra space after every character, in thousandths of the font size; a
+    /// negative value moves them together. It counts in measuring, wrapping and
+    /// trimming.
+    ///
+    /// ```
+    /// use sagui_widgets::label;
+    ///
+    /// let kicker = label("OVERVIEW").letter_spacing(80);
+    /// ```
+    pub fn letter_spacing(mut self, spacing: impl IntoReactive<i16>) -> Self {
+        self.letter_spacing = spacing.into_reactive();
         self
     }
 
@@ -268,6 +298,7 @@ impl View for Label {
         let modifiers = std::mem::take(&mut self.modifiers);
         let mut font = FontSpec::default();
         font.italic = self.italic;
+        font.tabular = self.tabular;
         let (report, attach) = self.tip.map(|make| make()).unzip();
         let id = {
             tree.insert_widget(
@@ -338,6 +369,7 @@ impl Widget for LabelWidget {
                     .as_ref()
                     .is_some_and(|size| size.update(&mut self.font_size))
                 | source.font_family.update(&mut self.font.family)
+                | source.letter_spacing.update(&mut self.font.spacing)
                 | source
                     .font_weight
                     .as_ref()

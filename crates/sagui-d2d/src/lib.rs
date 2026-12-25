@@ -182,9 +182,51 @@ mod win32 {
         }
     }
 
-    /// Whether drawing `font` needs a layout of its own.
-    fn needs_layout(font: &FontSpec) -> bool {
-        font.tabular || font.spacing != 0
+    /// Whether drawing `text` needs a layout of its own: with letter spacing,
+    /// or with tabular digits in a face whose digits differ in width.
+    fn needs_layout(
+        dwrite: &IDWriteFactory,
+        format: &IDWriteTextFormat,
+        family: &str,
+        font: &FontSpec,
+        text: &str,
+    ) -> bool {
+        font.spacing != 0
+            || font.tabular
+                && text.bytes().any(|byte| byte.is_ascii_digit())
+                && !even_digits(dwrite, format, (family, font.weight.value(), font.italic))
+    }
+
+    /// Whether the ten digits of a face are equally wide, measured once a face.
+    fn even_digits(
+        dwrite: &IDWriteFactory,
+        format: &IDWriteTextFormat,
+        (family, weight, italic): (&str, u16, bool),
+    ) -> bool {
+        thread_local! {
+            static FACES: std::cell::RefCell<std::collections::HashMap<(String, u16, bool), bool>> =
+                Default::default();
+        }
+        let face = (family.to_owned(), weight, italic);
+        if let Some(even) = FACES.with_borrow(|faces| faces.get(&face).copied()) {
+            return even;
+        }
+        let widths = (b'0'..=b'9').map(|digit| {
+            let mut metrics = Default::default();
+            unsafe {
+                let layout =
+                    dwrite.CreateTextLayout(&[u16::from(digit)], format, 4096.0, 4096.0)?;
+                layout.GetMetrics(&mut metrics)?;
+            }
+            Ok(metrics.widthIncludingTrailingWhitespace)
+        });
+        // A face that cannot be measured takes the layout.
+        let Ok(widths) = widths.collect::<windows::core::Result<Vec<f32>>>() else {
+            return false;
+        };
+        let even = widths.iter().all(|width| (width - widths[0]).abs() < 0.01);
+        FACES.with_borrow_mut(|faces| faces.insert(face, even));
+        even
     }
 
     /// Names the emoji font for the symbols which were asked to be emoji. What is
@@ -1211,7 +1253,7 @@ mod win32 {
                         };
                         unsafe { brush.SetColor(&to_d2d_color(*color)) };
                         let Some(emoji) = emoji_ranges(text) else {
-                            if needs_layout(font) {
+                            if needs_layout(&self.dwrite, &fmt, &family, font, text) {
                                 let size = *font_size as f32;
                                 let layout = unsafe {
                                     self.dwrite

@@ -1,6 +1,8 @@
 //! The rows: how they are painted and what the pointer does with them.
 use super::column::Kind;
-use super::grid::{At, DETAIL, Hover, Inner, Line, SEMIBOLD, Shown, TableWidget, Total};
+use super::grid::{
+    At, DETAIL, Hover, Inner, Line, SEMIBOLD, Shown, TableWidget, Total, total_font,
+};
 use super::header::text_x;
 use crate::CheckState;
 use sagui_core::{
@@ -105,7 +107,8 @@ fn row_line(table: &Inner, cx: &mut PaintCx<'_>, shown: &Shown, row: usize, stat
         let (Some((x0, x1)), (z0, z1)) = (core.span(*column), core.zone(*column)) else {
             continue;
         };
-        let align = core.specs[*column].align;
+        let spec = &core.specs[*column];
+        let align = spec.align;
         cx.with_clip(
             Rect::new(x0.max(z0), shown.y0, x1.min(z1), shown.y1),
             |cx| {
@@ -118,8 +121,8 @@ fn row_line(table: &Inner, cx: &mut PaintCx<'_>, shown: &Shown, row: usize, stat
                         top + i as f64 * look.line,
                     );
                     let mark = table.highlight.as_ref();
-                    if !mark.is_some_and(|mark| mark(cx, text, at, look.font, color)) {
-                        cx.draw_text(text.clone(), at, look.font, color);
+                    if !mark.is_some_and(|mark| mark(cx, text, at, look.font, &spec.font, color)) {
+                        cx.draw_text_styled(text.clone(), at, look.font, spec.font.clone(), color);
                     }
                 }
             },
@@ -261,7 +264,7 @@ fn aggregates(table: &Inner, cx: &mut PaintCx<'_>, texts: &[Total], y0: f64, y1:
                     (y0 + y1 - look.line) * 0.5,
                 ),
                 look.font,
-                SEMIBOLD,
+                total_font(&core.specs[column].font),
                 c.text,
             );
         });

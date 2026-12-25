@@ -6,6 +6,7 @@ use crate::engine::{Row, SortValue};
 use crate::label::{IntoTextSource, TextSource};
 use crate::rich_text::{Cutter, TextTrimming};
 use sagui_core::localization::{DateOrder, Localization};
+use sagui_core::style::FontSpec;
 use sagui_core::{
     style::Alignment,
     tree::{AnyView, Side, View, ViewExt},
@@ -56,6 +57,8 @@ pub(crate) struct Spec {
     pub movable: bool,
     pub resizable: bool,
     pub wrap: bool,
+    /// Tabular digits and letter spacing of the cells and totals.
+    pub font: FontSpec,
     /// Set by [`Column::trimming`].
     pub cut: Option<(TextTrimming, Cutter)>,
 }
@@ -233,6 +236,7 @@ impl<T: 'static> Column<T> {
                 movable: true,
                 resizable: true,
                 wrap: false,
+                font: FontSpec::default(),
                 cut: None,
             },
             data: Data {
@@ -270,6 +274,7 @@ impl<T: 'static> Column<T> {
             Value::Number(Rc::new(move |item| value(item).into()), None),
             Alignment::End,
         )
+        .tabular_digits()
     }
 
     /// A date, from a [`SimpleDate`] or an `Option<SimpleDate>`, written in
@@ -294,6 +299,33 @@ impl<T: 'static> Column<T> {
             }
         });
         Self::new(title, Value::Date(date, text), Alignment::Start)
+    }
+
+    /// Digits of equal width in the cells and totals, so that they line up and a
+    /// changing number does not move. A [`number`](Self::number) column has
+    /// them already.
+    ///
+    /// ```
+    /// use sagui_widgets::table::Column;
+    ///
+    /// let code: Column<u32> = Column::computed("Code", |n| format!("#{n}")).tabular_digits();
+    /// ```
+    pub fn tabular_digits(mut self) -> Self {
+        self.spec.font.tabular = true;
+        self
+    }
+
+    /// Extra space after every character of the cells and totals, in thousandths
+    /// of the font size; a negative value moves them together.
+    ///
+    /// ```
+    /// use sagui_widgets::table::Column;
+    ///
+    /// let code: Column<String> = Column::text("Code", |code| code).letter_spacing(40);
+    /// ```
+    pub fn letter_spacing(mut self, spacing: i16) -> Self {
+        self.spec.font.spacing = spacing;
+        self
     }
 
     /// How a [`date`](Self::date) column writes its dates. Other columns ignore

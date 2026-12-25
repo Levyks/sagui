@@ -18,8 +18,8 @@ type Found = (Range<usize>, f64, f64);
 
 struct Search {
     asked: RwSignal<String>,
-    /// By drawn line, measured at layout for the next paint.
-    found: Rc<RefCell<HashMap<String, Found>>>,
+    /// By face and drawn line, measured at layout for the next paint.
+    found: Rc<RefCell<HashMap<FontSpec, HashMap<String, Found>>>>,
     weight: Rc<Cell<FontWeight>>,
     paint: Highlight,
 }
@@ -57,17 +57,28 @@ fn plugin<K: Clone + Eq + Hash + 'static>(
     // Text there from the start is asked for at once, not after a pause.
     engine.want(true);
 
-    let found = Rc::new(RefCell::new(HashMap::<String, Found>::new()));
+    // By the face of the cell, as the same text is wider in some.
+    let found = Rc::new(RefCell::new(
+        HashMap::<FontSpec, HashMap<String, Found>>::new(),
+    ));
     let weight = Rc::new(Cell::new(FontWeight::default()));
     let (read, bold) = (found.clone(), weight.clone());
     let paint: Highlight = Rc::new(
-        move |cx: &mut PaintCx<'_>, line: &str, at: Point, size: f64, color: Color| {
+        move |cx: &mut PaintCx<'_>,
+              line: &str,
+              at: Point,
+              size: f64,
+              font: &FontSpec,
+              color: Color| {
             let found = read.borrow();
-            let Some((range, before, marked)) = found.get(line).cloned() else {
+            let found = found.get(font).and_then(|lines| lines.get(line));
+            let Some((range, before, marked)) = found.cloned() else {
                 return false;
             };
-            let strong = FontSpec::new(Default::default(), bold.get());
-            cx.draw_text(line[..range.start].to_owned(), at, size, color);
+            let mut strong = font.clone();
+            strong.weight = bold.get();
+            let part = line[..range.start].to_owned();
+            cx.draw_text_styled(part, at, size, font.clone(), color);
             cx.draw_text_styled(
                 line[range.clone()].to_owned(),
                 Point::new(at.x + before, at.y),
@@ -76,7 +87,8 @@ fn plugin<K: Clone + Eq + Hash + 'static>(
                 color,
             );
             let rest = Point::new(at.x + before + marked, at.y);
-            cx.draw_text(line[range.end..].to_owned(), rest, size, color);
+            let part = line[range.end..].to_owned();
+            cx.draw_text_styled(part, rest, size, font.clone(), color);
             true
         },
     );
@@ -101,15 +113,22 @@ impl Plugin for Search {
         found.clear();
         self.weight.set(cx.theme().typography.label.weight);
         let size = table.core.look.font;
-        let strong = FontSpec::new(Default::default(), self.weight.get());
         let cells = table.frame.iter().flat_map(|shown| &shown.cells);
-        for (line, _) in cells.flat_map(|(_, fitted)| &fitted.lines) {
-            if let Some(range) = crate::fold::find_part(line, &asked) {
-                let before = cx.measure_text(&line[..range.start], size).width;
-                let marked = cx
-                    .measure_text_styled(&line[range.clone()], size, &strong)
-                    .width;
-                found.insert(line.clone(), (range, before, marked));
+        for (column, fitted) in cells {
+            let font = &table.core.specs[*column].font;
+            let mut strong = font.clone();
+            strong.weight = self.weight.get();
+            for (line, _) in &fitted.lines {
+                if let Some(range) = crate::fold::find_part(line, &asked) {
+                    let before = cx
+                        .measure_text_styled(&line[..range.start], size, font)
+                        .width;
+                    let marked = cx
+                        .measure_text_styled(&line[range.clone()], size, &strong)
+                        .width;
+                    let lines = found.entry(font.clone()).or_default();
+                    lines.insert(line.clone(), (range, before, marked));
+                }
             }
         }
     }

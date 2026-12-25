@@ -313,6 +313,27 @@ are a little wider than the advance: 0.2 of the font size. A custom widget that
 draws italic text with `draw_text_styled` should leave that room itself and
 include it in `paint_bounds`, on both sides, since a `j` also reaches back.
 
+### Tabular digits and letter spacing
+
+`.tabular_digits()` gives every digit the same width, so that a total which
+changes does not move and figures in a column line up. `.letter_spacing(n)` adds
+space after every character, in thousandths of the font size; a negative value
+moves them together. `label`, `text_block` and a table `Column` take both, and in
+a `FontSpec` they are `.tabular()` and `.spacing(n)`.
+
+```rust,ignore
+label("1,204.50").tabular_digits();
+label("OVERVIEW").letter_spacing(80);
+Column::number("Total", |order: &Order| order.total);
+```
+
+`Column::number` columns, their totals and the value of a `metric_card` have
+tabular digits without asking. A face whose digits are already equally wide, as
+Segoe UI's are, is drawn as it would be without. Letter spacing counts wherever a
+text is measured: its size, where it wraps, where it is cut and the marks of a
+table search. In a table it applies to the cells and totals, not the headings or
+views of your own.
+
 ## Motion
 
 Hover and press looks appear at once and fade out. Switches, underline tabs,
