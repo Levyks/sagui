@@ -45,6 +45,10 @@ mod combo {
             .width(220)
     }
 
+    fn by_name(chosen: Signal<Option<String>>) -> impl View {
+        select_of(signal(names())).selected(chosen)
+    }
+
     #[test]
     fn the_closed_field_shows_the_chosen_fruit() {
         let mut new = TestApp::new(after(signal(Some(1))));
@@ -55,7 +59,7 @@ mod combo {
     #[test]
     fn strings_are_their_own_key() {
         let chosen = signal(Some("Cherry".to_owned()));
-        let mut ui = TestApp::new(select_of(signal(names())).selected(chosen));
+        let mut ui = TestApp::new(by_name(chosen));
         ui.by_role(Role::ComboBox).expect_value("Cherry");
     }
 }
@@ -386,6 +390,35 @@ mod other_changes {
                 Ok(())
             }
         })
+    }
+
+    fn toggle(theme: Signal<Theme>) -> impl View {
+        button("Toggle").on_click(move || {
+            theme.update(|t| {
+                let next = Theme::sagui();
+                *t = if t.dark { next.light() } else { next.dark() };
+            });
+        })
+    }
+
+    #[test]
+    fn the_button_toggles_the_theme() {
+        let theme = signal(Theme::sagui().light());
+        let mut ui = TestApp::new(toggle(theme));
+        ui.button("Toggle").click();
+        assert!(theme.get().dark);
+        ui.button("Toggle").click();
+        assert!(!theme.get().dark);
+    }
+
+    fn notes(text: Signal<String>) -> impl View {
+        multi_line_text_box(text).word_wrap(false)
+    }
+
+    #[test]
+    fn a_text_box_can_keep_long_lines() {
+        let mut ui = TestApp::new(notes(signal("a long line ".repeat(60))));
+        ui.by_role(Role::MultilineTextInput).expect_count(1);
     }
 
     #[test]
