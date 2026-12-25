@@ -154,16 +154,71 @@ fn a_number_field_shows_its_placeholder_while_empty() {
 }
 
 #[test]
-fn a_date_or_time_that_does_not_exist_is_limited_unless_checked() {
-    assert_eq!(SimpleDate::new(2023, 2, 31), SimpleDate::new(2023, 2, 28));
-    assert_eq!(SimpleDate::new(2024, 2, 31).day, 29);
-    assert_eq!(SimpleDate::new(2024, 13, 40), SimpleDate::new(2024, 12, 31));
-    assert_eq!(SimpleDate::new(2024, 0, 0), SimpleDate::new(2024, 1, 1));
+fn a_date_or_time_that_does_not_exist_can_be_refused() {
+    let wrong = SimpleDate::new(2023, 2, 31);
+    assert_eq!((wrong.month, wrong.day, wrong.is_valid()), (2, 31, false));
     assert_eq!(SimpleDate::try_new(2023, 2, 29), None);
+    assert_eq!(SimpleDate::try_new(2024, 13, 1), None);
     assert_eq!(
         SimpleDate::try_new(2024, 2, 29),
         Some(SimpleDate::new(2024, 2, 29))
     );
     assert_eq!(SimpleTime::try_new(24, 0), None);
     assert_eq!(SimpleTime::try_new(23, 59), Some(SimpleTime::new(23, 59)));
+}
+
+/// `new` keeps what it is given, so every control has to live with it.
+#[test]
+fn a_date_that_does_not_exist_reaches_no_panic() {
+    use sagui_widgets::calendar;
+    let odd = [
+        SimpleDate::new(2023, 2, 31),
+        SimpleDate::new(2024, 0, 0),
+        SimpleDate::new(2024, 13, 40),
+        SimpleDate::new(2024, 255, 255),
+        SimpleDate::new(0, 0, 0),
+        SimpleDate::new(9999, 12, 255),
+        SimpleDate::new(-5, 200, 1),
+    ];
+    let keys = [
+        Key::Enter,
+        Key::Down,
+        Key::Up,
+        Key::Left,
+        Key::Right,
+        Key::PageUp,
+        Key::PageDown,
+        Key::Home,
+        Key::End,
+        Key::Tab,
+        Key::Escape,
+    ];
+    for date in odd {
+        for other in odd {
+            let day = signal(date);
+            let due = signal(Some(date));
+            let span = signal(Some((date, other)));
+            let fields: [Box<dyn FnOnce() -> TestHarness>; 3] = [
+                Box::new(move || TestHarness::new(vstack((calendar(day).min(other),)))),
+                Box::new(move || {
+                    TestHarness::new(vstack((date_picker(due).min(other).max(date),)))
+                }),
+                Box::new(move || TestHarness::new(vstack((date_range_picker(span).max(other),)))),
+            ];
+            for mount in fields {
+                let mut ui = mount().with_size(700.0, 700.0);
+                ui.press_key(Key::Tab, NONE);
+                ui.press_key(Key::Down, Modifiers::ALT);
+                for key in keys {
+                    ui.press_key(key, NONE);
+                    ui.press_key(key, Modifiers::SHIFT);
+                }
+                ui.press_key(Key::Down, Modifiers::ALT);
+                for node in ui.semantics().into_iter().take(12) {
+                    ui.click_at(node.bounds.center());
+                }
+                ui.pump_frame();
+            }
+        }
+    }
 }

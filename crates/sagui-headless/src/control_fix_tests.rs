@@ -438,3 +438,83 @@ fn a_splitter_in_a_column_is_as_tall_as_its_panes() {
     ui.pump_frame();
     ui.expect_text("below");
 }
+
+#[test]
+fn stepping_from_a_maximum_off_the_grid_returns_to_the_grid() {
+    use sagui_core::accesskit::{Action, ActionRequest, Role, TreeId};
+    use sagui_widgets::{range_slider, slider};
+    let one = signal(9.0);
+    let two = signal((3.0, 9.0));
+    let count = signal(9);
+    let views: [(TestHarness, Role, Box<dyn Fn() -> f64>); 3] = [
+        (
+            TestHarness::new(vstack((slider(one, 0.0, 10.0).step(3.0),))),
+            Role::Slider,
+            Box::new(move || one.get()),
+        ),
+        (
+            TestHarness::new(vstack((range_slider(two, 0.0, 10.0).step(3.0),))),
+            Role::Slider,
+            Box::new(move || two.get().1),
+        ),
+        (
+            TestHarness::new(vstack((numeric_up_down(count).range(0, 10).step(3),))),
+            Role::SpinButton,
+            Box::new(move || f64::from(count.get())),
+        ),
+    ];
+    for (mut ui, role, value) in views {
+        // The range slider's second handle.
+        ui.press_key(Key::Tab, NONE);
+        if ui
+            .semantics()
+            .iter()
+            .filter(|n| n.node.role() == role)
+            .count()
+            == 2
+        {
+            ui.press_key(Key::Tab, NONE);
+        }
+        for (key, expected) in [
+            (Key::Up, 10.0),
+            (Key::Down, 9.0),
+            (Key::Up, 10.0),
+            (Key::Down, 9.0),
+            (Key::Down, 6.0),
+        ] {
+            ui.press_key(key, NONE);
+            assert_eq!(value(), expected, "{role:?} {key:?}");
+        }
+        let target = ui
+            .semantics()
+            .iter()
+            .rfind(|n| n.node.role() == role)
+            .map(|n| n.id)
+            .expect("a control");
+        for (action, expected) in [
+            (Action::Increment, 9.0),
+            (Action::Increment, 10.0),
+            (Action::Decrement, 9.0),
+        ] {
+            ui.perform_accessibility_action(ActionRequest {
+                action,
+                target_tree: TreeId::ROOT,
+                target_node: target,
+                data: None,
+            });
+            ui.pump_frame();
+            assert_eq!(value(), expected, "{role:?} {action:?}");
+        }
+    }
+}
+
+#[test]
+fn the_wheel_steps_a_number_back_to_the_grid() {
+    let count = signal(10);
+    let mut ui = TestHarness::new(vstack((numeric_up_down(count).range(0, 10).step(3),)));
+    ui.press_key(Key::Tab, NONE);
+    let id = ui.focused().expect("focus");
+    let at = ui.center_of(id);
+    ui.wheel_at(at, 0.0, -40.0);
+    assert_eq!(count.get(), 9);
+}

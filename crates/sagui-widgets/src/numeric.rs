@@ -122,6 +122,21 @@ impl Number {
         }
     }
 
+    /// The value a step down from `self`, on the steps counted from `origin`.
+    fn below(self, step: Self, origin: Self) -> Self {
+        match (self, step, origin) {
+            (Self::Int(a), Self::Int(b), Self::Int(o)) if b > 0 => {
+                Self::Int(o + (a - o - 1).div_euclid(b) * b)
+            }
+            (Self::Float(a), Self::Float(b), Self::Float(o)) if b > 0.0 => {
+                let at = (a - o) / b;
+                let k = (at - 1e-9 * at.abs().max(1.0)).ceil() - 1.0;
+                Self::Float(o + k * b)
+            }
+            _ => self.add(step, -1),
+        }
+    }
+
     fn clamp(self, (min, max): (Self, Self)) -> Self {
         if self > max {
             max
@@ -608,6 +623,15 @@ impl NumericWidget {
         }
         // An empty value starts at zero, or the limit nearest to it.
         let next = match self.cached {
+            // The maximum may lie between two steps: the way down goes back to them.
+            Some(v) if times < 0 && v == self.range.1 => {
+                let origin = match () {
+                    () if self.min_prop.is_some() => self.range.0,
+                    () if self.integer => Number::Int(0),
+                    () => Number::Float(0.0),
+                };
+                v.below(self.step, origin).add(self.step, times + 1)
+            }
             Some(v) => v.add(self.step, times),
             None if self.integer => Number::Int(0),
             None => Number::Float(0.0),

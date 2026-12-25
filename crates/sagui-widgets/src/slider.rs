@@ -310,9 +310,18 @@ fn fraction(value: f64, min: f64, max: f64) -> f64 {
     }
 }
 
-/// How far one arrow key press moves.
-fn key_step(step: f64, min: f64, max: f64) -> f64 {
-    if step > 0.0 { step } else { (max - min) * 0.05 }
+/// Where one arrow key press or assistive step from `value` leads: the next
+/// value up or down on the grid of `step` from `min`. The result may lie past
+/// the ends, where the slider stops it.
+fn stepped(value: f64, up: bool, step: f64, min: f64, max: f64) -> f64 {
+    let way = if up { 1.0 } else { -1.0 };
+    if step <= 0.0 {
+        return value + way * (max - min) * 0.05;
+    }
+    // Where on the grid, seen in the direction of travel.
+    let at = way * (value - min) / step;
+    let next = (at + 1e-9 * at.abs().max(1.0)).floor() + 1.0;
+    min + way * next * step
 }
 
 // ---------------------------------------------------------------------------
@@ -642,10 +651,10 @@ impl Widget for SliderWidget {
                 Propagation::Stop
             }
             Event::KeyDown { key, .. } if state.contains(NodeFlags::FOCUSED) => {
-                let delta = key_step(self.step, self.min, self.max);
+                let by = |up| stepped(self.cached_value, up, self.step, self.min, self.max);
                 let next = match key {
-                    Key::Left | Key::Down => self.cached_value - delta,
-                    Key::Right | Key::Up => self.cached_value + delta,
+                    Key::Left | Key::Down => by(false),
+                    Key::Right | Key::Up => by(true),
                     Key::Home => self.min,
                     Key::End => self.max,
                     _ => return Propagation::Continue,
@@ -687,11 +696,8 @@ impl Widget for SliderWidget {
         if state.contains(NodeFlags::DISABLED) {
             return;
         }
-        if let Some(next) = requested(
-            req,
-            self.cached_value,
-            key_step(self.step, self.min, self.max),
-        ) {
+        let by = |up| stepped(self.cached_value, up, self.step, self.min, self.max);
+        if let Some(next) = requested(req, by) {
             self.set(cx, next);
         }
     }
@@ -699,11 +705,14 @@ impl Widget for SliderWidget {
 
 /// The value an accessibility action asks for.
 #[cfg(feature = "a11y")]
-fn requested(req: &sagui_core::accesskit::ActionRequest, value: f64, step: f64) -> Option<f64> {
+fn requested(
+    req: &sagui_core::accesskit::ActionRequest,
+    stepped: impl Fn(bool) -> f64,
+) -> Option<f64> {
     use sagui_core::accesskit::{Action, ActionData};
     match req.action {
-        Action::Increment => Some(value + step),
-        Action::Decrement => Some(value - step),
+        Action::Increment => Some(stepped(true)),
+        Action::Decrement => Some(stepped(false)),
         Action::SetValue => match req.data {
             Some(ActionData::NumericValue(v)) => Some(v),
             _ => None,
@@ -1070,10 +1079,10 @@ impl Widget for RangeWidget {
                 let index = self.handles.active.get();
                 let value = self.handles.values.get()[index];
                 let (min, max) = self.handles.range.get();
-                let delta = key_step(self.handles.step.get(), min, max);
+                let by = |up| stepped(value, up, self.handles.step.get(), min, max);
                 let next = match key {
-                    Key::Left | Key::Down => value - delta,
-                    Key::Right | Key::Up => value + delta,
+                    Key::Left | Key::Down => by(false),
+                    Key::Right | Key::Up => by(true),
                     Key::Home => min,
                     Key::End => max,
                     _ => return Propagation::Continue,
@@ -1169,8 +1178,8 @@ impl Widget for ThumbWidget {
         }
         let value = self.handles.values.get()[self.index];
         let (min, max) = self.handles.range.get();
-        let step = key_step(self.handles.step.get(), min, max);
-        if let Some(next) = requested(req, value, step) {
+        let step = self.handles.step.get();
+        if let Some(next) = requested(req, |up| stepped(value, up, step, min, max)) {
             self.handles.request.set(Some((self.index, next)));
             self.handles.requested.update(|n| *n = n.wrapping_add(1));
             cx.request_layout();

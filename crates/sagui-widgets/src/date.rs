@@ -49,36 +49,19 @@ impl IntoReactive<SimpleTime> for SimpleTime {
 }
 
 impl SimpleDate {
-    /// `month` from 1 to 12 and `day` from 1 to the last of that month; values
-    /// outside are limited, so 31 February is the last day of February. Use
-    /// [`try_new`](Self::try_new) to refuse them instead.
+    /// Keeps what it is given, also a day that does not exist:
+    /// [`is_valid`](Self::is_valid) says whether it does. To refuse such a date
+    /// at once use [`try_new`](Self::try_new).
     pub const fn new(year: i32, month: u8, day: u8) -> Self {
-        let month = if month < 1 {
-            1
-        } else if month > 12 {
-            12
-        } else {
-            month
-        };
-        let last = Self::days_in_month(year, month);
-        let day = if day < 1 {
-            1
-        } else if day > last {
-            last
-        } else {
-            day
-        };
         Self { year, month, day }
     }
 
     /// The date, if the month and the day exist.
     pub const fn try_new(year: i32, month: u8, day: u8) -> Option<Self> {
-        let date = Self::new(year, month, day);
-        if date.month == month && date.day == day {
-            Some(date)
-        } else {
-            None
+        if month < 1 || month > 12 || day < 1 || day > Self::days_in_month(year, month) {
+            return None;
         }
+        Some(Self::new(year, month, day))
     }
 
     /// Today, from the source of the tree that is mounting the current view (see
@@ -222,8 +205,8 @@ impl SimpleDate {
         if year.len() != 4 || month.len() > 2 || day.len() > 2 {
             return None;
         }
-        let date = Self::try_new(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?)?;
-        (date.year > 0).then_some(date)
+        let date = Self::new(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?);
+        (date.year > 0 && date.is_valid()).then_some(date)
     }
 }
 
@@ -365,11 +348,7 @@ mod tests {
         assert_eq!(SimpleDate::from(leap), SimpleDate::new(2024, 2, 29));
         assert_eq!(NaiveDate::try_from(SimpleDate::new(2024, 2, 29)), Ok(leap));
         for wrong in [(2025, 2, 29), (2025, 13, 1), (2025, 1, 0), (i32::MAX, 1, 1)] {
-            let date = SimpleDate {
-                year: wrong.0,
-                month: wrong.1,
-                day: wrong.2,
-            };
+            let date = SimpleDate::new(wrong.0, wrong.1, wrong.2);
             assert!(NaiveDate::try_from(date).is_err(), "{wrong:?}");
         }
         let at = NaiveTime::from_hms_milli_opt(23, 59, 58, 750).unwrap();
