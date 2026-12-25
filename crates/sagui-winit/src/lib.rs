@@ -1638,6 +1638,8 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             TrayUserEvent::Shutdown => {
                 // Before the window goes.
                 self.exiting(event_loop);
+                #[cfg(windows)]
+                win32::saved();
                 self.tray_popups.clear();
                 self.secondary_windows.clear();
                 #[cfg(feature = "a11y")]
