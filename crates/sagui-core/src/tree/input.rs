@@ -223,6 +223,8 @@ impl UiTree {
                     .is_some_and(|layer| (layer.dismiss_outside)(self, pos))
                 {
                     self.cancel_pointer_capture();
+                    // In a browser the press did something here: stay.
+                    self.event_used |= matches!(button, MouseButton::Back | MouseButton::Forward);
                     return;
                 }
                 let hit = self.hit_test(pos);

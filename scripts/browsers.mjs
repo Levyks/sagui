@@ -44,6 +44,15 @@ async function chrome({deviceScaleFactor, width, height, preload, touch}) {
         click: (x, y) => page.mouse.click(x, y),
         middleClick: (x, y) => page.mouse.click(x, y, {button: 'middle'}),
         move: (x, y) => page.mouse.move(x, y),
+        // 'back' or 'forward', which playwright's own mouse does not have.
+        sideButton: async (x, y, button) => {
+            await page.mouse.move(x, y);
+            const buttons = button === 'back' ? 8 : 16;
+            await cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', x, y, button, buttons, clickCount: 1});
+            await cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', x, y, button, buttons: 0, clickCount: 1});
+        },
+        // The addresses of the tabs that are open.
+        tabs: async () => page.context().pages().map(tab => tab.url()),
         wheel: async (x, y, dy) => { await page.mouse.move(x, y); await page.mouse.wheel(0, dy); },
         // A wheel step alone, with no movement to it: as when the page has moved
         // under a pointer that rests.
@@ -135,6 +144,11 @@ async function firefox({deviceScaleFactor, width, height, preload}) {
         click: (x, y) => pointer([move(x, y), {type: 'pointerDown', button: 0}, {type: 'pointerUp', button: 0}]),
         middleClick: (x, y) => pointer([move(x, y), {type: 'pointerDown', button: 1}, {type: 'pointerUp', button: 1}]),
         move: (x, y) => pointer([move(x, y)]),
+        sideButton: (x, y, button) => {
+            const number = button === 'back' ? 3 : 4;
+            return pointer([move(x, y), {type: 'pointerDown', button: number}, {type: 'pointerUp', button: number}]);
+        },
+        tabs: async () => (await send('browsingContext.getTree')).contexts.map(tab => tab.url),
         wheel: (x, y, dy) => act({type: 'wheel', id: 'wheel', actions: [
             {type: 'scroll', x: Math.round(x), y: Math.round(y), deltaX: 0, deltaY: dy}]}),
         wheelAt: (x, y, dy) => act({type: 'wheel', id: 'wheel', actions: [
