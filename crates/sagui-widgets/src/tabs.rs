@@ -419,15 +419,12 @@ type Close = Rc<RefCell<Box<dyn FnMut(usize)>>>;
 #[derive(Clone, Copy)]
 struct FromMenu {
     closing: fn(&TabControlWidget, &[usize]) -> Closing,
-    /// Notes the keys of the tabs again, for a menu which is open.
-    note_keys: fn(&TabControlWidget),
 }
 
 impl FromMenu {
     fn new() -> Self {
         Self {
             closing: TabControlWidget::closing,
-            note_keys: TabControlWidget::note_keys,
         }
     }
 }
@@ -608,12 +605,25 @@ impl TabControlWidget {
             current: hidden.iter().position(|&i| i == self.cached_selected),
             closing: self.from_menu.map(|from| (from.closing)(self, &hidden)),
         };
+        self.note_keys();
         let items: Vec<MenuItem> = hidden
             .into_iter()
             .map(|i| {
                 let selected = self.selected.clone();
-                let item = MenuItem::action(self.headers[i].clone(), move |_| selected.set(i))
-                    .enabled(self.enabled[i]);
+                // By key: the application may move the tabs while the menu is open.
+                let keys = self.menu_keys.clone();
+                let key = self.items[i].key.clone();
+                let item = MenuItem::action(self.headers[i].clone(), move |_| {
+                    let keys = keys.borrow();
+                    let at = match keys.get(i) {
+                        Some(k) if *k == key => Some(i),
+                        _ => keys.iter().position(|k| *k == key),
+                    };
+                    if let Some(at) = at {
+                        selected.set(at);
+                    }
+                })
+                .enabled(self.enabled[i]);
                 match &self.items[i].icon {
                     Some(icon) => item.icon(icon.clone()),
                     None => item,
@@ -626,7 +636,6 @@ impl TabControlWidget {
     }
 
     fn closing(&self, hidden: &[usize]) -> Closing {
-        self.note_keys();
         let by_item = hidden.iter().map(|&i| self.closer(i)).collect();
         Closing::new(by_item, &self.close_name)
     }
@@ -825,10 +834,8 @@ impl Widget for TabControlWidget {
                 changed = true;
             }
             self.items = next_items;
-            if Rc::strong_count(&self.menu_keys) > 1
-                && let Some(from) = self.from_menu
-            {
-                (from.note_keys)(self);
+            if Rc::strong_count(&self.menu_keys) > 1 {
+                self.note_keys();
             }
             self.headers.resize(self.items.len(), String::new());
             self.badges.resize(self.items.len(), String::new());
