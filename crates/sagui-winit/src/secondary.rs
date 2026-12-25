@@ -23,6 +23,16 @@ use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Icon, Window};
 
+/// Once, however often it is asked.
+#[cfg(target_arch = "wasm32")]
+fn warn_one_window() {
+    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        let text = "sagui: an application in a browser has one window; use a dialog instead";
+        web_sys::console::warn_1(&text.into());
+    }
+}
+
 pub(crate) struct SecondaryWindow {
     pub(crate) window: Arc<Window>,
     pub(crate) renderer: WindowRenderer,
@@ -49,6 +59,12 @@ impl WinitAppHandler {
         event_loop: &ActiveEventLoop,
         req: NewWindowRequest,
     ) {
+        // A page has one canvas, and a second would be in no document.
+        if cfg!(target_arch = "wasm32") {
+            #[cfg(target_arch = "wasm32")]
+            warn_one_window();
+            return;
+        }
         let mut tree = self.tree.new_child_tree();
         let assumed = self.active_backend();
         tree.set_text_measurer(

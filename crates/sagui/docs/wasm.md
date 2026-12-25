@@ -118,7 +118,7 @@ Tried with Gboard in Chrome on Android, and in Chrome and Firefox on Windows wit
 
 Copy and cut, from the keyboard, a menu or the bar over selected text, write to the system's clipboard. Paste into a text field reads it. With the keyboard the browser brings the text itself. From a menu or the bar it is read with `navigator.clipboard`, which the browser may ask the reader to allow, and the text arrives a moment later. Where the browser refuses, or the page is not served over HTTPS or from localhost, paste gives what the application itself copied last. `Cx::clipboard_get` in your own code returns that too, never what another application copied.
 
-Browser input behavior may differ from desktop. Native OS dialogs, tray integration, desktop backends and a screen-reader DOM mirror are unavailable in this host. See [rendering](rendering.md) for text support and limitations.
+Browser input behavior may differ from desktop. Native OS dialogs, tray integration, desktop backends and a screen-reader DOM mirror are unavailable in this host. An application has one window here: `Cx::open_window` does nothing but write one warning to the console, so use a dialog instead. See [rendering](rendering.md) for text support and limitations.
 
 ## Check the browser integration
 
