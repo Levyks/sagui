@@ -102,25 +102,6 @@ const asked = `{ "steps": [
         <p>With <code>sagui-inspect mcp --read-only</code> an agent can look, but not click, type, or change the size or the theme. It still reads everything on the window, and text from strangers can fool it.</p>
       </div>
     </section>
-
-    <section class="split">
-      <div class="intro">
-        <h2>How well do agents do?</h2>
-        <p><a href="https://github.com/Levyks/sagui/blob/main/benchmarks/agents/README.md">The tasks, the method and what went wrong</a></p>
-      </div>
-      <div class="plain">
-        <table>
-          <thead><tr><th>Eight small tasks</th><th>Sonnet</th><th>Haiku</th></tr></thead>
-          <tbody>
-            <tr><th scope="row">Hidden tests passed</th><td>51 of 51</td><td>48 of 51</td></tr>
-            <tr><th scope="row">Pages with text cut off</th><td>0</td><td>2</td></tr>
-            <tr><th scope="row">Pages plainly broken</th><td>0</td><td>1</td></tr>
-          </tbody>
-        </table>
-        <p>On 24 December 2026, with an early state of 0.5 and its guides, and <strong>without the inspector</strong>. So this says how well agents can use sagui. Whether the inspector helps them has not been measured.</p>
-        <p>Each task ran once, so a single difference may be luck. One of Haiku’s three failures came from unclear wording in the task. The same person wrote the tasks and the tests and judged the pictures, and the agents could see that it was a test.</p>
-      </div>
-    </section>
   </main>
   <Footer />
 </Base>
@@ -157,11 +138,7 @@ const asked = `{ "steps": [
   li h3::before { content: counter(step) '. '; }
   li .box { margin-top: 10px; }
   .plain p { max-width: 68ch; }
-  .plain p + p, table + p { margin-top: 14px; }
-  table { width: 100%; border-collapse: collapse; }
-  th, td { padding: 11px 16px 11px 0; border-bottom: 1px solid var(--line); text-align: left; font-weight: 400; }
-  thead th { padding-top: 0; font-size: 0.88rem; color: var(--muted); }
-  strong { color: var(--text); font-weight: 600; }
+  .plain p + p { margin-top: 14px; }
   @media (max-width: 940px) {
     header, .split, .two, .uses, .pair { grid-template-columns: minmax(0, 1fr); }
     header { padding-top: 40px; }
