@@ -35,6 +35,10 @@ crate-type = ["cdylib"]
 name = "web_frames"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "web_routes"
+crate-type = ["cdylib"]
+
 [dependencies]
 sagui = { path = "../sagui", default-features = false, features = ["winit", "locale-en"] }
 sagui-core.workspace = true

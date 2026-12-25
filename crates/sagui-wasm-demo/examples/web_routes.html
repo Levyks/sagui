@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<base href="/">
+<title>sagui: routes in the browser</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: 0; font: 14px system-ui; }
+  pre { margin: 0 16px; }
+</style>
+<div id="sagui-root"></div>
+<pre id="route"></pre>
+<script type="module">
+  window.saguiRoute = state => { document.getElementById('route').textContent = state; };
+  import init, {start} from './web_routes.js';
+  await init();
+  start(document.documentElement.clientWidth, 600);
+</script>

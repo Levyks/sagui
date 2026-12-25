@@ -1357,7 +1357,8 @@ impl Widget for TextAreaWidget {
                     if let Some(marks) = code.marks() {
                         // In the room right of the numbers.
                         let x = bounds.x0 + gutter_w - self.padding.x0 * 0.6;
-                        let center = Point::new(x, y + self.line_height * 0.5);
+                        // Level with the digits, which sit high in a line with leading.
+                        let center = Point::new(x, y + self.font_size * 0.55);
                         let size = (self.padding.x0 * 0.7).min(self.line_height * 0.4);
                         marks
                             .0

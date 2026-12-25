@@ -138,4 +138,16 @@ node scripts/touch-smoke.mjs
 
 `ime-smoke.mjs` replays what Gboard sends on Android, and checks that the page keeps the wheel, the finger (Chrome only) and the shortcuts the application does not use. `touch-smoke.mjs`, for Chrome only, holds a word with a finger and drags a handle of the selection, pinches a `zoomable` and the page around it, asks for a share, a file and a permission, and cuts, copies and pastes through the system's clipboard.
 
+The [routes](navigation.md) are checked on a second page, at the root and under a folder:
+
+```powershell
+cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo --example web_routes
+wasm-bindgen --target web --no-typescript --out-dir target/web-tools/routes target/wasm32-unknown-unknown/release/examples/web_routes.wasm
+Copy-Item crates/sagui-wasm-demo/examples/web_routes.html target/web-tools/routes/index.html
+node scripts/routes-smoke.mjs
+node scripts/routes-smoke.mjs --browser=firefox
+```
+
+`routes-smoke.mjs` tests the address, Back, Forward, reload, pasted and unknown paths, a guard, the back button of a mouse and Ctrl+click on a link. A server for such an application answers every path of a page with `index.html`, and the page has a `<base href>` for the folder it is in.
+
 Both renderers pass both checks in Chrome 159 and Firefox 162 on Windows. Safari has not been tried.

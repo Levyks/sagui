@@ -539,3 +539,26 @@ fn a_side_button_closes_a_page_over_the_router_alone() {
     mouse(&mut ui, MouseButton::Back);
     assert_eq!(router.current(), Route::Home);
 }
+
+#[test]
+fn back_reaches_a_page_stack_without_focus_or_pointer() {
+    let pages = Pages::new();
+    let mut ui = TestApp::new(vstack((label("Above"), page_stack(pages, label("Home")))));
+    pages.push_bare(|| label("Over"));
+    pages.push_bare(|| label("Further"));
+    ui.pump_frame();
+    ui.press_key(Key::Left, Modifiers::ALT);
+    ui.pump_frame();
+    assert_eq!(pages.depth(), 1);
+    let pos = ui.by_text("Above").bounds().center();
+    for button in [MouseButton::Back, MouseButton::Forward] {
+        ui.dispatch(Event::PointerDown {
+            pos,
+            button,
+            click_count: 1,
+            modifiers: NONE,
+        });
+        ui.pump_frame();
+    }
+    assert_eq!(pages.depth(), 0);
+}

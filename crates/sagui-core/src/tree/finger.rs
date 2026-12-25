@@ -395,6 +395,8 @@ impl UiTree {
     /// While `node` is shown and `active` says so, the Back gesture runs `run`
     /// instead of leaving the application. The innermost node comes first, and of several
     /// beside each other the last. On one node it is the one registered first.
+    /// Alt+Left and the back button of a mouse do the same when nothing under the
+    /// focus or the pointer takes them.
     pub fn on_back(
         &mut self,
         node: NodeId,
@@ -406,11 +408,11 @@ impl UiTree {
             .enabled(active)
             .run(run);
         self.action_bindings.push((node, action));
+        self.history_keys = Some(Self::take_history_key);
     }
 
     /// While `node` is shown and `active` says so, Alt+Right and the forward button
-    /// of a mouse run `run`. From then on those, Alt+Left and the back button also
-    /// work where the focus or the pointer is outside the view that goes back.
+    /// of a mouse run `run`, under the same rules as [`Self::on_back`].
     #[doc(hidden)]
     pub fn on_forward(
         &mut self,

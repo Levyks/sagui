@@ -4,6 +4,9 @@ use sagui::core::render::PaintCx;
 use sagui::icons;
 use sagui::prelude::*;
 use sagui::widgets::popup_menu;
+use std::future::Future;
+use std::sync::{Arc, Mutex};
+use std::task::{Poll, Waker};
 use std::time::Duration;
 
 pub fn navigation(page: RwSignal<usize>, toasts: Toasts, search: RwSignal<bool>) -> impl View {
@@ -21,18 +24,22 @@ pub fn navigation(page: RwSignal<usize>, toasts: Toasts, search: RwSignal<bool>)
             nav_item("Layout", layout()).icon(icons::LAYOUT_GRID),
             nav_item("Drawing", drawing()).icon(icons::PEN_LINE),
             nav_item("Overlays", overlays(toasts, search)).icon(icons::PANEL_TOP),
+            nav_item("Async", asynchronous(toasts)).icon(icons::REFRESH_CW),
         ],
     )
     .pane_width(180.0)
 }
 
 // ----- the frame of a page ----------------------------------------------------
+//
+// These box what they are given. A view holds its children by value, so the
+// pages would otherwise not fit on the main thread's stack in a debug build.
 
 fn page(title: &'static str, about: &'static str, body: impl View + 'static) -> impl View {
     scroll_viewer(
         col![
             col![text(title).title(), text(about).description()].gap(2),
-            body
+            body.boxed()
         ]
         .gap(16)
         .padding(4)
@@ -42,14 +49,19 @@ fn page(title: &'static str, about: &'static str, body: impl View + 'static) -> 
 
 /// A labelled group of controls.
 fn section(title: &'static str, body: impl View + 'static) -> impl View {
-    col![text(title).field_label(), body].gap(8).stretch()
+    col![text(title).field_label(), body.boxed()]
+        .gap(8)
+        .stretch()
 }
 
 /// Sections side by side, sharing the width equally.
 fn columns(left: impl View + 'static, right: impl View + 'static) -> impl View {
-    row![col![left].stretch().flex(1), col![right].stretch().flex(1),]
-        .gap(24)
-        .align(Alignment::Start)
+    row![
+        col![left.boxed()].stretch().flex(1),
+        col![right.boxed()].stretch().flex(1),
+    ]
+    .gap(24)
+    .align(Alignment::Start)
 }
 
 /// Controls in a line, wrapping when the column is narrow.
@@ -481,18 +493,25 @@ fn dates() -> impl View {
             .label("Range, with presets")
             .presets([("That week", week)]),
         time_input(time).label("Time"),
+        time_input(time)
+            .label("Time, with rounder corners")
+            .style(|style, _, _| InputStyle {
+                radius: 16.0,
+                ..style
+            }),
         date_picker(signal(SimpleDate::new(2026, 12, 1)))
             .label("Disabled")
             .enabled(false),
     ]
     .gap(12)
     .stretch()
-    .flex(1);
+    .width(300.0);
 
     page(
         "Dates",
         "Calendars, single dates, ranges and times.",
-        row![calendars, fields].gap(24).align(Alignment::Start),
+        // In a narrow window the fields go under the calendars.
+        wrap_panel((calendars, fields)).spacing(24.0),
     )
 }
 
@@ -624,9 +643,131 @@ fn data() -> impl View {
                 section("Grouped list, drag to reorder", list),
                 section("Virtual list and grid, 10,000 items", virtual_views)
             ),
+            columns(
+                section("Table in a card, tinted rows, one click opens", meters()),
+                section("Metric cards", metrics())
+            ),
+            section("Master and detail", orders()),
         ]
         .gap(16)
         .stretch(),
+    )
+}
+
+struct Meter {
+    serial: &'static str,
+    late: u32,
+}
+
+/// As tall as its rows, tinted where one asks for attention.
+fn meters() -> impl View {
+    let rows = signal(
+        [
+            ("HX-10421", 2),
+            ("HX-10422", 3),
+            ("HX-10423", 0),
+            ("HX-10424", 27),
+            ("HX-10425", 12),
+        ]
+        .map(|(serial, late)| Meter { serial, late })
+        .into_iter()
+        .collect::<Vec<_>>(),
+    );
+    let opened = signal(None::<&'static str>);
+    card(
+        col![
+            table(rows, |m| m.serial)
+                .columns([
+                    Column::text("Meter", |m: &Meter| m.serial).flex(1),
+                    Column::number("Late", |m: &Meter| m.late).width(64),
+                ])
+                .selected(signal(Some("HX-10422")))
+                .on_activate(move |serial| opened.set(Some(serial)))
+                .activate_on_click()
+                .row_tone(|m| match m.late {
+                    0 => None,
+                    1..10 => Some(BadgeTone::Warning),
+                    _ => Some(BadgeTone::Danger),
+                })
+                .max_rows(8)
+                .frameless(),
+            text(move || match opened.get() {
+                Some(serial) => format!("Opened {serial}"),
+                None => "Click a row to open it.".to_owned(),
+            })
+            .caption(),
+        ]
+        .gap(8)
+        .stretch(),
+    )
+}
+
+fn metrics() -> impl View {
+    let picked = signal(0);
+    col![
+        row![
+            metric_card("Devices online", "1 284")
+                .icon(icons::SERVER)
+                .line("of 1 300")
+                .flex(1),
+            metric_card("Late readings", "12")
+                .line(move || format!("Opened {} times", picked.get()))
+                .on_click(move || picked.update(|n| *n += 1))
+                .flex(1),
+        ]
+        .gap(8),
+        metric_card("Data used today", "8.4 GB")
+            .line("70% of the plan")
+            .chart(progress_bar(70.0)),
+    ]
+    .gap(8)
+    .stretch()
+}
+
+fn orders() -> impl View {
+    let meters = signal(vec!["HX-10421", "HX-10422", "HX-10423"]);
+    let chosen = signal(Some("HX-10421"));
+    let list = list(meters, |m| *m)
+        .label(|m| m)
+        .selected(chosen)
+        .frameless();
+    let record = details()
+        .item(
+            detail("Serial number", move || {
+                chosen.get().unwrap_or_default().to_owned()
+            })
+            .copyable(),
+        )
+        .item(detail_view("State", badge("Online").success()))
+        .item(
+            detail(
+                "Key",
+                "9f2c41d7a0b35e6812c4f7d9a1b0e3c5d8f60214b7a9c3e1f5d2087a6b4c9e10",
+            )
+            .monospace()
+            .trimming(TextTrimming::MiddleEllipsis)
+            .copyable(),
+        )
+        .section("Network")
+        .item(detail("Address", "10.0.0.1").monospace())
+        .item(detail(
+            "Note",
+            "Behind the blue door of the second cabinet, next to the stairs.",
+        ))
+        .lines();
+    card(
+        master_detail(
+            Binding::new(move || chosen.get().is_some(), move |_| chosen.set(None)),
+            list,
+            scroll_viewer(
+                col![record]
+                    .padding(Insets::new(12.0, 4.0, 4.0, 4.0))
+                    .stretch(),
+            ),
+        )
+        .empty(empty_state("Choose a meter"))
+        .label("Width of the list of meters")
+        .height(264.0),
     )
 }
 
@@ -657,7 +798,7 @@ fn feedback(toasts: Toasts) -> impl View {
         section(
             "Of unknown length",
             row![
-                progress_bar(0.0).indeterminate(true).width(280.0),
+                progress_bar(0.0).indeterminate(true).flex(1),
                 progress_ring().size(24.0)
             ]
             .gap(8)
@@ -733,11 +874,55 @@ fn feedback(toasts: Toasts) -> impl View {
     .gap(16)
     .stretch();
 
+    let syncing = signal(true);
+    let closed = signal(false);
+    let bars = section(
+        "Info bars",
+        col![
+            info_bar("Readings are sent every 15 minutes.").title("Schedule"),
+            info_bar("The firmware was installed on 12 meters.").success(),
+            info_bar("The meter has not answered since yesterday.")
+                .title("Out of date")
+                .warning()
+                .action(button("Read now")),
+            info_bar("The server refused the certificate.")
+                .title("Not connected")
+                .danger()
+                .action(button("Retry"))
+                .action(button("Details").quiet()),
+            show(
+                move || !closed.get(),
+                info_bar("This one can be closed.").on_close(move || closed.set(true))
+            ),
+        ]
+        .gap(8)
+        .stretch(),
+    );
+    let dots = section(
+        "Status dots",
+        row![
+            status_line(status_dot("Idle"), "Idle"),
+            status_line(status_dot("Selected").accent(), "Selected"),
+            status_line(status_dot("Online").success(), "Online"),
+            status_line(status_dot("Late").warning(), "Late"),
+            status_line(status_dot("Offline").danger(), "Offline"),
+            status_line(status_dot("Reading").success().pulse(syncing), "Reading"),
+            toggle_switch("Pulse", syncing),
+        ]
+        .gap(16)
+        .align(Alignment::Center),
+    );
+
     page(
         "Feedback",
         "What happened, what is happening and what is missing.",
-        columns(badges, states),
+        col![columns(badges, states), bars, dots].gap(16).stretch(),
     )
+}
+
+/// A dot and the word that says the same.
+fn status_line(dot: impl View + 'static, word: &'static str) -> impl View {
+    row![dot, text(word)].gap(6).align(Alignment::Center)
 }
 
 // ----- layout -----------------------------------------------------------------
@@ -886,6 +1071,20 @@ fn layout() -> impl View {
                 .at(320.0, || text("At least 320 DIP").muted())
                 .height(20.0)
         ),
+        section(
+            "Corners and edges",
+            col![
+                card(text("Rounded at the top only").caption())
+                    .corner_radii((12.0, 12.0, 0.0, 0.0))
+                    .padding(Insets::uniform(8.0)),
+                border(text("A line under it").caption())
+                    .border_color(Color::from_hex(0x674ACD))
+                    .border_widths((0.0, 0.0, 0.0, 2.0))
+                    .padding(Insets::uniform(8.0)),
+            ]
+            .gap(8)
+            .stretch()
+        ),
     ]
     .gap(16)
     .stretch();
@@ -893,10 +1092,60 @@ fn layout() -> impl View {
     page(
         "Layout",
         "Moving between pages and arranging what is on them.",
-        row![navigating.flex(1), panels.flex(1), more.flex(1),]
-            .gap(20)
-            .align(Alignment::Start),
+        col![
+            row![navigating.flex(1), panels.flex(1), more.flex(1),]
+                .gap(20)
+                .align(Alignment::Start),
+            section(
+                "Sidebar with sections, a header and a footer",
+                card(sidebar()).padding(Insets::uniform(1.0))
+            ),
+        ]
+        .gap(16)
+        .stretch(),
     )
+}
+
+fn sidebar() -> impl View {
+    let at = signal(0usize);
+    let mut items = vec![nav_item("Overview", block("Overview page")).icon(icons::HOUSE)];
+    items.extend(nav_section(
+        "Data",
+        [
+            nav_item("Meters", block("Meters page")).icon(icons::GAUGE),
+            nav_item("Queue", block("Queue page"))
+                .icon(icons::LIST)
+                .badge("12 late")
+                .badge_tone(BadgeTone::Warning),
+        ],
+    ));
+    items.extend(nav_section(
+        "People",
+        [nav_item("Operators", block("Operators page")).icon(icons::USERS)],
+    ));
+    navigation_view(at, items)
+        .header(|folded| {
+            // Level with the icons of the items.
+            row![either(
+                move || folded.get(),
+                text("R").heading(),
+                text("Meters").heading(),
+            )]
+            .padding(Insets::new(8.0, 0.0, 8.0, 0.0))
+        })
+        .footer_items(vec![
+            nav_item("Settings", block("Settings page")).icon(icons::SETTINGS),
+        ])
+        .footer(|folded| {
+            row![either(
+                move || folded.get(),
+                status_dot("Connected").success(),
+                status_line(status_dot("Connected").success(), "Connected"),
+            )]
+            .padding(Insets::new(8.0, 0.0, 8.0, 8.0))
+        })
+        .pane_width(200.0)
+        .height(360.0)
 }
 
 // ----- drawing and text -------------------------------------------------------
@@ -935,6 +1184,17 @@ fn drawing() -> impl View {
             text_block("Drag across this text to copy it.").selectable(true)
         ),
         section(
+            "Cut in the middle, with the whole text in a tooltip",
+            label("devices.production.south.very.long.rpc.request.reply")
+                .trimming(TextTrimming::MiddleEllipsis)
+                .tooltip_when_cut()
+                .width(260)
+        ),
+        section(
+            "Line height",
+            text_block("Two lines\nwith room to breathe.").line_height(28.0)
+        ),
+        section(
             "Markup",
             markup_text_block(vec![
                 Run::new("Runs can be "),
@@ -952,6 +1212,19 @@ fn drawing() -> impl View {
                 .language(syntax::RUST)
                 .accessible_label("Example")
                 .size(360.0, 72.0)
+        ),
+        section(
+            "Code with marks, quiet inside a card",
+            card(
+                code_box("message Meter {\n  uint32 id = 1;\n  strin name = 2;\n}")
+                    .language(syntax::PROTOBUF)
+                    .marks(vec![
+                        CodeMark::new(35..40, MarkTone::Error).tooltip("Unknown type strin")
+                    ])
+                    .quiet()
+                    .accessible_label("Schema")
+                    .rows(1, 8)
+            )
         ),
         section(
             "Icons and glyphs",
@@ -1205,4 +1478,172 @@ fn overlays(toasts: Toasts, search: RwSignal<bool>) -> impl View {
         "What opens above the page.",
         columns(openers, boxes),
     )
+}
+
+// ----- async ------------------------------------------------------------------
+
+/// Stands for a server: `answer` arrives after `wait`.
+fn after<T: Send + 'static>(wait: Duration, answer: T) -> impl Future<Output = T> + Send {
+    let arrived = Arc::new(Mutex::new((false, None::<Waker>)));
+    let mut answer = Some(answer);
+    let mut sent = false;
+    std::future::poll_fn(move |cx| {
+        let mut state = arrived.lock().unwrap();
+        if state.0 {
+            return answer.take().map_or(Poll::Pending, Poll::Ready);
+        }
+        state.1 = Some(cx.waker().clone());
+        if !sent {
+            sent = true;
+            let arrived = arrived.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(wait);
+                let waker = {
+                    let mut state = arrived.lock().unwrap();
+                    state.0 = true;
+                    state.1.take()
+                };
+                if let Some(waker) = waker {
+                    waker.wake();
+                }
+            });
+        }
+        Poll::Pending
+    })
+}
+
+#[derive(Clone, PartialEq)]
+enum Route {
+    List,
+    Meter(u32),
+}
+
+fn asynchronous(toasts: Toasts) -> impl View {
+    let number = signal(1u32);
+    let item = load(move || {
+        let number = number.get();
+        after(
+            Duration::from_millis(800),
+            match number % 3 {
+                0 => Err(format!("Meter {number} does not answer")),
+                _ => Ok(format!("Meter {number} read 1 204 kWh")),
+            },
+        )
+    });
+    let save =
+        task(|()| after(Duration::from_millis(800), Ok::<_, String>(()))).on_success(move |()| {
+            toasts.success("Saved");
+        });
+    let send = task(|()| {
+        after(
+            Duration::from_millis(800),
+            Err::<(), _>("The server said no".to_owned()),
+        )
+    });
+    let loading = col![
+        section(
+            "Load, every third one fails",
+            card(
+                col![
+                    wrap_panel((
+                        button("Next meter").on_click(move || number.update(|n| *n += 1)),
+                        button("Refresh").on_click(move || item.refresh()),
+                    ))
+                    .spacing(8.0),
+                    item.view(|answer| text(answer)).height(64.0),
+                ]
+                .gap(8)
+                .stretch()
+            )
+        ),
+        section(
+            "Actions that are busy until done",
+            line![
+                button("Save").primary().action(save),
+                button("Send, which fails").action(send),
+            ]
+        ),
+    ]
+    .gap(16)
+    .stretch();
+
+    let rows = signal((1..=12u32).collect::<Vec<_>>());
+    let log = scroll_handle();
+    let add = move |count: u32| {
+        rows.update(|rows| {
+            let last = rows.last().copied().unwrap_or(0);
+            rows.extend(last + 1..=last + count);
+        })
+    };
+    let following = col![
+        section(
+            "A list that follows its end",
+            list(rows, |n| *n)
+                .item(|row| text(move || format!("Reading {} received", row.with(|n| *n))))
+                .follow_end(true)
+                .scroll_handle(log)
+                .accessible_label("Log")
+                .height(160.0)
+        ),
+        line![
+            button("Add one").on_click(move || add(1)),
+            button("Add twenty").on_click(move || add(20)),
+            show(
+                move || log.unseen() > 0,
+                button(move || format!("{} new rows", log.unseen()))
+                    .primary()
+                    .on_click(move || log.scroll_to_bottom())
+            ),
+        ],
+    ]
+    .gap(8)
+    .stretch();
+
+    page(
+        "Async",
+        "Loading, actions, rows that keep arriving and pages with a history.",
+        col![
+            columns(loading, following),
+            section("Router", card(routed()))
+        ]
+        .gap(16)
+        .stretch(),
+    )
+}
+
+fn routed() -> impl View {
+    let router = router(Route::List);
+    col![
+        row![
+            button("Back")
+                .icon(icons::ARROW_LEFT)
+                .enabled(move || router.can_go_back())
+                .on_click(move || router.back()),
+            button("Forward")
+                .trailing_icon(icons::ARROW_RIGHT)
+                .enabled(move || router.can_go_forward())
+                .on_click(move || router.forward()),
+        ]
+        .gap(8),
+        router
+            .view(move |route| match route {
+                Route::List => col![
+                    link("Meter 1", router, Route::Meter(1)),
+                    link("Meter 2", router, Route::Meter(2)),
+                ]
+                .gap(8)
+                .boxed(),
+                Route::Meter(n) => col![
+                    text(format!("Meter {n}")).field_label(),
+                    text_input(signal(String::new()))
+                        .label("Note, kept when you come back")
+                        .width(280),
+                ]
+                .gap(8)
+                .boxed(),
+            })
+            .height(96.0),
+    ]
+    .gap(12)
+    .stretch()
 }

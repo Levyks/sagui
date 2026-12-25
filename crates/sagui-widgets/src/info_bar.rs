@@ -319,8 +319,10 @@ impl Widget for Bar {
                 cx.arrange_child(children[1 + i], Rect::from_origin_size(origin, size));
             });
         } else {
+            // In the middle of the bar, also beside a title and a text.
+            let height = text.height.max(row);
             for (&child, size) in children[1..=self.actions].iter().zip(acts).rev() {
-                let at = Point::new(right - size.width, top + (row - size.height) * 0.5);
+                let at = Point::new(right - size.width, top + (height - size.height) * 0.5);
                 cx.arrange_child(child, Rect::from_origin_size(at, *size));
                 right -= size.width + between;
             }

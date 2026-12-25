@@ -12,8 +12,9 @@ mod pages;
 #[cfg(feature = "sw")]
 mod support;
 
-pub const PAGES: [&str; 9] = [
+pub const PAGES: [&str; 10] = [
     "Actions", "Inputs", "Choices", "Dates", "Data", "Feedback", "Layout", "Drawing", "Overlays",
+    "Async",
 ];
 const SIZE: (f64, f64) = (1080., 800.);
 const ACCENTS: [(&str, Option<Accent>); 4] = [
@@ -143,6 +144,18 @@ fn gallery(look: Look, page: RwSignal<usize>) -> impl View {
                         action("Dark mode").run(move || look.mode.set(ThemeMode::Dark)),
                     ]
                 )
+                .results("Meters", |typed| {
+                    ["HX-10421", "HX-10422", "HX-10423", "HX-10424", "HX-10425"]
+                        .into_iter()
+                        .filter(|serial| !typed.is_empty() && search::matches_words(serial, typed))
+                        .map(|serial| {
+                            palette_item(action(serial))
+                                .description("Meter in the south cabinet")
+                                .trailing("Online")
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .group_limit(4)
                 .shortcut(KeyChord::ctrl(Key::Char('k')))
                 .open(search),
         ]
