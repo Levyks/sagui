@@ -24,7 +24,7 @@ For an application on 0.4.0 or 0.4.1 (on 0.4.0, also read [what 0.4.1 changed](#
 | `BuiltInAccent` | `Accent`; `Terracotta` is `Accent::Custom(color)` |
 | `Button::style(\|theme, flags\| …)` | `.style(\|style, theme, flags\| …)`; `style` is the finished one |
 | `combo_box`, `ComboBox` | [`select`](#combo_box-to-select) |
-| a column or label closure, such as `\|row\| &row.name`: E0282 or E0631 | name the item type: `\|row: &Package\| &row.name`, see [columns](#table-list-and-select) |
+| a column or label closure, such as `\|row\| &row.name`: E0282 or E0631 | name the item type: `\|row: &Package\| &row.name`, or name it on the column: `Column::<Package>::text(..)`; see [columns](#table-list-and-select) |
 | `Cx::open_popup` or `UiTree::open_popup_at` as the last expression of a closure: E0308, found `PopupHandle` | end it with `;`, or keep the handle. The view given to `open_popup_at` must be `'static` |
 | `keyed_tabs` returned as `TabControl`, with a key that is not a `String` | `TabControl<K>`, from `sagui::widgets` |
 | your own trait on views with a method such as `width`, `max_width` or `centered`: E0034 | `ViewExt` has these now; rename yours or name the trait in the call |
@@ -214,7 +214,7 @@ fn chosen(value: Signal<Option<u32>>) -> impl View {
 }
 ```
 
-A column takes what was said about "the previous column" as its own methods. A closure that returns a borrow from the item, or compares two items, needs the item type written: `|f: &Fruit|`.
+A column takes what was said about "the previous column" as its own methods. A closure that returns a borrow from the item, or compares two items, needs the item type written: `|f: &Fruit|`, or `Column::<Fruit>::text(..)`. Rust cannot take it from the table the column goes into.
 
 `.column_text(..).cell_view(..)` kept the text for sorting and accessibility. A `Column::view` has none until you give it: add `.as_text(…)`, which is used to sort, copy, find the cell by text and name the row. Without it the column silently loses all four. Add `.sort_key(…)` or `.sort_by(…)` when the order of the text is not the order you want.
 
@@ -377,10 +377,8 @@ A rule may return any error that converts into `ValidationError`: a `&str`, a `S
 | Area | 0.4.1 | 0.5 |
 | --- | --- | --- |
 | Multi-line text box | a long line scrolled sideways | wraps; `.word_wrap(false)` for the old way. Its text size and padding come from the theme. |
-| Slider `on_change` | not called while the thumb was dragged | called for every step of a drag. A handler that saves or sends should be cheap, or use `debounce`. |
 | Press on empty space or plain text | a focused field kept the focus | the field loses it, so what happens when a field is left happens then |
 | Fixed and maximum sizes | the minimum of a parent could win over them, and wrapped text could lose its last line | the fixed or maximum size wins, and text is measured at the width it gets, so a view may be narrower or taller |
-| Double click | counted even if the rows moved between the clicks | does nothing if another row came under the pointer |
 | Look | blue accent | `Theme::sagui()`, with the indigo accent; `Theme::windows()` is the blue one. Sizes and fonts differ, so pixel snapshots fail. |
 | Theme mode | | `.dark()` or `.light()` keeps that mode on any system; see [theming](theming.md#applying-it). Colour edits made with `configure` are lost when the mode changes. |
 | Number input | range 0 to 100; a value outside was shown clamped | no range; a value outside a range you set is shown as it is, with an error. `.clamp(true)` clamps. Thousands are grouped. |
@@ -433,6 +431,7 @@ The [release notes](../../../CHANGELOG.md#041) have the rest.
 
 ## Worth adopting
 
+- `slider(..).on_change(..)`, which 0.4 did not have, is called for every step while the thumb is dragged.
 - `splitter(…).label("Sidebar width")` names a divider for screen readers.
 - `.centered(560.)` for a page of at most that width in the middle of the window.
 - `App::theme_mode` takes a signal, so light, dark or the system's can be a setting that applies while running.

@@ -415,10 +415,25 @@ mod other_changes {
         multi_line_text_box(text).word_wrap(false)
     }
 
+    /// How many lines the text of a box is drawn on.
+    fn lines(view: impl View) -> usize {
+        let mut ui = TestApp::new(view);
+        let runs = ui.text_runs();
+        let mut tops: Vec<i64> = runs
+            .iter()
+            .filter(|run| run.text.contains("long"))
+            .map(|run| run.bounds.y0 as i64)
+            .collect();
+        tops.sort_unstable();
+        tops.dedup();
+        tops.len()
+    }
+
     #[test]
     fn a_text_box_can_keep_long_lines() {
-        let mut ui = TestApp::new(notes(signal("a long line ".repeat(60))));
-        ui.by_role(Role::MultilineTextInput).expect_count(1);
+        let text = signal("a long line ".repeat(20));
+        assert!(lines(multi_line_text_box(text)) > 1);
+        assert_eq!(lines(notes(text)), 1);
     }
 
     #[test]
