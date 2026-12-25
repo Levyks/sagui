@@ -51,6 +51,8 @@ impl KeyChord {
         Self { key, modifiers }
     }
 
+    /// `key` with Control, on a Mac too: there Cmd is [`Modifiers::META`], for
+    /// [`new`](Self::new).
     pub const fn ctrl(key: Key) -> Self {
         Self {
             key,

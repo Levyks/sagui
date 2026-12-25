@@ -4,7 +4,7 @@ A test mounts the same retained views as the application. The harness routes act
 
 ```toml
 [dev-dependencies]
-sagui = { version = "0.4.1", default-features = false, features = ["headless", "locale-en"] }
+sagui = { version = "0.5", default-features = false, features = ["headless", "locale-en"] }
 ```
 
 ## A complete test
