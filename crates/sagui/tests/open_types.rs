@@ -3,11 +3,15 @@
 #![cfg(feature = "headless")]
 
 use sagui::core::channel::SendError;
+use sagui::core::command::InputMapMatch;
 use sagui::core::localization::{DateOrder, LocaleFormats, Weekday};
 use sagui::core::platform::{TrayMenuMode, WindowStartupLocation};
+use sagui::core::render::{PathOp, RenderPrimitiveStats};
 use sagui::core::style::{Colors, Metrics, Theme, Typography};
 use sagui::headless::{Role, TestApp};
+use sagui::prelude::syntax::{CLike, Quote, Token};
 use sagui::prelude::*;
+use sagui::widgets::IntoTextSource;
 use sagui::widgets::syntax::TokenKind;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -81,5 +85,59 @@ fn enum_values_are_written_as_before() {
         SendError::<()>::Closed,
         TrayMenuMode::Native,
         WindowStartupLocation::CenterScreen,
+    );
+}
+
+#[test]
+fn what_a_test_of_a_loader_or_a_row_view_needs_can_be_made() {
+    let query = Query::default()
+        .text("ada")
+        .sort(Sort::new("total").descending())
+        .offset(50)
+        .limit(25)
+        .cursor("next");
+    assert_eq!((query.sort[0].column.as_str(), query.limit), ("total", 25));
+    assert_eq!(Query::default().limit, 50);
+
+    let mut row = TreeRow::new(7u32, "Seven");
+    row.checked = Some(CheckState::Mixed);
+    let mut moved = TabMove::new("a", 0usize, 1);
+    moved.at = Some(("b", DropEdge::Before));
+    assert_eq!(moved.to, 1);
+    let reorder = Reorder::new(vec![1u32], 2, DropEdge::After);
+    assert_eq!((row.depth, reorder.target), (0, 2));
+    let mut stats = RenderPrimitiveStats::default();
+    stats.texts = 3;
+    let token = Token::new(0..2, TokenKind::Keyword);
+    assert_eq!((stats.texts, token.end), (3, 2));
+}
+
+static RULES: CLike = CLike::EMPTY
+    .keywords(&["let"])
+    .types(&["u8"])
+    .capitalized_types()
+    .line_comment("#")
+    .block_comment("{-", "-}")
+    .quotes(&[Quote::new("'", "'").escape('^').multiline()]);
+
+#[test]
+fn a_language_is_described_by_methods() {
+    assert_eq!(RULES.quotes[0].escape, Some('^'));
+    assert_eq!(RULES.line_comment, Some("#"));
+}
+
+#[test]
+fn the_other_enums_are_written_as_before() {
+    let _ = (
+        Density::Touch,
+        ImageFit::Cover,
+        TextTrimming::WordEllipsis,
+        DispatcherPriority::High,
+        TableSelection::<u32>::Keys(Default::default()),
+        InputMapMatch::Pending,
+        ReactiveInvalidation::PaintOnly,
+        PathOp::Close,
+        ItemIcon::Text("*".into_text_source()),
+        ThemeSource::Fixed(Theme::sagui()),
     );
 }

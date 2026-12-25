@@ -36,6 +36,7 @@ pub enum CursorType {
 /// Hint returned by [`super::Widget::reactive_invalidation`] so paint-only reactive updates
 /// skip full-tree layout passes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum ReactiveInvalidation {
     #[default]
     Layout,

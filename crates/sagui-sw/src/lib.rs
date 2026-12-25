@@ -890,6 +890,7 @@ fn brush_paint(brush: &Brush, s: f32) -> Paint<'static> {
 fn build_sk_path(path: &sagui_core::render::PathGeometry, s: f32) -> Option<Path> {
     let mut pb = PathBuilder::new();
     for &op in &path.ops {
+        // handles every PathOp
         match op {
             sagui_core::render::PathOp::MoveTo(p) => pb.move_to(p.x as f32 * s, p.y as f32 * s),
             sagui_core::render::PathOp::LineTo(p) => pb.line_to(p.x as f32 * s, p.y as f32 * s),
@@ -908,6 +909,7 @@ fn build_sk_path(path: &sagui_core::render::PathGeometry, s: f32) -> Option<Path
                 t.y as f32 * s,
             ),
             sagui_core::render::PathOp::Close => pb.close(),
+            _ => debug_assert!(false, "a new PathOp is not handled here"),
         }
     }
     pb.finish()

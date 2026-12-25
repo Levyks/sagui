@@ -75,6 +75,7 @@ impl KeySequence {
 
 /// Result of feeding a key event into [`InputMap`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum InputMapMatch {
     None,
     /// Prefix of a multi-key chord matched; waiting for the next key.

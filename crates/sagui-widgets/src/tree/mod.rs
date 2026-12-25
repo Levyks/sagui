@@ -113,6 +113,7 @@ impl<K: Eq + Hash> CheckSet<K> {
 /// What a custom row or a trailing view is built from. It is rebuilt when any
 /// of these change.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TreeRow<K> {
     pub key: K,
     pub label: String,
@@ -131,6 +132,27 @@ pub struct TreeRow<K> {
     /// Disabled and non-checkable rows are not counted, and a branch that is not
     /// loaded yet counts as one. Zero when the tree has no checks.
     pub leaf_count: usize,
+}
+
+impl<K> TreeRow<K> {
+    /// A root leaf with nothing chosen or checked, to try a row view with.
+    /// Change the fields that are to be otherwise.
+    pub fn new(key: K, label: impl Into<String>) -> Self {
+        Self {
+            key,
+            label: label.into(),
+            depth: 0,
+            branch: false,
+            expanded: false,
+            selected: false,
+            current: false,
+            disabled: false,
+            loading: false,
+            checked: None,
+            checked_count: 0,
+            leaf_count: 0,
+        }
+    }
 }
 
 type Children<T> = Box<dyn Fn(&T) -> &[T]>;

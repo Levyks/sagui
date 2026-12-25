@@ -833,6 +833,7 @@ pub enum ThemeMode {
 // One value per application, so the unequal variants cost nothing.
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum ThemeSource {
     /// One theme.
     Fixed(Theme),

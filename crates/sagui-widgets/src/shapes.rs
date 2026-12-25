@@ -181,6 +181,7 @@ impl Widget for ShapeWidget {
                 let mut shifted = PathGeometry::new().fill_rule(path.fill_rule);
                 let (ox, oy) = (bounds.x0, bounds.y0);
                 for &op in &path.ops {
+                    // handles every PathOp
                     match op {
                         sagui_core::render::PathOp::MoveTo(p) => {
                             shifted = shifted.move_to(Point::new(ox + p.x, oy + p.y));
@@ -204,6 +205,7 @@ impl Widget for ShapeWidget {
                         sagui_core::render::PathOp::Close => {
                             shifted = shifted.close();
                         }
+                        _ => debug_assert!(false, "a new PathOp is not handled here"),
                     }
                 }
                 if let Some(ref b) = self.fill {

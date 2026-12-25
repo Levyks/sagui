@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use turtle::{Drawing, Problem};
 
 static RULES: CLike =
-    CLike { keywords: turtle::WORDS, line_comment: Some("#"), ..CLike::EMPTY };
+    CLike::EMPTY.keywords(turtle::WORDS).line_comment("#");
 const TURTLE: Language = Language::c_like("turtle", &RULES).indent_after("{");
 
 #[derive(Clone)]

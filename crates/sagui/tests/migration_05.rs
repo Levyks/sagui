@@ -585,4 +585,20 @@ mod types_that_may_grow {
         };
         assert!(config.maximized_signal.is_some());
     }
+
+    #[test]
+    fn what_was_a_literal_has_a_constructor() {
+        use sagui::core::platform::{DispatcherMergeKey, TrayClickDisambiguator};
+        use sagui::core::render::RenderPrimitiveStats;
+        let _ = (DispatcherMergeKey(1), TrayClickDisambiguator::default());
+        let mut row = TreeRow::new(1u32, "One");
+        row.leaf_count = 2;
+        assert_eq!((row.leaf_count, row.depth), (2, 0));
+        let mut stats = RenderPrimitiveStats::default();
+        stats.texts = 1;
+        assert_eq!(stats.texts, 1);
+        let busy = signal(true);
+        let mut ui = TestApp::new(progress_bar(0.5).indeterminate(busy));
+        ui.pump_frame();
+    }
 }

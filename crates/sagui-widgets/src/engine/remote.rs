@@ -20,7 +20,8 @@ use std::{
 };
 
 /// One sorted column. The first entry of [`Query::sort`] is the main order.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Sort {
     /// The id of the column sorted by.
     pub column: String,
@@ -28,8 +29,26 @@ pub struct Sort {
     pub descending: bool,
 }
 
-/// What a [`remote`] loader is asked for.
+impl Sort {
+    /// From the smallest value of `column` to the largest.
+    pub fn new(column: impl Into<String>) -> Self {
+        Self {
+            column: column.into(),
+            descending: false,
+        }
+    }
+
+    /// From the largest value to the smallest.
+    pub fn descending(mut self) -> Self {
+        self.descending = true;
+        self
+    }
+}
+
+/// What a [`remote`] loader is asked for. A test of a loader makes one from
+/// [`Query::default`], the first page of 50 rows, and its methods.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Query {
     /// The search text, empty when there is none.
     pub text: String,
@@ -43,6 +62,53 @@ pub struct Query {
     /// The cursor passed to [`Reply::page_after`] by the previous page.
     pub cursor: Option<String>,
 }
+
+impl Default for Query {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
+            sort: Vec::new(),
+            offset: 0,
+            limit: PAGE_SIZE,
+            cursor: None,
+        }
+    }
+}
+
+impl Query {
+    /// With this search text.
+    pub fn text(mut self, text: impl Into<String>) -> Self {
+        self.text = text.into();
+        self
+    }
+
+    /// Sorted by `sort` too, after the orders given before.
+    pub fn sort(mut self, sort: Sort) -> Self {
+        self.sort.push(sort);
+        self
+    }
+
+    /// Asking for the rows from `offset` on.
+    pub fn offset(mut self, offset: usize) -> Self {
+        self.offset = offset;
+        self
+    }
+
+    /// Asking for pages of `limit` rows.
+    pub fn limit(mut self, limit: usize) -> Self {
+        self.limit = limit;
+        self
+    }
+
+    /// With the cursor of the page before.
+    pub fn cursor(mut self, cursor: impl Into<String>) -> Self {
+        self.cursor = Some(cursor.into());
+        self
+    }
+}
+
+/// How many rows a source asks for at a time, unless told otherwise.
+const PAGE_SIZE: usize = 50;
 
 enum Answer<T> {
     Page {
@@ -226,7 +292,7 @@ pub fn remote<T>(load: impl Fn(Query, Reply<T>) + 'static) -> Remote<T> {
     crate::status::install_default_failed();
     Remote {
         load: Rc::new(load),
-        page_size: 50,
+        page_size: PAGE_SIZE,
         debounce: Duration::from_millis(250),
         min_chars: 0,
         preload: false,

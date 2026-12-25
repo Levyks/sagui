@@ -16,6 +16,7 @@ pub trait IntoTextSource {
 }
 
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum TextSource {
     Static(String),
     Dynamic(std::rc::Rc<dyn Fn() -> String + 'static>),

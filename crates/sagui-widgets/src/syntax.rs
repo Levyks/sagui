@@ -64,6 +64,7 @@ pub enum TokenKind {
 /// boundaries, and where two overlap the one that starts first wins. What no token covers
 /// is plain text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Token {
     pub start: usize,
     /// The byte after the last one of the token.

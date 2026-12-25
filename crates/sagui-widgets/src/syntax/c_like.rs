@@ -19,6 +19,7 @@ use super::{LineState, Token, TokenKind, push};
 ///     },
 /// );
 /// ```
+#[non_exhaustive]
 pub struct CLike {
     /// Words shown as keywords.
     pub keywords: &'static [&'static str],
@@ -44,9 +45,46 @@ impl CLike {
         block_comment: None,
         quotes: &[],
     };
+
+    /// Words shown as keywords.
+    pub const fn keywords(mut self, words: &'static [&'static str]) -> Self {
+        self.keywords = words;
+        self
+    }
+
+    /// Words shown as type names.
+    pub const fn types(mut self, words: &'static [&'static str]) -> Self {
+        self.types = words;
+        self
+    }
+
+    /// Also shows words that start with a capital as type names.
+    pub const fn capitalized_types(mut self) -> Self {
+        self.capitalized_types = true;
+        self
+    }
+
+    /// What starts a comment that ends with the line.
+    pub const fn line_comment(mut self, start: &'static str) -> Self {
+        self.line_comment = Some(start);
+        self
+    }
+
+    /// What opens and closes a comment that may go over lines.
+    pub const fn block_comment(mut self, open: &'static str, close: &'static str) -> Self {
+        self.block_comment = Some((open, close));
+        self
+    }
+
+    /// The kinds of string. The first whose opening matches is taken.
+    pub const fn quotes(mut self, quotes: &'static [Quote]) -> Self {
+        self.quotes = quotes;
+        self
+    }
 }
 
 /// One kind of string.
+#[non_exhaustive]
 pub struct Quote {
     /// What the string starts with.
     pub open: &'static str,
@@ -82,6 +120,12 @@ impl Quote {
         if let [quote] = self.close.as_bytes() {
             self.escape = Some(*quote as char);
         }
+        self
+    }
+
+    /// The char that makes the next one part of the string, instead of `\`.
+    pub const fn escape(mut self, escape: char) -> Self {
+        self.escape = Some(escape);
         self
     }
 

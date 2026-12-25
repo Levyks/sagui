@@ -73,6 +73,7 @@ impl<F: Fn() -> bool + 'static> IntoBoolSource for F {
 /// The picture beside a menu item, tab or navigation entry: a vector [`Icon`], or
 /// a short text such as an emoji or a letter.
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum ItemIcon {
     /// A vector icon, drawn in the colour of the text.
     Vector(Icon),

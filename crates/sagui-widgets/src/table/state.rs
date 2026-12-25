@@ -27,7 +27,7 @@ pub(crate) struct Saved {
 /// use sagui_widgets::{Sort, table_state};
 /// ReactiveScope::new().run(|| {
 ///     let state = table_state();
-///     state.set_sort(vec![Sort { column: "total".into(), descending: true }]);
+///     state.set_sort(vec![Sort::new("total").descending()]);
 ///     state.set_width("customer", 240.0);
 ///     state.set_order(vec!["total".into(), "customer".into()]);
 ///     state.set_hidden(vec!["notes".into()]);
@@ -140,6 +140,7 @@ impl TableState {
 /// source only ever uses [`Keys`](Self::Keys). Changing the query does not
 /// change the selection, so reset it when "all matching" should not carry over.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum TableSelection<K> {
     /// These rows.
     Keys(HashSet<K>),

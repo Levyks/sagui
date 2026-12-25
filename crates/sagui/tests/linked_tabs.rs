@@ -161,12 +161,9 @@ fn list(names: &[&str]) -> Vec<String> {
 }
 
 fn went(key: &str, from: u32, to: u32, at: Option<(&str, DropEdge)>) -> TabMove<String, u32> {
-    TabMove {
-        key: key.into(),
-        from,
-        to,
-        at: at.map(|(k, e)| (k.into(), e)),
-    }
+    let mut tab = TabMove::new(key.into(), from, to);
+    tab.at = at.map(|(k, e)| (k.into(), e));
+    tab
 }
 
 #[test]

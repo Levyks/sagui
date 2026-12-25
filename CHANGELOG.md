@@ -139,6 +139,9 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - The theme, table column, popup, toast and drag APIs changed. `number_input` takes any number type and has no default range. Validators return any error that converts, so `Err("..".into())` becomes `Err("..")`.
 - Tooltips wait 500 ms, required fields say so in words, and buttons inside fields act on release.
 - `Run::on_click` is no longer a public field: make a link with `.link(..)`.
+- `TreeRow`, `RenderPrimitiveStats` and the other structs that the library hands out are `#[non_exhaustive]`, as are `Query`, `Sort`, `Token`, `CLike` and `Quote`, which have constructors and methods.
+- `ProgressBar::indeterminate_signal` is deprecated in favour of `indeterminate`.
+- `DispatcherMergeKey` and `TrayClickDisambiguator` left the prelude; they are in `sagui::core::platform`.
 - `MenuItem`, `LocaleFormats` and the enums that may grow are `#[non_exhaustive]`: match them with a `_` arm, and make them with their constructors or from `LocaleFormats::default()`.
 
 **Tests**

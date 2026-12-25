@@ -215,6 +215,8 @@ impl State {
                     TableSelection::AllMatching { except } => {
                         filter.matches(o) && !except.contains(&o.id)
                     }
+                    // Nothing is deleted for a selection it does not know.
+                    _ => false,
                 })
             });
             let _ = sender.send(Outcome::Deleted(deleted));
@@ -228,6 +230,7 @@ impl State {
             TableSelection::AllMatching { except } => {
                 self.total.get().unwrap_or(0).saturating_sub(except.len())
             }
+            _ => 0,
         }
     }
 }

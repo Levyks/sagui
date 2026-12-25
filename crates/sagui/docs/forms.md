@@ -139,13 +139,11 @@ fn ini(line: &str, state: LineState, out: &mut Vec<Token>) -> LineState {
 
 const INI: Language = Language::new("ini", ini);
 
-static SQL_RULES: CLike = CLike {
-    keywords: &["from", "select", "where"],
-    line_comment: Some("--"),
-    block_comment: Some(("/*", "*/")),
-    quotes: &[Quote::new("'", "'").doubled()],
-    ..CLike::EMPTY
-};
+static SQL_RULES: CLike = CLike::EMPTY
+    .keywords(&["from", "select", "where"])
+    .line_comment("--")
+    .block_comment("/*", "*/")
+    .quotes(&[Quote::new("'", "'").doubled()]);
 
 // Enter after `(` indents one level more.
 const SQL: Language = Language::c_like("sql", &SQL_RULES).indent_after("(");

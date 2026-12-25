@@ -138,6 +138,7 @@ pub fn decode_bmp(bytes: &[u8]) -> Option<ImageData> {
 
 /// How an `Image` scales its pixel buffer within its layout bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum ImageFit {
     /// Preserves aspect ratio, fitting completely inside bounds (letterboxed).
     #[default]

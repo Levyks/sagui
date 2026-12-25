@@ -24,11 +24,7 @@ fn said(ui: &mut TestHarness, start: &str) -> bool {
 }
 
 fn moved(moved: &[&'static str], target: &'static str, edge: DropEdge) -> Reorder<&'static str> {
-    Reorder {
-        moved: moved.to_vec(),
-        target,
-        edge,
-    }
+    Reorder::new(moved.to_vec(), target, edge)
 }
 
 fn tasks() -> RwSignal<Vec<Task>> {

@@ -128,11 +128,13 @@ fn path_bounds(ops: &[PathOp], reach: f64) -> Rect {
         add(Point::ORIGIN);
     }
     for &op in ops {
+        // handles every PathOp
         match op {
             PathOp::MoveTo(p) | PathOp::LineTo(p) => add(p),
             PathOp::QuadTo(a, b) => [a, b].into_iter().for_each(&mut add),
             PathOp::CubicTo(a, b, c) => [a, b, c].into_iter().for_each(&mut add),
             PathOp::Close => {}
+            _ => debug_assert!(false, "a new PathOp is not handled here"),
         }
     }
     area.inflate(reach, reach)

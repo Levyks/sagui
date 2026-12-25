@@ -85,10 +85,7 @@ fn sort_is_read_set_and_extended_with_shift() {
     );
     // Olinda: Bob 37, Dee 10. Recife: Ada 0, Cyd 74.
     assert_eq!(row_names(&ui), ["Dee", "Bob", "Ada", "Cyd"]);
-    state.set_sort(vec![Sort {
-        column: "Total".into(),
-        descending: true,
-    }]);
+    state.set_sort(vec![Sort::new("Total").descending()]);
     ui.pump_frame();
     assert_eq!(row_names(&ui), ["Cyd", "Bob", "Dee", "Ada"]);
     let node = ui.by_role(Role::ColumnHeader).name("Total").resolve().node;
@@ -675,10 +672,7 @@ fn a_hundred_thousand_rows_and_fifty_columns_build_only_what_shows() {
     handle.set(Point::new(2_000., 1_000_000.));
     ui.pump_frame();
     assert!(built.get() <= 3 * first, "scrolling built {}", built.get());
-    state.set_sort(vec![Sort {
-        column: "C0".into(),
-        descending: true,
-    }]);
+    state.set_sort(vec![Sort::new("C0").descending()]);
     ui.pump_frame();
     let grid = ui.by_role(Role::Grid).resolve().node;
     assert_eq!(grid.row_count(), Some(100_001));

@@ -278,6 +278,7 @@ impl TrayIconConfig {
 
 /// Priority level for work posted to [`UiDispatcher`] (equivalent to MewUI's `DispatcherPriority`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[non_exhaustive]
 pub enum DispatcherPriority {
     Background = 0,
     #[default]
