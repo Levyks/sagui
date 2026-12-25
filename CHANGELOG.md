@@ -16,6 +16,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
   files dropped on X11 reach the view under the pointer.
 - Linux: the window follows the light or dark setting of the desktop, `sagui-webview` shows pages on X11, and the
   tray icon works, with a native menu. An application with a web view or a tray needs GTK 3 to start.
+- When the compositor or display server stops, `run` returns with a message instead of a panic on Wayland.
 - Following a press while layout moves, closing tabs from the overflow menu, lining up controls and moving
   between renderers are linked only where they can be used or cost much less than before.
 - The component catalog draws with Canvas 2D.
