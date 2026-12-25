@@ -54,13 +54,26 @@ fn section(title: &'static str, body: impl View + 'static) -> impl View {
         .stretch()
 }
 
-/// Sections side by side, or one under the other in a narrow window.
+/// Sections side by side, sharing the width equally, or one under the other
+/// in a narrow window.
 fn columns(left: impl View + 'static, right: impl View + 'static) -> impl View {
-    wrap_panel((
-        col![left.boxed()].stretch().width(420.0),
-        col![right.boxed()].stretch().width(420.0),
-    ))
-    .spacing(24.0)
+    const GAP: f64 = 24.0;
+    let (left, right) = (left.boxed(), right.boxed());
+    responsive(move |size| {
+        let each = move || {
+            let all = size.get().width;
+            if all >= 800.0 {
+                ((all - GAP) / 2.0).floor()
+            } else {
+                all
+            }
+        };
+        wrap_panel((
+            col![left].stretch().width(each),
+            col![right].stretch().width(each),
+        ))
+        .spacing(GAP)
+    })
 }
 
 /// Controls in a line, wrapping when the column is narrow.
