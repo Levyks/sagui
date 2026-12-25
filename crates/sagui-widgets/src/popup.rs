@@ -1,7 +1,7 @@
 //! Declarative standalone [`Popup`] widget bound to `is_open: RwSignal<bool>` and
 //! anchored to a view (equivalent to MewUI's `Controls/Popup`).
 //!
-//! To open a popup from an event handler instead, use `Cx::popup`. See `docs/popups.md`.
+//! To open a popup from an event handler instead, use `Cx::popup`. See `crates/sagui/docs/popups.md`.
 
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Key, Modifiers};

@@ -69,7 +69,8 @@ chrono = { version = "0.4", default-features = false }
 winit = "0.30"
 accesskit = "0.25"
 accesskit_winit = "0.34"
-wgpu = "29"
+# Each target picks its APIs in `sagui-wgpu`.
+wgpu = { version = "29", default-features = false }
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"
 tiny-skia = "0.12"

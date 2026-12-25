@@ -20,6 +20,11 @@ const GIVES_UP_AGAIN: Duration = Duration::from_secs(30);
 /// The pause between attempts once every backend has failed.
 pub(crate) const SLOW_RETRY: Duration = Duration::from_secs(2);
 
+/// Whether the build has one renderer at most, so that there is never another to
+/// move to. An enum with one variant takes no room, and being known when the
+/// application is compiled, what only a chain needs is left out of it.
+const ONE_RENDERER: bool = std::mem::size_of::<RenderBackend>() == 0;
+
 /// One of the host's windows.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Slot {
@@ -170,6 +175,19 @@ impl WinitAppHandler {
                 return;
             }
         }
+        if !ONE_RENDERER && self.move_on(slot, active, error) {
+            return;
+        }
+        self.all_failed = true;
+        let reason = format!("every render backend failed: {error}");
+        eprintln!("sagui: {reason}");
+        self.report_backend(Some(&reason));
+        self.try_slowly(slot);
+    }
+
+    /// Moves every window to the first backend after `active` which can be made
+    /// for this one. `false` when there is none.
+    fn move_on(&mut self, slot: Slot, active: RenderBackend, error: &FrameError) -> bool {
         let chain = self.backend_chain.clone();
         let after = chain.iter().position(|&b| b == active).map_or(0, |i| i + 1);
         for &next in &chain[after..] {
@@ -182,27 +200,40 @@ impl WinitAppHandler {
                 }
                 self.draw_again(None);
                 self.report_backend(Some(&reason));
-                return;
+                return true;
             }
         }
-        self.all_failed = true;
-        let reason = format!("every render backend failed: {error}");
-        eprintln!("sagui: {reason}");
-        self.report_backend(Some(&reason));
-        self.try_slowly(slot);
+        false
     }
 
     /// Takes the next backend of the order, from the start again after the
     /// last, for an attempt in a few seconds. Only the first window moves on, so
-    /// that several windows do not skip over the backend which would work.
+    /// that several windows do not skip over the backend which would work. With
+    /// one renderer, every window's is made anew instead.
     fn try_slowly(&mut self, slot: Slot) {
         if self.slots().first() == Some(&slot) {
-            let chain = &self.backend_chain;
             let active = self.active_backend();
-            let at = chain.iter().position(|&b| b == active).unwrap_or(0);
-            let next = chain[(at + 1) % chain.len()];
-            self.adopt(next, None);
+            if ONE_RENDERER {
+                for slot in self.slots() {
+                    self.rebuild(slot, active);
+                }
+            } else {
+                let chain = &self.backend_chain;
+                let at = chain.iter().position(|&b| b == active).unwrap_or(0);
+                let next = chain[(at + 1) % chain.len()];
+                self.adopt(next, None);
+            }
         }
         self.draw_again(Some(SLOW_RETRY));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ONE_RENDERER, RenderBackend};
+
+    #[test]
+    fn the_constant_knows_how_many_renderers_there_are() {
+        assert_eq!(ONE_RENDERER, RenderBackend::fallback_chain().len() <= 1);
     }
 }

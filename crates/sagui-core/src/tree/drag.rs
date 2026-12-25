@@ -789,10 +789,7 @@ impl UiTree {
 
     /// A finger went down at `pos`: send [`Event::LongPress`] if it stays.
     pub(crate) fn arm_long_press(&mut self, pos: Point) {
-        self.long_press = match self.dnd {
-            Some(_) => self.touch_press(pos).map(|press| (press, None)),
-            None => None,
-        };
+        self.long_press = self.dnd.map(|_| (pos, None));
     }
 
     pub(crate) fn disarm_long_press(&mut self) {
@@ -801,14 +798,13 @@ impl UiTree {
 
     /// Returns when to be called again.
     fn fire_long_press(&mut self, now: Duration) -> Option<Duration> {
-        let (press, deadline) = self.long_press.take()?;
+        let (start, deadline) = self.long_press.take()?;
         let at = deadline.unwrap_or(now + LONG_PRESS);
         if now < at {
-            self.long_press = Some((press, Some(at)));
+            self.long_press = Some((start, Some(at)));
             return Some(at);
         }
-        if let Some(pos) = self.pressed_point(&press) {
-            let hit = press.target();
+        if let Some((Some(hit), pos)) = self.pressed_point(start) {
             self.pointer = pos;
             self.keep_pointer = false;
             let touching = self.set_touching(true, false);

@@ -84,6 +84,8 @@ jobs:
       - run: node scripts/check-tagged-matches.mjs
       - run: cargo clippy --workspace --all-targets --all-features
       - run: cargo doc --workspace --all-features --no-deps
+      - name: Package files, links and the documentation of docs.rs
+        run: node scripts/check-docs.mjs
       - run: cargo test --workspace --all-features --doc
 
   desktop:
@@ -153,7 +155,7 @@ jobs:
           cargo check --manifest-path tests/consumer/Cargo.toml --no-default-features --features gdi
       - run: cargo test -p sagui --features headless,tray --example tray
       - run: cargo test -p tiny-gdi -p sagui-gdi --lib
-      - run: cargo test -p sagui-winit --lib --features tray,dialogs,a11y,locale-pt-br,sw,gdi,d2d
+      - run: cargo test -p sagui-winit --lib --features tray,dialogs,a11y,locale-pt-br,sw,gdi,d2d,wgpu
       - run: cargo test --features conformance -p sagui-d2d --lib
       - run: cargo test -p sagui-wgpu --lib
       - name: Release size limits

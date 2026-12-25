@@ -28,6 +28,14 @@ A widget's event handler can read the same name with `Cx::backend_name`.
 | `wgpu` | Supported desktop adapters | Full-frame GPU rendering. For windowless tests, `WgpuRenderer::new_headless` and `readback()` return an offscreen target and tightly packed premultiplied RGBA8 pixels. Readback waits for GPU completion. |
 | `headless` | Windowless | Command recording and semantic queries. Enable `pixels` for software PNG output. |
 
+## The graphics API under wgpu
+
+`wgpu` is asked for one API at a time, since asking about an API loads its drivers: on Windows DirectX 12, then Vulkan; on Linux Vulkan, then OpenGL; on macOS Metal. `WGPU_BACKEND` replaces the order. The instance is made once and kept until the process ends.
+
+OpenGL is not built on Windows: AMD's OpenGL driver (seen with `atio6axx.dll`) can fault when the process exits or hang when a thread ends, in a program using only `wgpu`. Where `WGPU_BACKEND` asks for OpenGL alone there, `wgpu` says so and fails, and an application which chose `wgpu` goes on to the other renderers. Linux keeps OpenGL.
+
+When `wgpu` fails on Windows and the software renderer takes over, it shows after DirectX 12. After Vulkan the window can go on showing the last `wgpu` frame.
+
 ## Submit a frame
 
 The common interface is `sagui::core::render::FrameRenderer`. Supply the complete display list in paint order, including when the damage is small. The extent is physical pixels. Geometry, rectangular clips and damage are logical device-independent pixels. Only the renderer converts to device pixels. The clear color, brushes and source images are straight-alpha sRGBA. Raw software output is premultiplied.
@@ -86,11 +94,23 @@ Software and wgpu take a character that the chosen face lacks from a short list 
 | --- | --- | --- | --- |
 | Han, full-width forms | Microsoft YaHei, Microsoft JhengHei, Yu Gothic, Malgun Gothic | PingFang, Hiragino, Apple SD Gothic Neo | Noto Sans CJK |
 | Hangul | Malgun Gothic | Apple SD Gothic Neo | Noto Sans CJK |
-| Emoji and symbols | Segoe UI Symbol, then Segoe UI Emoji | Apple Symbols | Noto Sans Symbols 2, Noto Emoji |
+| Emoji and symbols | Segoe UI Symbol, then Segoe UI Emoji | Apple Symbols | Noto Sans Symbols 2 or Symbols, Noto Emoji |
 | Thai | Leelawadee UI | Thonburi | Noto Sans Thai |
-| Other letters | Segoe UI | San Francisco | DejaVu Sans |
+| Other letters | Segoe UI | San Francisco | DejaVu Sans, Noto Sans |
 
-The macOS and Linux lists have never been run. A file that is missing or cannot be read is skipped.
+The macOS list has never been run. A file that is missing or cannot be read is skipped. On Linux emoji need the one-colour Noto Emoji: the colour font most desktops ship, Noto Color Emoji, holds only pictures, which are not drawn, so emoji show as boxes there.
+
+## Linux
+
+The interface font is DejaVu Sans, else Noto Sans, else Liberation Sans, else what `fc-match` names; monospace and bold likewise. The desktop's chosen font is not asked for first.
+
+What was tried: Debian 13 in WSL2, **not a real Linux desktop**. On X11 (a virtual server without a window manager): drawing and fonts at scales 1 and 2, CJK and Thai, menus, popups, dialogs, tooltips, the wheel, dragging tabs, keyboard layouts, dead keys and compose, the clipboard between two programs, files dropped on a window (from a test program), cursor shapes, resizing, a second window, the file dialog through the desktop portal, wgpu on a software Vulkan driver, and no processor use at rest. On Wayland (WSLg): windows open and draw, nothing else.
+
+Not tried: a custom title bar's moving and maximizing, an input method, a screen reader, any real compositor or window manager. Known to be missing:
+
+- The system's light or dark setting is not followed; set the theme yourself.
+- The tray needs GTK running beside the window's event loop, which sagui does not do yet: an application with a tray icon stops at start.
+- Text copied from an application is gone once it quits, unless the desktop runs a clipboard manager.
 
 The locale's language tag picks the Han forms: `ja` takes the Japanese face first, `zh-TW`, `zh-HK` and `zh-Hant` the Traditional Chinese one, `ko` the Korean one, and everything else the Simplified Chinese one. A language change at runtime measures and draws the text again. Kana use a Japanese face once one has been read.
 

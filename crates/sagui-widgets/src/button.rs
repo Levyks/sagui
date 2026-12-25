@@ -241,6 +241,16 @@ pub(crate) struct Slot {
     pub floor: std::cell::Cell<f64>,
     /// The whole text, while what is drawn is cut.
     pub cut: std::cell::RefCell<Option<String>>,
+    /// Cuts the button's text where there is no room for all of it. Set by
+    /// [`cuts_its_name`], so that a button outside a group links none of it.
+    shorten: std::cell::Cell<Option<Shorten>>,
+}
+
+type Shorten = fn(&mut ButtonWidget, &mut TreeLayoutCx<'_>, f64);
+
+/// Lets the button of `slot` end its text in an ellipsis.
+pub(crate) fn cuts_its_name(slot: &Slot) {
+    slot.shorten.set(Some(ButtonWidget::shorten));
 }
 
 /// Runs `build` for the children of a button group. Outlined buttons among them
@@ -481,8 +491,10 @@ impl Widget for ButtonWidget {
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], b: Rect) {
         if let Some(&child) = children.first() {
             cx.arrange_child(child, Rect::from_center_size(b.center(), self.content));
-        } else if self.slot.is_some() && !self.source.icon_only {
-            self.shorten(cx, b.width());
+        } else if let Some(shorten) = self.slot.as_ref().and_then(|slot| slot.shorten.get())
+            && !self.source.icon_only
+        {
+            shorten(self, cx, b.width());
         }
     }
     fn child_clip(&self, b: Rect, _: usize) -> Option<sagui_core::tree::ChildClip> {

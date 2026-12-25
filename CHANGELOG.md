@@ -2,17 +2,26 @@
 
 ## 0.5.0
 
-A new look and new data controls, with breaking changes. Read [Migrating from 0.4](docs/migrating-to-0.5.md) before upgrading.
+A new look and new data controls, with breaking changes. Read [Migrating from 0.4](crates/sagui/docs/migrating-to-0.5.md) before upgrading.
 
 **Browser**
 
 - Two fingers over the canvas now zoom the page, unless the application is already using the first one.
+- wgpu loads only the graphics API it uses, DirectX 12 first on Windows. It starts faster, and AMD's OpenGL
+  driver, which could hang or crash the process, is no longer loaded: OpenGL is not built on Windows, which
+  also makes an application with wgpu about 540 KB smaller.
+- On Windows a window which wgpu can no longer draw shows what the renderer after it draws, not the last
+  picture of wgpu.
+- Linux: text is drawn where the DejaVu fonts are not installed, Chinese and Korean have their own shapes, and
+  files dropped on X11 reach the view under the pointer.
+- Following a press while layout moves, closing tabs from the overflow menu, lining up controls and moving
+  between renderers are linked only where they can be used or cost much less than before.
 - The component catalog draws with Canvas 2D.
 
 **Default renderers**
 
 - `cargo add sagui` gives the best setup of each platform, through the new default feature `native`: Direct2D with GDI behind it on Windows, Canvas 2D in the browser, software on Linux and macOS. A default Windows or browser build no longer compiles the software renderer.
-- **Breaking:** a default Windows application moves from software drawing to Direct2D, so text looks different and it uses more memory. See [default renderers](docs/migrating-to-0.5.md#default-renderers).
+- **Breaking:** a default Windows application moves from software drawing to Direct2D, so text looks different and it uses more memory. See [default renderers](crates/sagui/docs/migrating-to-0.5.md#default-renderers).
 - **Breaking:** `winit` without any renderer feature is now a compile error which names them.
 
 **New controls**
@@ -27,6 +36,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - Tabs move between strips connected with `tab_link` and `.linked`, by dragging or with Ctrl+Alt+PageUp and PageDown.
 - `row![..].align_controls()` and the same on `wrap_panel` line views up on their inputs, so that a button sits level with the fields beside it whatever labels and messages they have.
 - `memo(..)`, short for `Memo::new(..)`.
+- The package has the README and the guides, and docs.rs shows them as `sagui::guide`.
 - `toast_host(..).placement(..)` and `.inset(..)`, `cx.clipboard_set_files(..)`, `wrap_panel(..).align(..)`, and readers such as `get_untracked` where `Memo`, `ReadSignal` and `Binding` lacked them.
 - Italic text: `.italic()` on labels, text blocks and markup runs, in every renderer.
 - `min_width`, `max_width`, `min_height` and `max_height` on every view, and `.padding` on forms and tab controls.
@@ -36,8 +46,8 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 
 **Android and phones**
 
-- Applications run on Android: feature `android`, `sagui::android_main!` and a Gradle template in `templates/android`. The system's own Canvas draws them. See [Running sagui on Android](docs/android.md).
-- `page_stack`, `bottom_sheet`, `pull_to_refresh`, `swipe_actions`, `zoomable` and `navigation_view(..).bottom_bar()`, on every platform. See [Views for phones](docs/phone.md).
+- Applications run on Android: feature `android`, `sagui::android_main!` and a Gradle template in `templates/android`. The system's own Canvas draws them. See [Running sagui on Android](crates/sagui/docs/android.md).
+- `page_stack`, `bottom_sheet`, `pull_to_refresh`, `swipe_actions`, `zoomable` and `navigation_view(..).bottom_bar()`, on every platform. See [Views for phones](crates/sagui/docs/phone.md).
 - In a narrow window with touch density, dialogs, selects and pickers open from the bottom edge.
 - `.on_back(..)` on a view handles the Back gesture. `Event::Pinch`, `Event::PanEnd`, `Cx::capture_pan` and `Cx::haptic` are for widgets of your own.
 - A finger moves a tab at once where all tabs fit. Before, it had to be held first. What it drags shows above the finger.
@@ -116,4 +126,4 @@ Read [Migrating from 0.3.4](docs/migration-0.4.md) before upgrading.
 - Dismissing a blocking popup consumes the press. Disabled controls block click-through. Orphan pointer releases cannot activate a new target.
 - Headless double clicks deliver both presses and releases. Use `dispatch` for individual raw events. Mixed checkboxes report mixed state and headless-only facade builds include widget semantics.
 - RGBA comparisons reject mismatched lengths and incomplete pixels. Native surfaces validate extents, synchronize before readback and survive failed resize.
-- See the [headless guide](docs/headless-testing.md) and [0.3.4 documentation](https://github.com/Levyks/sagui/tree/v0.3.4).
+- See the [headless guide](crates/sagui/docs/headless-testing.md) and [0.3.4 documentation](https://github.com/Levyks/sagui/tree/v0.3.4).

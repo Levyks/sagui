@@ -246,3 +246,16 @@ fn the_selected_tab_is_marked_when_it_is_in_the_menu() {
         .collect();
     assert_eq!(checked, [("Network".to_owned(), Some(Toggled::True))]);
 }
+
+#[test]
+fn the_scrollbar_of_a_long_menu_closes_nothing_though_it_lies_over_the_crosses() {
+    let mut app = app(true, 0);
+    // Too low for the whole menu.
+    app.ui = app.ui.with_size(260.0, 110.0);
+    let mut app = app.open();
+    let first = app.entry("Security");
+    let bar = Point::new(first.x1 - 1.0, first.center().y);
+    app.click_at(bar, MouseButton::Left);
+    assert!(app.closed().is_empty(), "closed {:?}", app.closed());
+    assert!(app.open_menu());
+}

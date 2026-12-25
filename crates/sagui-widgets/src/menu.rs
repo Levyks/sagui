@@ -365,13 +365,41 @@ pub struct PopupMenu {
 
 /// What the menu of a tab strip says about its tabs beyond a [`MenuItem`].
 pub(crate) struct Entries {
-    /// By item: what closes the tab, for one that can be closed.
-    pub close: Vec<Option<Rc<dyn Fn()>>>,
     /// The item of the selected tab, if it is in the menu.
     pub current: Option<usize>,
+    /// Set where tabs can be closed from the menu.
+    pub closing: Option<Closing>,
+}
+
+/// Closing what the entries stand for. Only [`Closing::new`] refers to the code which
+/// does it, so that menus of applications without closable tabs link none of it.
+pub(crate) struct Closing {
+    /// By item: what closes the tab, for one that can be closed.
+    by_item: Vec<Option<Rc<dyn Fn()>>>,
     /// What screen readers call closing.
-    #[cfg_attr(not(feature = "a11y"), allow(dead_code))]
-    pub close_name: String,
+    #[cfg(feature = "a11y")]
+    name: String,
+    /// Handles what the crosses, Delete and the middle button do.
+    event: fn(&mut PopupMenuWidget, &mut Cx<'_>, &Event, Rect) -> Option<Propagation>,
+    #[cfg(feature = "a11y")]
+    act: fn(&mut PopupMenuWidget, &mut Cx<'_>, usize),
+}
+
+impl Closing {
+    pub fn new(by_item: Vec<Option<Rc<dyn Fn()>>>, name: &str) -> Self {
+        #[cfg(not(feature = "a11y"))]
+        let _ = name;
+        Self {
+            by_item,
+            #[cfg(feature = "a11y")]
+            name: name.to_owned(),
+            event: PopupMenuWidget::closing_event,
+            #[cfg(feature = "a11y")]
+            act: |menu, cx, idx| {
+                menu.close_entry(cx, idx);
+            },
+        }
+    }
 }
 
 pub fn popup_menu(items: impl IntoReactive<Vec<MenuItem>>) -> PopupMenu {
@@ -775,8 +803,12 @@ impl PopupMenuWidget {
         }
     }
 
-    fn closer(&self, idx: usize) -> Option<Rc<dyn Fn()>> {
-        self.entries.as_ref()?.close.get(idx)?.clone()
+    fn closing(&self) -> Option<&Closing> {
+        self.entries.as_ref()?.closing.as_ref()
+    }
+
+    fn closer(&self, idx: usize) -> Option<&Rc<dyn Fn()>> {
+        self.closing()?.by_item.get(idx)?.as_ref()
     }
 
     fn is_current(&self, idx: usize) -> bool {
@@ -787,7 +819,7 @@ impl PopupMenuWidget {
 
     /// Closes what the entry at `idx` stands for, if it can be, and the menu.
     fn close_entry(&mut self, cx: &mut Cx<'_>, idx: usize) -> bool {
-        let Some(close) = self.closer(idx) else {
+        let Some(close) = self.closer(idx).cloned() else {
             return false;
         };
         close();
@@ -801,6 +833,61 @@ impl PopupMenuWidget {
         let idx = self.item_at(pos, bounds)?;
         let width = self.look.mark + self.look.pad_x * 2.0;
         (self.closer(idx).is_some() && pos.x >= self.item_rects[idx].x1 - width).then_some(idx)
+    }
+
+    /// What a menu which closes its entries does with `event` before its entries;
+    /// `None` leaves it to the menu.
+    fn closing_event(
+        &mut self,
+        cx: &mut Cx<'_>,
+        event: &Event,
+        bounds: Rect,
+    ) -> Option<Propagation> {
+        match *event {
+            // The strip below would close its selected tab instead.
+            Event::KeyDown {
+                key: Key::Delete, ..
+            } => {
+                if let Some(idx) = self.keyboard_highlight.or(self.hovered) {
+                    self.close_entry(cx, idx);
+                }
+            }
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Middle,
+                ..
+            } => self.middle_pressed = self.item_at(pos, bounds),
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Middle,
+                ..
+            } => {
+                // Only on the row it went down on.
+                if let Some(idx) = self.middle_pressed.take()
+                    && self.item_at(pos, bounds) == Some(idx)
+                {
+                    self.close_entry(cx, idx);
+                }
+            }
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
+                let idx = self.cross_at(pos, bounds)?;
+                self.close_entry(cx, idx);
+            }
+            Event::PointerMove { pos, .. } => {
+                let cross = self.cross_at(pos, bounds);
+                if cross != self.over_cross {
+                    self.over_cross = cross;
+                    cx.request_paint();
+                }
+                return None;
+            }
+            _ => return None,
+        }
+        Some(Propagation::Stop)
     }
 }
 
@@ -959,10 +1046,10 @@ impl Widget for PopupMenuWidget {
                     node.set_disabled();
                 }
                 if self.closer(i).is_some()
-                    && let Some(entries) = &self.entries
+                    && let Some(closing) = self.closing()
                 {
                     use crate::reorder::actions::{CLOSE, offer};
-                    offer(&mut node, CLOSE, &entries.close_name);
+                    offer(&mut node, CLOSE, &closing.name);
                 }
                 Some(sagui_core::tree::SemanticChild::new(
                     i.to_string(),
@@ -993,8 +1080,9 @@ impl Widget for PopupMenuWidget {
     fn on_child_custom_action(&mut self, cx: &mut Cx<'_>, key: &str, id: i32) {
         if id == crate::reorder::actions::CLOSE
             && let Ok(index) = key.parse::<usize>()
+            && let Some(closing) = self.closing()
         {
-            self.close_entry(cx, index);
+            (closing.act)(self, cx, index);
         }
     }
 
@@ -1171,6 +1259,12 @@ impl Widget for PopupMenuWidget {
             self.hovered = None;
             return Propagation::Stop;
         }
+        // After the scrollbar, which lies over the crosses.
+        if let Some(closing) = self.closing()
+            && let Some(done) = (closing.event)(self, cx, event, bounds)
+        {
+            return done;
+        }
         match *event {
             Event::KeyDown { key, modifiers } => {
                 match key {
@@ -1204,13 +1298,6 @@ impl Widget for PopupMenuWidget {
                             Propagation::Stop
                         };
                     }
-                    // The strip below would close its selected tab instead.
-                    Key::Delete if self.entries.is_some() => {
-                        if let Some(idx) = self.keyboard_highlight.or(self.hovered) {
-                            self.close_entry(cx, idx);
-                        }
-                        return Propagation::Stop;
-                    }
                     Key::Enter | Key::Space => {
                         if let Some(idx) = self.keyboard_highlight.or(self.hovered)
                             && self.activate_item(cx, idx, bounds)
@@ -1236,27 +1323,6 @@ impl Widget for PopupMenuWidget {
                 }
                 Propagation::Continue
             }
-            Event::PointerDown {
-                pos,
-                button: MouseButton::Middle,
-                ..
-            } if self.entries.is_some() => {
-                self.middle_pressed = self.item_at(pos, bounds);
-                Propagation::Stop
-            }
-            Event::PointerUp {
-                pos,
-                button: MouseButton::Middle,
-                ..
-            } if self.entries.is_some() => {
-                // Only on the row it went down on.
-                if let Some(idx) = self.middle_pressed.take()
-                    && self.item_at(pos, bounds) == Some(idx)
-                {
-                    self.close_entry(cx, idx);
-                }
-                Propagation::Stop
-            }
             Event::PointerLeave => {
                 self.middle_pressed = None;
                 self.over_cross = None;
@@ -1268,11 +1334,6 @@ impl Widget for PopupMenuWidget {
             }
             Event::PointerMove { pos, .. } => {
                 let next = self.item_at(pos, bounds);
-                let cross = self.cross_at(pos, bounds);
-                if cross != self.over_cross {
-                    self.over_cross = cross;
-                    cx.request_paint();
-                }
 
                 // While hovering the currently open submenu row, keep updating the aim cone apex.
                 if next.is_some() && next == self.open_submenu {
@@ -1335,9 +1396,7 @@ impl Widget for PopupMenuWidget {
                 button: MouseButton::Left,
                 ..
             } => {
-                if let Some(idx) = self.cross_at(pos, bounds) {
-                    self.close_entry(cx, idx);
-                } else if let Some(idx) = self.item_at(pos, bounds) {
+                if let Some(idx) = self.item_at(pos, bounds) {
                     self.activate_item(cx, idx, bounds);
                 }
                 Propagation::Stop

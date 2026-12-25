@@ -60,6 +60,10 @@ objc2-app-kit = { version = "0.2.2", default-features = false, features = ["NSAc
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
 
+# The crate winit already links, to ask where the pointer is during a file drag.
+[target.'cfg(all(unix, not(any(target_vendor = "apple", target_os = "android", target_os = "emscripten"))))'.dependencies]
+x11rb = "0.13"
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 sagui-canvas = { workspace = true, optional = true }
 js-sys = "0.3"

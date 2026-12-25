@@ -3,7 +3,7 @@
 //!
 //! Open popups form a tree. A popup opened by a widget inside another popup is its
 //! child; opening one closes its siblings (and their children), never its ancestors,
-//! and closing one closes its children. See `docs/popups.md`.
+//! and closing one closes its children. See `crates/sagui/docs/popups.md`.
 
 use super::{Cx, NodeFlags, PendingAction, UiTree, View};
 use crate::event::{Key, Modifiers};

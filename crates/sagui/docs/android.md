@@ -12,7 +12,7 @@ You need the [Rust targets](https://doc.rust-lang.org/rustc/platform-support/and
 rustup target add aarch64-linux-android x86_64-linux-android
 ```
 
-Copy [`templates/android`](../templates/android) and change three names:
+Copy [`templates/android`](https://github.com/Levyks/sagui/tree/main/templates/android) and change three names:
 
 - `name` and `[lib] name` in `Cargo.toml`
 - `rustLibrary`, `namespace` and `applicationId` in `android/app/build.gradle`

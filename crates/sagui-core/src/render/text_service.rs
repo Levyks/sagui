@@ -45,7 +45,12 @@ impl FontData {
     }
 
     pub fn from_arc(bytes: Arc<[u8]>) -> Option<Self> {
-        let font = FontRef::from_index(&bytes, 0)?;
+        Self::from_index(bytes, 0)
+    }
+
+    /// The face at `index` of a font collection.
+    fn from_index(bytes: Arc<[u8]>, index: usize) -> Option<Self> {
+        let font = FontRef::from_index(&bytes, index)?;
         let offset = font.offset;
         let key = font.key;
         Some(Self {
@@ -99,6 +104,25 @@ impl FontData {
     }
 }
 
+/// The first of `candidates` that can be read. On Linux and other Unixes, where
+/// distributions differ, what fontconfig names for `pattern` is the last resort.
+/// It is not asked first: the system's font is often a variable one, whose bold
+/// is not drawn here.
+#[cfg(not(target_arch = "wasm32"))]
+fn system_font(pattern: &str, candidates: &[(&str, &'static str)]) -> Option<FontData> {
+    let listed = FontData::load(candidates);
+    if cfg!(any(target_os = "windows", target_os = "macos")) {
+        return listed;
+    }
+    listed.or_else(|| {
+        let found = std::process::Command::new("fc-match")
+            .args(["--format=%{file}", pattern])
+            .output()
+            .ok()?;
+        FontData::from_bytes(std::fs::read(String::from_utf8(found.stdout).ok()?).ok()?)
+    })
+}
+
 /// Loads a default system sans-serif UI font (Windows/macOS/Linux).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load_default_system_font() -> Option<FontData> {
@@ -143,9 +167,13 @@ pub fn load_default_system_font() -> Option<FontData> {
             "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
             "/usr/share/fonts/liberation/LiberationSans-Italic.ttf",
         ),
+        (
+            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSans-Italic.ttf",
+        ),
     ];
 
-    FontData::load(&candidates)
+    system_font("sans-serif", &candidates)
 }
 
 /// On WebAssembly there is no local filesystem; pass a TTF via `App::font_bytes(...)`.
@@ -189,8 +217,16 @@ pub fn load_bold_system_font() -> Option<FontData> {
             "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
             "/usr/share/fonts/TTF/DejaVuSans-BoldOblique.ttf",
         ),
+        (
+            "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSans-BoldItalic.ttf",
+        ),
+        (
+            "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
+            "/usr/share/fonts/liberation/LiberationSans-BoldItalic.ttf",
+        ),
     ];
-    FontData::load(&candidates)
+    system_font("sans-serif:bold", &candidates)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -241,8 +277,16 @@ pub fn load_monospace_system_font() -> Option<FontData> {
             "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
             "/usr/share/fonts/TTF/DejaVuSansMono-Oblique.ttf",
         ),
+        (
+            "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+            "",
+        ),
+        (
+            "/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
+            "/usr/share/fonts/liberation/LiberationMono-Italic.ttf",
+        ),
     ];
-    FontData::load(&candidates)
+    system_font("monospace", &candidates)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -276,6 +320,11 @@ fn load_monospace_bold_system_font() -> Option<FontData> {
         (
             "/usr/share/fonts/TTF/DejaVuSansMono-Bold.ttf",
             "/usr/share/fonts/TTF/DejaVuSansMono-BoldOblique.ttf",
+        ),
+        ("/usr/share/fonts/truetype/noto/NotoSansMono-Bold.ttf", ""),
+        (
+            "/usr/share/fonts/liberation/LiberationMono-Bold.ttf",
+            "/usr/share/fonts/liberation/LiberationMono-BoldItalic.ttf",
         ),
     ];
     #[cfg(not(target_arch = "wasm32"))]
@@ -686,4 +735,13 @@ fn italic_uses_the_italic_file_and_a_supplied_face_is_kept() {
         pinned.resolve(&italic).map(FontData::is_italic),
         Some(false)
     );
+}
+
+/// A desktop without any of these draws no text at all.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn the_system_has_a_font_for_each_role() {
+    assert!(load_default_system_font().is_some(), "default");
+    assert!(load_bold_system_font().is_some(), "bold");
+    assert!(load_monospace_system_font().is_some(), "monospace");
 }

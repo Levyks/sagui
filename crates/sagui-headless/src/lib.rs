@@ -388,9 +388,8 @@ impl TestHarness {
 
     /// Whether a released pan is still scrolling by momentum.
     /// Behaves as a touch screen does: holding opens menus, and text selected with a
-    /// finger gets handles and a bar with Copy.
+    /// finger gets handles. Its bar with Copy needs `sagui_widgets::use_text_tools`.
     pub fn with_touch_screen(mut self) -> Self {
-        sagui_widgets::use_text_tools();
         self.tree.use_touch_screen();
         self
     }

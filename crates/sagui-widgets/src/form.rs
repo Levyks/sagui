@@ -482,7 +482,7 @@ impl<V: View> View for FormField<V> {
             .gap(gap)
             .stretch()
             .fill_width();
-        column.control_child = Some(1);
+        column = column.control_child(1);
         let id = column.build(tree);
         self.modifiers.apply(tree, id)
     }
