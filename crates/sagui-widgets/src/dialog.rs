@@ -51,7 +51,9 @@ pub struct Dialog<V> {
     content: Rc<dyn Fn() -> V>,
     title: Option<TextSource>,
     width: Option<f64>,
-    sheet: bool,
+    sheet: Option<bool>,
+    /// A press beside it closes it.
+    light: bool,
     handlers: Handlers,
 }
 
@@ -83,7 +85,8 @@ pub fn dialog<V: View + 'static>(
         content: Rc::new(content),
         title: None,
         width: None,
-        sheet: false,
+        sheet: None,
+        light: false,
         handlers: Handlers::default(),
     }
 }
@@ -99,8 +102,8 @@ pub fn bottom_sheet<V: View + 'static>(
     content: impl Fn() -> V + 'static,
 ) -> Dialog<V> {
     let mut sheet = dialog(open, content);
-    sheet.sheet = true;
-    sheet
+    sheet.light = true;
+    sheet.sheet(true)
 }
 
 impl<V> Dialog<V> {
@@ -114,6 +117,14 @@ impl<V> Dialog<V> {
     /// less in a narrower window.
     pub fn width(mut self, width: f64) -> Self {
         self.width = Some(width);
+        self
+    }
+
+    /// Whether it is a sheet at the bottom of the window. By itself a [`dialog`] is one on
+    /// a phone: in a window narrower than 600 DIP with a theme of touch density. The
+    /// screen having touch does not matter.
+    pub fn sheet(mut self, sheet: bool) -> Self {
+        self.sheet = Some(sheet);
         self
     }
 
@@ -201,6 +212,7 @@ impl<V: View + 'static> Widget for Host<V> {
             title: self.dialog.title.clone(),
             width: self.dialog.width,
             sheet: self.dialog.sheet,
+            light: self.dialog.light,
             handlers: self.dialog.handlers.clone(),
         };
         self.handle = Some(tree.show_popup(Some(self_id), Point::ORIGIN, options, content));
@@ -219,7 +231,9 @@ struct Content<V> {
     content: Rc<dyn Fn() -> V>,
     title: Option<TextSource>,
     width: Option<f64>,
-    sheet: bool,
+    sheet: Option<bool>,
+    /// A press beside it closes it.
+    light: bool,
     handlers: Handlers,
 }
 
@@ -260,7 +274,8 @@ impl<V: View> View for Content<V> {
                     width: self.width,
                     handlers: self.handlers,
                     surface: Rect::ZERO,
-                    wants_sheet: self.sheet,
+                    sheet: self.sheet,
+                    light: self.light,
                     is_sheet,
                     pulled: 0.0,
                     held: false,
@@ -279,7 +294,8 @@ struct Backdrop {
     width: Option<f64>,
     handlers: Handlers,
     surface: Rect,
-    wants_sheet: bool,
+    sheet: Option<bool>,
+    light: bool,
     is_sheet: Rc<Cell<bool>>,
     /// How far a finger has pulled the sheet down.
     pulled: f64,
@@ -322,7 +338,7 @@ impl Widget for Backdrop {
             .unwrap_or_else(|| f64::from(theme.metrics.control_height) * 11.25)
             .min((window.width - 2.0 * edge).max(0.0));
         let height = (window.height - 2.0 * edge).max(0.0);
-        let sheet = self.wants_sheet || cx.is_phone();
+        let sheet = self.sheet.unwrap_or_else(|| cx.is_phone());
         self.is_sheet.set(sheet);
         let (width, height) = if sheet {
             let width = self.width.map_or(SHEET, |w| w.max(SHEET));
@@ -368,7 +384,7 @@ impl Widget for Backdrop {
 
     fn event(&mut self, cx: &mut Cx<'_>, event: &Event, _: Rect, _: NodeFlags) -> Propagation {
         match *event {
-            Event::PointerDown { pos, .. } if self.wants_sheet && !self.surface.contains(pos) => {
+            Event::PointerDown { pos, .. } if self.light && !self.surface.contains(pos) => {
                 self.dismiss(cx);
                 return Propagation::Stop;
             }

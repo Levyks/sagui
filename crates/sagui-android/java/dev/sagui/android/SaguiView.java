@@ -321,7 +321,7 @@ public final class SaguiView extends View {
     public boolean onKeyMultiple(int key, int count, KeyEvent event) {
         String text = event.getCharacters();
         if (TextUtils.isEmpty(text)) return super.onKeyMultiple(key, count, event);
-        Sagui.type(text);
+        Sagui.type(Sagui.whole(text));
         sync();
         return true;
     }

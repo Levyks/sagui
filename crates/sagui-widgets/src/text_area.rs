@@ -1308,10 +1308,7 @@ impl Widget for TextAreaWidget {
     fn touch_info(&self, bounds: Rect) -> sagui_core::tree::TouchInfo {
         let ends = crate::text_edit::fingers().map(|fingers| (fingers.area_ends)(self, bounds));
         let (x, y) = (self.max_scroll_x(bounds), self.max_scroll_y(bounds));
-        sagui_core::tree::TouchInfo {
-            selection: ends,
-            scrolls: Some((bounds, x > 0.5, y > 0.5)),
-        }
+        sagui_core::tree::TouchInfo::selection(ends).and_scrolls(bounds, x > 0.5, y > 0.5)
     }
 
     fn text_input_kind(&self) -> TextInputKind {

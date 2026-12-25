@@ -158,7 +158,7 @@ impl SystemHost for FakeSystem {
         let mut state = self.state.borrow_mut();
         let result = state.save_result.clone().map_or(Ok(()), Err);
         if result.is_ok() {
-            state.saved.push(ShareFile { name, mime, bytes });
+            state.saved.push(ShareFile::new(name, mime, bytes));
         }
         self.answer(done, result);
         Ok(())

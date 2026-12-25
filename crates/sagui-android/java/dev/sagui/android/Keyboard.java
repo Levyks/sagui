@@ -175,7 +175,7 @@ final class Keyboard extends BaseInputConnection {
             start = end = 0;
             text = "";
         }
-        Sagui.replace(start, end, text, anchor, caret, from, to);
+        Sagui.replace(start, end, Sagui.whole(text), anchor, caret, from, to);
         view.sync();
         tellSelection();
     }
@@ -195,7 +195,7 @@ final class Keyboard extends BaseInputConnection {
 
     private void typed(String text) {
         if (text.equals("\n")) press(1);
-        else Sagui.type(text);
+        else Sagui.type(Sagui.whole(text));
     }
 
     // The base class changes the copy in these outside any batch as well.

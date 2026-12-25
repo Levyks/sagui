@@ -2,7 +2,9 @@
 
 These work on every platform. On a desktop they answer to the mouse and the keyboard as well.
 
-A window counts as a phone while it is narrower than 600 DIP and the theme has controls for fingers, as `Theme::sagui().density(Density::Touch)` does. `.configure(|t| t.floating.sheets = false)` on the theme keeps dialogs, selects and pickers where they are on a desktop.
+A window counts as a phone while it is narrower than 600 DIP and the theme has controls for fingers, as `Theme::sagui().density(Density::Touch)` does. Nothing else decides it. A laptop with a touch screen gets no sheets, however narrow its window, unless the application chose touch density.
+
+`dialog(..).sheet(false)` keeps one dialog in the middle, and `.sheet(true)` makes it a sheet on every screen. `.configure(|t| t.floating.sheets = false)` on the theme turns sheets off for the whole application: dialogs, selects and pickers stay where they are on a desktop.
 
 | View | What it does on a phone | Without a finger |
 | --- | --- | --- |

@@ -23,6 +23,7 @@ use std::sync::Arc;
 
 /// Why the system did not do something.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SystemError {
     /// This platform, or this host, cannot do it.
     Unsupported,
@@ -49,6 +50,7 @@ impl std::error::Error for SystemError {}
 
 /// Something an application may have to ask the user for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Permission {
     Notifications,
     Camera,
@@ -58,6 +60,7 @@ pub enum Permission {
 
 /// Whether the application may do what a [`Permission`] names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PermissionState {
     Granted,
     /// Refused. Asking again shows nothing; only the system's settings change it.
@@ -70,6 +73,7 @@ pub enum PermissionState {
 
 /// A file to send along with a [`Share`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ShareFile {
     pub name: String,
     /// Such as `image/png`.
@@ -77,8 +81,23 @@ pub struct ShareFile {
     pub bytes: Vec<u8>,
 }
 
+impl ShareFile {
+    pub fn new(
+        name: impl Into<String>,
+        mime: impl Into<String>,
+        bytes: impl Into<Vec<u8>>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            mime: mime.into(),
+            bytes: bytes.into(),
+        }
+    }
+}
+
 /// What [`share`] hands to another application.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Share {
     pub title: Option<String>,
     pub text: Option<String>,
@@ -117,11 +136,7 @@ impl Share {
         mime: impl Into<String>,
         bytes: impl Into<Vec<u8>>,
     ) -> Self {
-        self.files.push(ShareFile {
-            name: name.into(),
-            mime: mime.into(),
-            bytes: bytes.into(),
-        });
+        self.files.push(ShareFile::new(name, mime, bytes));
         self
     }
 
@@ -132,6 +147,7 @@ impl Share {
 
 /// What [`pick_files`] lets the user choose.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FilePicker {
     /// MIME types such as `application/pdf` or `image/*`, and extensions such as
     /// `.csv`. Empty means any file.
@@ -269,7 +285,7 @@ impl PickedFile {
     ) -> Self {
         let bytes: Arc<[u8]> = bytes.into().into();
         Self {
-            name: name.into(),
+            name: file_name(&name.into()),
             mime: mime.into(),
             size: Some(bytes.len() as u64),
             source: Source::Bytes(bytes),
@@ -298,13 +314,14 @@ impl PickedFile {
         read: impl Fn() -> Result<Vec<u8>, SystemError> + Send + Sync + 'static,
     ) -> Self {
         Self {
-            name: name.into(),
+            name: file_name(&name.into()),
             mime: mime.into(),
             size,
             source: Source::Read(Arc::new(read)),
         }
     }
 
+    /// Without any folder, and never empty.
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -341,6 +358,7 @@ impl PickedFile {
 
 /// A message the system shows outside the window.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Notification {
     /// One with the same id replaces it.
     pub id: u32,
@@ -365,6 +383,7 @@ impl Notification {
 
 /// The callback of one request, for the host to answer. It is only a number, so
 /// it can go to another thread and come back.
+#[doc(hidden)]
 pub struct Reply<T> {
     ticket: u64,
     of: PhantomData<fn(T)>,
@@ -418,6 +437,7 @@ impl<T: 'static> Reply<T> {
 ///
 /// A method that takes a [`Reply`] sends it later from the event loop, and only
 /// if it returned `Ok`.
+#[doc(hidden)]
 pub trait SystemHost {
     /// Runs `task` on the UI thread, later.
     fn post(&self, task: Box<dyn FnOnce() + Send>);
@@ -497,6 +517,7 @@ thread_local! {
 
 /// Makes `host` answer the calls of this thread, and forgets what an earlier
 /// host left. Hosts call this when they start.
+#[doc(hidden)]
 pub fn install(host: Rc<dyn SystemHost>) {
     let old = HOST.replace(Some(host));
     // Dropped outside the borrows: a callback may own anything.
@@ -545,14 +566,25 @@ fn check_url(url: &str) -> Result<(), SystemError> {
     }
 }
 
-/// A name with no folders in it, safe to create a file with.
+/// A name with no folders in it, safe to create a file with. Also for the names that
+/// come from other applications, which may hold a path, or characters that are not seen
+/// or turn the text around, to be written elsewhere or look like another kind of file.
 fn file_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    let clean: String = last
-        .chars()
-        .filter(|c| !c.is_control() && !matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|'))
-        .collect();
-    let clean = clean.trim().trim_start_matches('.');
+    let unwanted = |c: char| {
+        c.is_control()
+            || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|')
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}')
+            || matches!(c, '\u{2060}'..='\u{2069}' | '\u{feff}')
+    };
+    let clean: String = last.chars().filter(|&c| !unwanted(c)).collect();
+    let mut clean = clean.trim().trim_start_matches('.');
+    // Longer ones fit no file system. The end is kept, for the extension.
+    while clean.len() > 200 {
+        let mut rest = clean.chars();
+        rest.next();
+        clean = rest.as_str();
+    }
     if clean.is_empty() {
         "file".to_owned()
     } else {
@@ -646,6 +678,7 @@ pub fn on_notification(tapped: impl FnMut(u32) + 'static) -> Result<(), SystemEr
 
 /// A host reports that the user tapped a notification. Call it as
 /// [`Reply::send`] is called: on the UI thread, from the event loop.
+#[doc(hidden)]
 pub fn notification_tapped(id: u32) {
     TAPS.with_borrow_mut(|taps| taps.push(id));
     deliver_taps();
@@ -715,6 +748,25 @@ mod tests {
     fn run(fake: &Fake) {
         let tasks = std::mem::take(&mut *fake.tasks.borrow_mut());
         tasks.into_iter().for_each(|task| task());
+    }
+
+    #[test]
+    fn a_picked_file_cannot_name_a_place_or_pretend() {
+        for (given, name) in [
+            ("photo.png", "photo.png"),
+            ("../../databases/app.db", "app.db"),
+            ("C:\\Windows\\x.txt", "x.txt"),
+            ("a/..", "file"),
+            ("", "file"),
+            (" \u{0}\n ", "file"),
+            ("invoice\u{202e}fdp.exe", "invoicefdp.exe"),
+            (".profile", "profile"),
+        ] {
+            let file = PickedFile::from_bytes(given, "", *b"");
+            assert_eq!(file.name(), name, "{given:?}");
+        }
+        let long = PickedFile::from_bytes("ä".repeat(500) + ".png", "", *b"");
+        assert!(long.name().len() <= 200 && long.name().ends_with(".png"));
     }
 
     #[test]

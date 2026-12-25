@@ -189,6 +189,7 @@ impl App {
 
     /// Runs on the tree of the window before its views are built. For what only some
     /// applications want linked, such as `touch_screen` of the `sagui` crate.
+    #[doc(hidden)]
     pub fn prepare_tree(mut self, prepare: fn(&mut crate::tree::UiTree)) -> Self {
         self.config.prepare_tree = Some(prepare);
         self

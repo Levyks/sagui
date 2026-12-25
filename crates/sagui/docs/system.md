@@ -49,6 +49,15 @@ fn view() -> impl View {
 | `cancel_notification(id)` | takes it away |
 | `on_notification(\|id\| ..)` | hears taps, also the one that started the application; register once, at the start |
 
+With the `dialogs` feature, desktop applications also have `FileDialog`. Which one to use:
+
+- `system::pick_files` and `system::save_file` are the ones for most applications. They are the same everywhere, the window keeps drawing while the dialog is open, and the answer comes to a callback.
+- `FileDialog` is for the desktop alone. It chooses folders, starts in a given one, names its filters and returns paths, and the call waits until the dialog closes, which stops the window meanwhile. `MessageBox` is like it.
+
+Both need the `dialogs` feature on a desktop, which is a default one. Without it `FileDialog` is not there, and `pick_files` and `save_file` answer `Unsupported`.
+
+`name()` of a picked file is only a name: folders, invisible characters and ones that reverse the text are taken out, since another application chose it. Treat the content as you would any file from a stranger.
+
 A `FilePicker` takes MIME types and extensions: `.kinds(["application/pdf", ".csv"])`. A `PickedFile` has `name()`, `mime()`, `size()` when known and `read()`, which returns the bytes. `path()` is only there on a desktop.
 
 ## What works where

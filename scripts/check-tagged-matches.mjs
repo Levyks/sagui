@@ -10,6 +10,7 @@ import {fileURLToPath} from 'node:url';
 // Every tagged match: taking a tag away fails as much as forgetting a variant.
 const EXPECTED = {
     'crates/sagui-android/src/bridge.rs': ['FontWeight'],
+    'crates/sagui-android/src/codes.rs': ['Permission'],
     'crates/sagui-android/src/encode.rs': ['Brush', 'RenderCommand'],
     'crates/sagui-canvas/src/css.rs': ['FontWeight', 'RenderCommand'],
     'crates/sagui-canvas/src/renderer.rs': ['Brush', 'RenderCommand'],

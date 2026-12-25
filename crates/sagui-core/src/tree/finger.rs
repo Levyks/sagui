@@ -50,6 +50,7 @@ impl Cx<'_> {
 
 /// See [`Widget::touch_info`](super::Widget::touch_info).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[non_exhaustive]
 pub struct TouchInfo {
     /// The caret at the start and at the end of the selection, in window coordinates,
     /// both the same when nothing is selected, and `None` for one scrolled out of view.
@@ -67,6 +68,12 @@ impl TouchInfo {
             selection: ends,
             scrolls: None,
         }
+    }
+
+    /// Adds what it scrolls, for a text that does.
+    pub fn and_scrolls(mut self, viewport: Rect, sideways: bool, downwards: bool) -> Self {
+        self.scrolls = Some((viewport, sideways, downwards));
+        self
     }
 
     pub fn scrolls(viewport: Rect, sideways: bool, downwards: bool) -> Self {
@@ -88,6 +95,8 @@ pub(super) struct Back {
 
 /// How far content was pulled past its end, for the host to show.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+#[doc(hidden)]
 pub struct Overscroll {
     /// The part of the window that scrolls.
     pub viewport: Rect,
@@ -225,6 +234,7 @@ impl UiTree {
     /// Turns on what a touch screen has: handles, a bar and a magnifier for text, and
     /// context menus by holding. For hosts. The bar also needs
     /// `sagui_widgets::use_text_tools`.
+    #[doc(hidden)]
     pub fn use_touch_screen(&mut self) {
         self.finger.touch = Some(&TOUCH);
         self.use_drag_and_drop();
@@ -233,6 +243,7 @@ impl UiTree {
     /// Lets content be pulled past its end, for a host that draws
     /// [`overscroll`](Self::overscroll). Needs
     /// [`use_touch_screen`](Self::use_touch_screen).
+    #[doc(hidden)]
     pub fn use_overscroll(&mut self) {
         self.finger.stretches = true;
     }
@@ -316,7 +327,26 @@ impl UiTree {
 
     // --- Vibration and Back ---
 
+    /// What has the focus, and whether it shows it, for [`give_focus_back`].
+    ///
+    /// [`give_focus_back`]: Self::give_focus_back
+    #[doc(hidden)]
+    pub fn focus_now(&self) -> Option<(NodeId, bool)> {
+        let id = self.focused?;
+        let flags = self.nodes.get(id)?.flags;
+        Some((id, flags.contains(super::NodeFlags::FOCUS_VISIBLE)))
+    }
+
+    /// Focuses what had the focus before something covered it, if it is still there.
+    #[doc(hidden)]
+    pub fn give_focus_back(&mut self, (id, visible): (NodeId, bool)) {
+        if self.nodes.contains_key(id) {
+            self.set_focus_inner(Some(id), visible || self.in_key_event);
+        }
+    }
+
     /// The vibration asked for since the last call, for the host.
+    #[doc(hidden)]
     pub fn take_haptic(&mut self) -> Option<Haptic> {
         self.finger.haptic.take()
     }
@@ -481,6 +511,7 @@ impl UiTree {
 
     /// Content that a finger pulled past its end, to be drawn stretched. Only with
     /// [`use_overscroll`](Self::use_overscroll).
+    #[doc(hidden)]
     pub fn overscroll(&self) -> Option<Overscroll> {
         self.finger.over.as_ref().map(|over| over.pull)
     }
@@ -588,6 +619,7 @@ impl UiTree {
     // --- Handles on text ---
 
     /// The place under the finger that moves an end of a selection, which hides it.
+    #[doc(hidden)]
     pub fn magnified(&self) -> Option<Point> {
         let handles = self.finger.handles.as_ref()?;
         let (end, _) = handles.held?;
@@ -596,6 +628,7 @@ impl UiTree {
     }
 
     /// The ends of the selection of one text, see [`TouchInfo`].
+    #[doc(hidden)]
     pub fn selection_ends(&self, id: NodeId) -> Option<Ends> {
         self.handle_carets(id)
     }

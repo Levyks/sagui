@@ -136,6 +136,7 @@ impl<V: View> View for PageStack<V> {
                 pages,
                 wanted: Vec::new(),
                 mounted: Vec::new(),
+                covered: Vec::new(),
                 home,
                 leaving: None,
                 entering: false,
@@ -160,6 +161,8 @@ struct Stack {
     pages: Pages,
     wanted: Vec<Rc<Entry>>,
     mounted: Vec<(u64, NodeId)>,
+    /// What had the focus on each page when the next one covered it.
+    covered: Vec<Option<(NodeId, bool)>>,
     home: NodeId,
     /// A closed page on its way out.
     leaving: Option<NodeId>,
@@ -229,6 +232,17 @@ impl Widget for Stack {
         if same == self.mounted.len() && same == self.wanted.len() {
             return false;
         }
+        // The focus stays with the page it was on.
+        self.covered.resize(self.mounted.len(), None);
+        let mut returning = None;
+        if self.wanted.len() > same {
+            self.covered.truncate(same);
+            self.covered.push(tree.focus_now());
+            self.covered.resize(self.wanted.len(), None);
+        } else {
+            returning = self.covered.get(same).copied().flatten();
+            self.covered.truncate(same);
+        }
         let closed = self.mounted.split_off(same);
         self.entering = self.wanted.len() > same;
         // Out it goes, unless another page comes in over it.
@@ -260,6 +274,9 @@ impl Widget for Stack {
         self.step += 1;
         self.moving = true;
         tree.replace_children(self_id, self.children());
+        if let Some(focus) = returning {
+            tree.give_focus_back(focus);
+        }
         true
     }
 

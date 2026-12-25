@@ -5,7 +5,7 @@ use sagui::{
     core::accesskit::Role,
     core::geometry::Vec2,
     core::touch::TouchPhase::{self, Ended, Moved, Started},
-    headless::TestHarness,
+    headless::{self, TestHarness},
     prelude::*,
 };
 use std::time::Duration;
@@ -319,4 +319,95 @@ fn holding_opens_the_context_menu_and_lifting_does_not_press() {
     ui.pump_frame();
     assert!(ui.has_open_popups() && shows(&ui, "Rename"));
     assert_eq!(clicks.get(), 0);
+}
+
+/// A field and a button that opens a page with a field of its own.
+fn two_pages(pages: Pages, open: &NodeRef) -> impl View {
+    let (below, above) = (signal(String::new()), signal(String::new()));
+    page_stack(
+        pages,
+        col![
+            text_box(below).accessible_label("Below"),
+            button("Open")
+                .on_click(move || {
+                    pages.push("Next", move || text_box(above).accessible_label("Above"));
+                })
+                .bind_ref(open.clone()),
+        ],
+    )
+}
+
+#[test]
+fn back_gives_the_focus_to_what_had_it_on_the_page_below() {
+    let pages = Pages::new();
+    let open = NodeRef::new();
+    let mut ui = phone(two_pages(pages, &open));
+    let open = open.id().unwrap();
+    // By keyboard, with the ring that goes with it.
+    while ui.focused() != Some(open) {
+        ui.press_key(Key::Tab, Modifiers::empty());
+    }
+    ui.press_key(Key::Enter, Modifiers::empty());
+    wait(&mut ui, 400);
+    assert_ne!(ui.focused(), Some(open), "it is out of reach");
+    ui.press_key(Key::Tab, Modifiers::empty());
+    ui.press_key(Key::Tab, Modifiers::empty());
+    assert!(ui.focused().is_some());
+    ui.go_back();
+    wait(&mut ui, 400);
+    assert_eq!(ui.focused(), Some(open));
+    // And from two pages up at once.
+    ui.press_key(Key::Enter, Modifiers::empty());
+    wait(&mut ui, 400);
+    pages.push("Third", || button("Third"));
+    wait(&mut ui, 400);
+    pages.pop_all();
+    wait(&mut ui, 400);
+    assert_eq!(ui.focused(), Some(open));
+}
+
+#[test]
+fn with_reduced_motion_a_page_and_a_sheet_are_there_at_once() {
+    let (pages, sheet) = (Pages::new(), signal(false));
+    let place = NodeRef::new();
+    let inner = place.clone();
+    let view = col![
+        page_stack(pages, label("Home")).flex(1),
+        bottom_sheet(sheet, || label("Inside")),
+    ];
+    let theme = Theme::sagui().density(Density::Touch);
+    let mut ui = headless::TestApp::builder()
+        .size(360.0, 720.0)
+        .theme(theme)
+        .reduced_motion(true)
+        .mount(|| view);
+    pages.push("Next", move || label("Next page").bind_ref(inner.clone()));
+    ui.pump_frame();
+    let x = ui.bounds_of(place.id().unwrap()).x0;
+    assert!(x < 60.0, "still sliding at {x}");
+    sheet.set(true);
+    ui.pump_frame();
+    let sheet = ui.by_role(Role::Dialog).bounds();
+    assert!((sheet.y1 - 720.0).abs() < 1.0, "{sheet:?}");
+    ui.pump_frame();
+    assert!(!ui.is_animating());
+}
+
+#[test]
+fn one_dialog_can_choose_for_itself() {
+    for (sheet, bottom) in [(false, false), (true, true)] {
+        let open = signal(true);
+        let mut ui = phone(dialog(open, || label("Inside")).sheet(sheet));
+        wait(&mut ui, 400);
+        let place = ui.by_role(Role::Dialog).bounds();
+        assert_eq!((place.y1 - 720.0).abs() < 1.0, bottom, "{place:?}");
+    }
+    // Touch or not, a narrow window of a desktop application has no sheets.
+    let open = signal(true);
+    let view = dialog(open, || label("Inside"));
+    let mut ui = TestHarness::new(view)
+        .with_size(400.0, 720.0)
+        .with_touch_screen();
+    wait(&mut ui, 400);
+    assert!(ui.by_role(Role::Dialog).bounds().y1 < 600.0);
 }

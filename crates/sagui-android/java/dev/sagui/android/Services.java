@@ -16,6 +16,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ProviderInfo;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
@@ -52,7 +53,7 @@ public final class Services {
     private static final int GRANTED = 0, DENIED = 1, PROMPT = 2, UNDECLARED = 3;
 
     private static final String CHANNEL = "sagui";
-    private static final String TAPPED = "dev.sagui.notification";
+    private static final String TAPPED = "dev.sagui.notification", SECRET = "dev.sagui.secret";
     /** Above what an application is likely to use itself. */
     private static final int FIRST_CODE = 0x5A00;
 
@@ -91,7 +92,47 @@ public final class Services {
     private static native void tapped(int id);
 
     static void attach(Context shown) {
+        boolean first = context.get() == null;
         context = new WeakReference<>(shown);
+        if (!first) return;
+        File root = shareRoot();
+        new Thread(() -> forget(root)).start();
+    }
+
+    /** Removes what was shared more than a day ago: whoever got it has read it. */
+    private static void forget(File root) {
+        File[] old = root.listFiles();
+        if (old == null) return;
+        long yesterday = System.currentTimeMillis() - 24 * 60 * 60 * 1000;
+        for (File folder : old) {
+            if (folder.lastModified() < yesterday) delete(folder);
+        }
+    }
+
+    /**
+     * Whether an address that another application answered with is a document of its
+     * own. One of this application's files, by path or through its provider, would be
+     * read or overwritten with this application's rights.
+     */
+    private static boolean foreign(Uri uri) {
+        if (uri == null || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) return false;
+        // "user@authority" names a provider of another user.
+        String authority = uri.getAuthority();
+        if (authority == null) return false;
+        ProviderInfo provider = context().getPackageManager()
+                .resolveContentProvider(authority.substring(authority.lastIndexOf('@') + 1), 0);
+        return provider == null || !context().getPackageName().equals(provider.packageName);
+    }
+
+    /** Known only to this application, so that no other can say a notification was tapped. */
+    private static String secret() {
+        SharedPreferences kept = asked();
+        String secret = kept.getString("secret", null);
+        if (secret == null) {
+            secret = java.util.UUID.randomUUID().toString();
+            kept.edit().putString("secret", secret).apply();
+        }
+        return secret;
     }
 
     private static Context context() {
@@ -154,13 +195,7 @@ public final class Services {
     static String shareFile(long share, String name, byte[] bytes) {
         try {
             File root = shareRoot();
-            File[] old = root.listFiles();
-            if (old != null) {
-                long yesterday = System.currentTimeMillis() - 24 * 60 * 60 * 1000;
-                for (File folder : old) {
-                    if (folder.lastModified() < yesterday) delete(folder);
-                }
-            }
+            forget(root);
             File folder = new File(root, Long.toString(share));
             folder.mkdirs();
             File file = new File(folder, new File(name).getName());
@@ -310,6 +345,7 @@ public final class Services {
         if (request.bytes != null) {
             Uri to = chosen ? data.getData() : null;
             if (to == null) main.post(() -> saved(request.ticket, "cancelled"));
+            else if (!foreign(to)) main.post(() -> saved(request.ticket, "not a place to save to"));
             else write(request, to);
             return true;
         }
@@ -322,7 +358,10 @@ public final class Services {
                 uris.add(data.getData());
             }
         }
-        deliver(request.ticket, uris);
+        uris.removeIf(uri -> !foreign(uri));
+        // The other application answers for its files, and may take its time.
+        ContentResolver resolver = context().getContentResolver();
+        new Thread(() -> deliver(resolver, request.ticket, uris)).start();
         return true;
     }
 
@@ -346,8 +385,7 @@ public final class Services {
         }).start();
     }
 
-    private static void deliver(long ticket, List<Uri> uris) {
-        ContentResolver resolver = context().getContentResolver();
+    private static void deliver(ContentResolver resolver, long ticket, List<Uri> uris) {
         String[] addresses = new String[uris.size()];
         String[] names = new String[uris.size()];
         String[] mimes = new String[uris.size()];
@@ -356,13 +394,14 @@ public final class Services {
             Uri uri = uris.get(i);
             addresses[i] = uri.toString();
             names[i] = uri.getLastPathSegment() == null ? "file" : uri.getLastPathSegment();
-            String mime = resolver.getType(uri);
-            mimes[i] = mime == null ? "application/octet-stream" : mime;
+            mimes[i] = "application/octet-stream";
             sizes[i] = -1;
             String[] columns = {OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE};
             try (Cursor cursor = resolver.query(uri, columns, null, null, null)) {
+                String mime = resolver.getType(uri);
+                if (mime != null) mimes[i] = mime;
                 if (cursor != null && cursor.moveToFirst()) {
-                    if (!cursor.isNull(0)) names[i] = cursor.getString(0);
+                    if (!cursor.isNull(0)) names[i] = Sagui.whole(cursor.getString(0));
                     if (!cursor.isNull(1)) sizes[i] = cursor.getLong(1);
                 }
             } catch (Exception ignored) {
@@ -480,6 +519,7 @@ public final class Services {
                     new NotificationChannel(CHANNEL, app, NotificationManager.IMPORTANCE_DEFAULT));
             Intent open = new Intent(at, activity().getClass());
             open.putExtra(TAPPED, id);
+            open.putExtra(SECRET, secret());
             open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             PendingIntent tap = PendingIntent.getActivity(at, id, open,
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -526,11 +566,18 @@ public final class Services {
 
     /** Looks for a tapped notification in an intent that started or reached the activity. */
     public static void onIntent(Intent intent) {
-        if (intent == null || !intent.hasExtra(TAPPED)) return;
+        if (intent == null) return;
+        int id;
+        try {
+            // Any application may start this one, with anything in the intent.
+            if (!intent.hasExtra(TAPPED) || !secret().equals(intent.getStringExtra(SECRET))) return;
+            id = intent.getIntExtra(TAPPED, 0);
+            intent.removeExtra(TAPPED);
+        } catch (RuntimeException unreadable) {
+            return;
+        }
         // From the list of recent applications it is the old tap again.
         boolean old = (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
-        int id = intent.getIntExtra(TAPPED, 0);
-        intent.removeExtra(TAPPED);
         if (!old) main.post(() -> tapped(id));
     }
 }

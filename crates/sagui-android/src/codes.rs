@@ -14,11 +14,14 @@ pub fn outcome(said: Option<String>) -> Result<(), SystemError> {
 }
 
 pub fn permission(permission: Permission) -> i32 {
+    // handles every Permission
     match permission {
         Permission::Notifications => 0,
         Permission::Camera => 1,
         Permission::Microphone => 2,
         Permission::Location => 3,
+        // One that `Services.java` does not know: not declared.
+        _ => 4,
     }
 }
 

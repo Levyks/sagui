@@ -177,6 +177,7 @@ thread_local! {
 }
 
 /// Makes the services answer at all, and `open_url` work. The others here do it too.
+#[doc(hidden)]
 pub fn link_system() {
     if let Some(dispatcher) = SYSTEM.take() {
         #[cfg(not(target_arch = "wasm32"))]
@@ -187,6 +188,7 @@ pub fn link_system() {
 }
 
 /// Makes `pick_files` and `save_file` work.
+#[doc(hidden)]
 pub fn link_files() {
     link_system();
     #[cfg(not(target_arch = "wasm32"))]
@@ -196,6 +198,7 @@ pub fn link_files() {
 }
 
 /// Makes `share` work, where there is a share sheet: in a browser.
+#[doc(hidden)]
 pub fn link_share() {
     link_system();
     #[cfg(target_arch = "wasm32")]
@@ -204,6 +207,7 @@ pub fn link_share() {
 
 /// Makes notifications and their permission work, where there are any: in a
 /// browser.
+#[doc(hidden)]
 pub fn link_notifications() {
     link_system();
     #[cfg(target_arch = "wasm32")]
