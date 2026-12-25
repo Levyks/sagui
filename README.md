@@ -110,6 +110,7 @@ fn increments() {
 | [Drag and drop](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/drag-and-drop.md) | reordering, drop zones and files from the system |
 | [Icons](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/icons.md) | the Lucide set and your own icons |
 | [Navigation and feedback](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/navigation-and-feedback.md) | navigation, tabs, toasts, badges, empty states, segmented and date ranges |
+| [Routes](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/navigation.md) | router, history, links, browser addresses, deep links |
 | [Checkable trees](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/tree.md) | mixed states, cascading, lazy loading and custom rows |
 | [Binary size](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/binary-size.md) | release settings, what each further page costs, what `panic = "abort"` changes |
 | [Rendering](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/rendering.md) | backend contracts, damage, supported operations and text limits |

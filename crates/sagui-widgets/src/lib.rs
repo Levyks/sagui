@@ -396,6 +396,7 @@ pub mod radio;
 mod refresh;
 pub mod responsive;
 pub mod rich_text;
+mod router;
 pub mod scroll;
 pub mod segmented;
 pub mod separator;
@@ -498,6 +499,9 @@ pub use rich_text::{
     MarkupTextBlock, Run, TextAlignment, TextBlock, TextTrimming, TextWrapping, access_text,
     markup_text_block, text_block,
 };
+#[doc(hidden)]
+pub use router::link_routes;
+pub use router::{Leaving, Link, PathParts, RoutePath, Router, RouterView, link, router};
 pub use scroll::{ScrollBarVisibility, ScrollHandle, ScrollViewer, scroll_handle, scroll_viewer};
 pub use shapes::{Shape, path_shape, shape_ellipse, shape_line, shape_rect};
 pub use skeleton::{Skeleton, skeleton, skeleton_text};

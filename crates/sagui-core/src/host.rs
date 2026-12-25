@@ -20,6 +20,59 @@ pub(crate) struct Host {
     pub window_hidden: Option<RwSignal<bool>>,
 }
 
+/// What a host tells and asks of the application's router. `App::routes`
+/// installs one, so an application that does not call it has no such code.
+#[doc(hidden)]
+pub trait RouteService {
+    /// The path the application was started at. Takes the place of the first page.
+    fn start(&self, path: &str);
+    /// The arguments of the start (`first`) or of a second one.
+    fn arguments(&self, args: &[std::ffi::OsString], first: bool);
+    /// A link the system opened the application with.
+    fn open_url(&self, url: &str);
+    /// The pages a history still has after a reload, as in [`moved`](Self::moved).
+    fn restore(&self, trail: Vec<(u64, String)>);
+    /// The browser moved to another entry of its history, which holds `trail`: the
+    /// key and path of each page up to it, the first page first.
+    fn moved(&self, trail: Vec<(u64, String)>);
+    /// Whether there is a page before, or with `forward` after, this one.
+    fn can_move(&self, forward: bool) -> bool;
+    /// Tells `told` of every change from now on.
+    fn listen(&self, told: Box<dyn Fn(RouteStep)>);
+}
+
+/// A change of the current page, for a host that keeps a history of its own.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum RouteStep {
+    /// A new page: the key and path of each page up to it.
+    Push(Vec<(u64, String)>),
+    /// Another page instead of the current one.
+    Replace(Vec<(u64, String)>),
+    /// `by` pages forward, or back if negative, to the page with `key`.
+    Go { by: isize, key: u64 },
+    /// The path to show beside this one, as in a new tab.
+    Open(String),
+}
+
+thread_local! {
+    static ROUTES: RefCell<Option<Rc<dyn RouteService>>> = const { RefCell::new(None) };
+}
+
+/// See [`RouteService`].
+#[doc(hidden)]
+pub fn install_routes(service: Rc<dyn RouteService>) {
+    let old = ROUTES.with(|routes| routes.replace(Some(service)));
+    // Dropped outside the borrow: it may own anything.
+    drop(old);
+}
+
+/// The router of this thread, if the application gave one to `App::routes`.
+#[doc(hidden)]
+pub fn routes() -> Option<Rc<dyn RouteService>> {
+    ROUTES.with(|routes| routes.borrow().clone())
+}
+
 thread_local! {
     static PC_SHORTCUTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static CURRENT: RefCell<Option<Host>> = const { RefCell::new(None) };

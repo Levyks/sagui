@@ -97,6 +97,8 @@ public final class Services {
 
     private static native void tapped(int id);
 
+    private static native void opened(String url);
+
     static void attach(Context shown) {
         boolean first = app == null;
         app = shown.getApplicationContext();
@@ -618,9 +620,13 @@ public final class Services {
         }
     }
 
-    /** Looks for a tapped notification in an intent that started or reached the activity. */
+    /**
+     * Looks for a tapped notification or a link to a page of the application in an intent
+     * that started or reached the activity.
+     */
     public static void onIntent(Intent intent) {
         if (intent == null) return;
+        if (onLink(intent)) return;
         int id;
         try {
             // Any application may start this one, with anything in the intent.
@@ -633,5 +639,26 @@ public final class Services {
         // From the list of recent applications it is the old tap again.
         boolean old = (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
         if (!old) main.post(() -> tapped(id));
+    }
+
+    /** A link goes to {@code App::routes}; files that are opened are not links. */
+    private static boolean onLink(Intent intent) {
+        String url;
+        try {
+            Uri data = intent.getData();
+            if (intent.hasExtra(TAPPED) || data == null
+                    || !Intent.ACTION_VIEW.equals(intent.getAction())) {
+                return false;
+            }
+            String scheme = data.getScheme();
+            if (scheme == null || scheme.equals("content") || scheme.equals("file")) return false;
+            url = data.toString();
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
+        // From the list of recent applications it is the old link again.
+        boolean old = (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
+        if (!old) main.post(() -> opened(url));
+        return true;
     }
 }

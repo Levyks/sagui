@@ -1225,6 +1225,8 @@ pub struct UiTree {
     covered_focus: Option<(NodeId, bool)>,
     /// Optional keyboard shortcut map + command router wired into `dispatch_event`.
     action_bindings: Vec<(NodeId, crate::command::UiAction)>,
+    /// Set by [`on_forward`](UiTree::on_forward), so that only a router links it.
+    history_keys: Option<fn(&mut UiTree, bool) -> bool>,
     input_map: crate::command::InputMap,
     command_router: crate::command::CommandRouter,
     dpi_scale: f64,
@@ -1462,6 +1464,7 @@ impl UiTree {
             focus_moves: 0,
             covered_focus: None,
             action_bindings: Vec::new(),
+            history_keys: None,
             input_map: crate::command::InputMap::new(),
             command_router: crate::command::CommandRouter::new(),
             dpi_scale: 1.0,

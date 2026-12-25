@@ -357,6 +357,24 @@ extern "system" fn Java_dev_sagui_android_Services_permitted<'a>(
     })
 }
 
+/// A link the system opened the application with, for `App::routes`.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_sagui_android_Services_opened<'a>(
+    env: EnvUnowned<'a>,
+    _: JClass<'a>,
+    url: JString<'a>,
+) {
+    enter(env, |_| {
+        let url = url.to_string();
+        post(move || {
+            if let Some(routes) = sagui_core::host::routes() {
+                routes.open_url(&url);
+            }
+        });
+        Ok(())
+    })
+}
+
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_sagui_android_Services_tapped<'a>(
     env: EnvUnowned<'a>,

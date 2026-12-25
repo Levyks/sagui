@@ -99,6 +99,9 @@ then returns to the list: the arrow over the details, the back button of a mouse
 Alt+Left or the Back gesture of a phone. With nothing chosen, Back is left to
 what is outside.
 
+Pages that link to one another, with a history and addresses, take a router: see
+[routes](navigation.md).
+
 ## Tabs
 
 `tab_control` takes the index of the selected tab and a list of `tab_item`s. For

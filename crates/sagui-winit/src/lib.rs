@@ -103,6 +103,11 @@ mod mirror;
 mod motion;
 #[cfg(target_arch = "wasm32")]
 mod page_share;
+#[cfg(target_arch = "wasm32")]
+mod web_history;
+#[cfg(target_arch = "wasm32")]
+#[doc(hidden)]
+pub use web_history::link_routes;
 #[cfg(x11)]
 mod portal;
 mod recovery;
