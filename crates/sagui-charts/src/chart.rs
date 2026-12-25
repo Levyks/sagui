@@ -123,8 +123,6 @@ impl View for LineChart {
                 axis: Axis::new(None, false, 4.),
                 gutter: 0.,
                 line: 16.,
-                time_width: 40.,
-                tip_width: 0.,
                 summary: String::new(),
                 cache: RefCell::default(),
                 version: 0,
@@ -155,11 +153,10 @@ struct Chart {
     strings: &'static Strings,
     formats: LocaleFormats,
     axis: Axis,
-    /// Measured in `arrange`: painting cannot measure text.
+    /// The room of the value labels and the height of a line of them, measured
+    /// in `arrange` since events need the plot too.
     gutter: f64,
     line: f64,
-    time_width: f64,
-    tip_width: f64,
     summary: String,
     cache: RefCell<Option<(CacheKey, Vec<Runs>)>>,
     version: u64,
@@ -310,7 +307,23 @@ impl Chart {
         let (text, muted) = (theme.colors.text, theme.colors.muted);
         let size = f64::from(theme.typography.caption.size);
         let line = self.line;
-        let width = self.tip_width.min(bounds.width() - 8.).max(0.);
+        let font = FontSpec::default();
+        let time = self.time_text(index);
+        let rows: Vec<String> = self
+            .series
+            .iter()
+            .map(|series| {
+                let value = series.values.get(index).copied().unwrap_or(f64::NAN);
+                format!("{}  {}", series.name, self.value_text(value))
+            })
+            .collect();
+        let measure = |text: &str| cx.measure_text_styled(text, size, &font).width;
+        let width = rows
+            .iter()
+            .map(|row| measure(row) + 28.)
+            .fold(measure(&time) + 16., f64::max)
+            .min(bounds.width() - 8.)
+            .ceil();
         let height = line * (self.series.len() + 1) as f64 + 12.;
         // Beside the line, on the side with more room.
         let left = if x + 12. + width <= bounds.x1 - 2. {
@@ -321,26 +334,15 @@ impl Chart {
         let top = bounds.y0 + TOP;
         let rect = Rect::new(left, top, left + width, top + height);
         cx.draw_floating(rect);
-        cx.draw_text(
-            self.time_text(index),
-            Point::new(left + 8., top + 6.),
-            size,
-            muted,
-        );
-        for (i, series) in self.series.iter().enumerate() {
+        cx.draw_text(time, Point::new(left + 8., top + 6.), size, muted);
+        for (i, (series, row)) in self.series.iter().zip(rows).enumerate() {
             let y = top + 6. + line * (i + 1) as f64;
             let color = series
                 .source
                 .color
                 .unwrap_or_else(|| series_color(cx.theme(), i));
             cx.fill_circle(Point::new(left + 12., y + size * 0.65), 3.5, color);
-            let value = series.values.get(index).copied().unwrap_or(f64::NAN);
-            cx.draw_text(
-                format!("{}  {}", series.name, self.value_text(value)),
-                Point::new(left + 20., y),
-                size,
-                text,
-            );
+            cx.draw_text(row, Point::new(left + 20., y), size, text);
         }
     }
 }
@@ -453,25 +455,6 @@ impl Widget for Chart {
             .fold(0., f64::max)
             .ceil()
             + 8.;
-        // The widest of the clock's forms.
-        self.time_width = width(&time_label(86_399., 0., 60., &self.formats))
-            .width
-            .max(width(&time_label(0., 0., 86_400., &self.formats)).width);
-        let mut tip = if self.times.is_empty() {
-            0.
-        } else {
-            width(&self.time_text(self.len() - 1)).width + 16.
-        };
-        for series in &self.series {
-            let values = &series.values;
-            let (low, high) = extent(values).unwrap_or_default();
-            let latest = values.iter().rfind(|v| v.is_finite()).copied();
-            for value in [low, high, latest.unwrap_or_default()] {
-                let text = format!("{}  {}", series.name, self.value_text(value));
-                tip = f64::max(tip, width(&text).width + 30.);
-            }
-        }
-        self.tip_width = tip.ceil();
         cx.request_paint();
     }
 
@@ -481,18 +464,18 @@ impl Widget for Chart {
         let size = f64::from(theme.typography.caption.size);
         let plot = self.plot(bounds);
         let dashed = StrokeStyle::dashed(1., [3., 3.]);
+        let font = FontSpec::default();
         for tick in self.axis.ticks() {
             let y = self.y_of(plot, tick);
             let line = PathGeometry::new()
                 .move_to(Point::new(plot.x0, y))
                 .line_to(Point::new(plot.x1, y));
             cx.stroke_path(line, colors.hairline, dashed.clone());
-            cx.draw_text(
-                self.axis.label(tick, &self.formats),
-                Point::new(bounds.x0, y - self.line * 0.5),
-                size,
-                colors.muted,
-            );
+            // Ending at the plot, whatever their length.
+            let label = self.axis.label(tick, &self.formats);
+            let width = cx.measure_text_styled(&label, size, &font).width;
+            let at = Point::new(plot.x0 - 6. - width, y - self.line * 0.5);
+            cx.draw_text(label, at, size, colors.muted);
         }
         if self.times.is_empty() || self.series.is_empty() {
             cx.draw_text(
@@ -503,13 +486,19 @@ impl Widget for Chart {
             );
         } else {
             let (from, to) = self.span();
-            let most = (plot.width() / (self.time_width + 24.)) as usize;
+            // The widest of the clock's forms.
+            let widest = [
+                time_label(86_399., 0., 60., &self.formats),
+                time_label(0., 0., 86_400., &self.formats),
+            ]
+            .map(|t| cx.measure_text_styled(&t, size, &font).width);
+            let most = (plot.width() / (widest[0].max(widest[1]) + 24.)) as usize;
             let (step, ticks) = time_ticks(from, to, self.offset, most);
             for tick in ticks {
                 let label = time_label(tick, self.offset, step, &self.formats);
-                // Painting cannot measure: half of the widest label.
-                let x = (self.x_of(plot, tick) - self.time_width * 0.5)
-                    .min(bounds.x1 - self.time_width)
+                let width = cx.measure_text_styled(&label, size, &font).width;
+                let x = (self.x_of(plot, tick) - width * 0.5)
+                    .min(bounds.x1 - width)
                     .max(bounds.x0);
                 cx.draw_text(label, Point::new(x, plot.y1 + 4.), size, colors.muted);
             }

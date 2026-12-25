@@ -718,6 +718,8 @@ pub struct PaintCx<'a> {
     clock: Option<web_time::Duration>,
     moving: bool,
     move_children: Option<MoveChild>,
+    /// The tree's, lent for the time of a paint.
+    measurer: Option<&'a dyn TextMeasurer>,
 }
 
 fn move_and_fade_child(
@@ -755,7 +757,33 @@ impl<'a> PaintCx<'a> {
             clock: None,
             moving: false,
             move_children: None,
+            measurer: None,
         }
+    }
+
+    /// Lends the tree's measurer.
+    pub(crate) fn with_measurer(mut self, measurer: &'a dyn TextMeasurer) -> Self {
+        self.measurer = Some(measurer);
+        self
+    }
+
+    /// The size of `text` drawn with [`draw_text_styled`](Self::draw_text_styled),
+    /// to centre or right-align it. A context made outside a tree's paint only
+    /// estimates.
+    ///
+    /// ```
+    /// # use sagui_core::{color::Color, geometry::Point, render::PaintCx, style::FontSpec};
+    /// fn centred(cx: &mut PaintCx<'_>, text: &str, at: Point) {
+    ///     let font = FontSpec::default();
+    ///     let size = cx.measure_text_styled(text, 13.0, &font);
+    ///     let origin = Point::new(at.x - size.width / 2.0, at.y - size.height / 2.0);
+    ///     cx.draw_text_styled(text, origin, 13.0, font, Color::BLACK);
+    /// }
+    /// ```
+    pub fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
+        self.measurer
+            .unwrap_or(&ApproximateTextMeasurer)
+            .measure_text_styled(text, font_size, font)
     }
 
     /// The tree's time and whether it lets things move.
@@ -820,6 +848,7 @@ impl<'a> PaintCx<'a> {
             clock: None,
             moving: false,
             move_children: None,
+            measurer: None,
         }
     }
 

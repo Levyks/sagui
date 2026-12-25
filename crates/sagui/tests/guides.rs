@@ -1207,6 +1207,220 @@ mod readme {
     }
 }
 
+/// crates/sagui/docs/custom-widgets.md
+mod own_log {
+    use sagui::core::accesskit::{Node, Role};
+    use sagui::core::tree::SemanticChild;
+    use sagui::localization::Localization;
+    use sagui::widget_prelude::*;
+    use std::ops::Range;
+
+    /// Lines of a log, in a scroll view. Give it a height.
+    fn log_view(lines: Vec<String>, picked: RwSignal<usize>, anchor: RwSignal<usize>) -> impl View {
+        let scroll = scroll_handle();
+        scroll_viewer(Log {
+            lines,
+            picked,
+            anchor,
+            scroll,
+            row: 20.0,
+            name: "Log",
+        })
+        .scroll_handle(scroll)
+    }
+
+    struct Log {
+        lines: Vec<String>,
+        /// The selection runs from `anchor` to `picked`.
+        picked: RwSignal<usize>,
+        anchor: RwSignal<usize>,
+        scroll: ScrollHandle,
+        row: f64,
+        name: &'static str,
+    }
+
+    impl Log {
+        fn selected(&self) -> Range<usize> {
+            let (a, b) = (self.anchor.get(), self.picked.get());
+            a.min(b)..a.max(b) + 1
+        }
+
+        /// Only these are painted and described.
+        fn visible(&self) -> Range<usize> {
+            let top = self.scroll.offset().y;
+            let end = top + self.scroll.viewport().height;
+            let first = (top / self.row) as usize;
+            first..((end / self.row).ceil() as usize).min(self.lines.len())
+        }
+
+        fn line_rect(&self, bounds: Rect, line: usize) -> Rect {
+            let y = bounds.y0 + line as f64 * self.row;
+            Rect::new(bounds.x0, y, bounds.x1, y + self.row)
+        }
+
+        /// The line at `pos`, or the nearest one in sight.
+        fn line_at(&self, bounds: Rect, pos: Point) -> usize {
+            let top = bounds.y0 + self.scroll.offset().y;
+            let bottom = top + self.scroll.viewport().height;
+            let y = pos.y.clamp(top, bottom - 1.0) - bounds.y0;
+            ((y / self.row) as usize).min(self.lines.len().saturating_sub(1))
+        }
+
+        fn reveal(&self, line: usize) {
+            let (top, offset) = (line as f64 * self.row, self.scroll.offset().y);
+            let lowest = top + self.row - self.scroll.viewport().height;
+            let next = offset.min(top).max(lowest);
+            if next != offset {
+                self.scroll.set(Point::new(0.0, next));
+            }
+        }
+    }
+
+    impl View for Log {
+        fn build(self, tree: &mut UiTree) -> NodeId {
+            tree.insert_widget(self, Default::default())
+        }
+    }
+
+    impl Widget for Log {
+        fn initial_flags(&self) -> NodeFlags {
+            NodeFlags::FOCUSABLE
+        }
+
+        fn localization_changed(&mut self, localization: &Localization) {
+            let tag = &localization.formats().language_tag;
+            self.name = match tag.split('-').next() {
+                Some("pt") => "Registro",
+                Some("de") => "Protokoll",
+                _ => "Log",
+            };
+        }
+
+        fn measure(
+            &mut self,
+            cx: &mut TreeLayoutCx<'_>,
+            _: &[NodeId],
+            limits: BoxConstraints,
+        ) -> Size {
+            let size = f64::from(cx.theme().typography.body.size);
+            self.row = (cx.measure_text("Ag", size).height + 4.0).ceil();
+            let height = self.lines.len() as f64 * self.row;
+            limits.constrain(Size::new(limits.max.width, height))
+        }
+
+        fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
+            let theme = cx.theme();
+            let size = f64::from(theme.typography.body.size);
+            let fill = if state.contains(NodeFlags::FOCUSED) {
+                theme.colors.selection
+            } else {
+                theme.colors.selection_inactive
+            };
+            let selected = self.selected();
+            for line in self.visible() {
+                let rect = self.line_rect(bounds, line);
+                if selected.contains(&line) {
+                    cx.fill_rect(rect, fill);
+                }
+                let at = Point::new(rect.x0 + 8.0, rect.y0 + 2.0);
+                cx.draw_text(self.lines[line].as_str(), at, size, theme.colors.text);
+            }
+            if state.contains(NodeFlags::FOCUS_VISIBLE) {
+                let rect = self.line_rect(bounds, self.picked.get());
+                cx.stroke_rect(rect, theme.colors.focus_ring, 2.0);
+            }
+        }
+
+        fn event(
+            &mut self,
+            cx: &mut Cx<'_>,
+            event: &Event,
+            bounds: Rect,
+            state: NodeFlags,
+        ) -> Propagation {
+            if state.contains(NodeFlags::DISABLED) || self.lines.is_empty() {
+                return Propagation::Continue;
+            }
+            let held = state.contains(NodeFlags::PRESSED);
+            match *event {
+                Event::PointerDown { pos, .. } => {
+                    let line = self.line_at(bounds, pos);
+                    self.anchor.set(line);
+                    self.picked.set(line);
+                    cx.autoscroll_while_held();
+                }
+                Event::PointerMove { pos, .. } if held => {
+                    self.picked.set(self.line_at(bounds, pos))
+                }
+                // Passed on, so that the scroll view moves near its edges.
+                Event::DragScroll { pos, .. } if held => {
+                    self.picked.set(self.line_at(bounds, pos));
+                    return Propagation::Continue;
+                }
+                Event::KeyDown { key, modifiers } => {
+                    let line = self.picked.get_untracked();
+                    let next = match key {
+                        Key::Up => line.saturating_sub(1),
+                        Key::Down => (line + 1).min(self.lines.len() - 1),
+                        _ => return Propagation::Continue,
+                    };
+                    self.picked.set(next);
+                    if !modifiers.contains(Modifiers::SHIFT) {
+                        self.anchor.set(next);
+                    }
+                    self.reveal(next);
+                }
+                _ => return Propagation::Continue,
+            }
+            Propagation::Stop
+        }
+
+        fn accessibility(&self, _: Rect, _: NodeFlags) -> Option<Node> {
+            let mut node = Node::new(Role::ListBox);
+            node.set_label(self.name);
+            Some(node)
+        }
+
+        fn semantic_children(&self, bounds: Rect) -> Vec<SemanticChild> {
+            let selected = self.selected();
+            self.visible()
+                .map(|line| {
+                    let mut node = Node::new(Role::ListBoxOption);
+                    node.set_label(self.lines[line].as_str());
+                    node.set_selected(selected.contains(&line));
+                    node.set_position_in_set(line + 1);
+                    node.set_size_of_set(self.lines.len());
+                    let rect = self.line_rect(bounds, line);
+                    SemanticChild::new(format!("line:{line}"), rect, node)
+                })
+                .collect()
+        }
+    }
+
+    #[test]
+    fn a_drag_and_the_keys_select_lines() {
+        let (picked, anchor) = (signal(0), signal(0));
+        let lines = (0..100_000).map(|i| format!("line {i}")).collect();
+        let view = log_view(lines, picked, anchor).height(200);
+        let mut ui = sagui::headless::TestApp::new(view);
+        ui.pump_frame();
+        let first = ui.by_role(Role::ListBoxOption).name("line 0").center();
+        ui.press_at(first);
+        ui.move_to(Point::new(first.x, first.y + 400.0));
+        for _ in 0..20 {
+            ui.advance_time(std::time::Duration::from_millis(50));
+        }
+        ui.release_at(Point::new(first.x, first.y + 400.0));
+        assert_eq!(anchor.get(), 0);
+        assert!(picked.get() > 20, "{}", picked.get());
+        ui.press_key(Key::Down, Modifiers::SHIFT);
+        assert_eq!(anchor.get(), 0);
+        ui.pump_frame();
+        ui.expect_text(&format!("line {}", picked.get()));
+        ui.assert_accessible();
+    }
+}
+
 /// The Rust in these files is copied above, so that it compiles. A change to one
 /// of the two without the other fails here. Spaces and line breaks do not count.
 #[test]

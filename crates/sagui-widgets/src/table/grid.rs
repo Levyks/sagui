@@ -1362,6 +1362,7 @@ impl Inner {
         let max = self.core.max_offset();
         if !restored || self.core.rows > 0 {
             self.core.link.publish(self.core.scroll, max);
+            self.core.link.publish_viewport(self.core.body.size());
         }
         if before != self.core.scroll {
             cx.request_paint();

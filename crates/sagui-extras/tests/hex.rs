@@ -129,11 +129,7 @@ fn a_drag_selects_and_keeps_scrolling_outside() {
     assert_eq!(selection.get().unwrap().caret, far);
 }
 
-// Tab reveals the focused widget, which for one taller than its scroll view
-// means scrolling to its top. `reveal_offset` in sagui should leave a target
-// that already covers the viewport where it is.
 #[test]
-#[ignore = "needs a fix in sagui's focus reveal"]
 fn tab_keeps_the_scroll_position() {
     let selection = signal(None);
     let mut ui = view(10_000, selection);

@@ -204,6 +204,9 @@ impl UiTree {
                 if let Some(target) = self.pressed.or(hit) {
                     self.bubble_event(target, event);
                 }
+                if let Some(held) = self.autoscroll {
+                    (held.run)(self, None);
+                }
             }
             Event::PointerDown {
                 pos,
@@ -270,6 +273,7 @@ impl UiTree {
                     native.press(self, hit);
                 }
                 self.keep_pointer = false;
+                self.autoscroll = None;
                 let taken = hit.is_some_and(|id| self.bubble_event(id, event) == Propagation::Stop);
                 // A widget that took the press or moved the focus has had its say.
                 if leaves && !taken && !self.focus_asked {
@@ -783,6 +787,7 @@ impl UiTree {
                 PendingAction::StartDrag(start) => start(self, id),
                 PendingAction::AllowDrop(effect) => self.drop_allowed = Some(effect),
                 PendingAction::KeepPointer => self.keep_pointer = true,
+                PendingAction::Autoscroll(run) => self.start_autoscroll(id, run),
                 PendingAction::Announce(text) => self.announce(text),
                 PendingAction::Haptic(haptic) => self.finger.haptic = Some(haptic),
                 PendingAction::CapturePan(end) => self.finger.pan_owner = Some((id, end)),

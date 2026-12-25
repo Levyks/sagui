@@ -560,6 +560,7 @@ impl VirtualRows {
         if self.count > 0 {
             self.link
                 .publish(self.point(self.scroll), self.point(self.snapped(f64::MAX)));
+            self.link.publish_viewport(self.viewport.size());
         }
         if before != (self.scroll, self.realized.clone(), self.viewport) {
             cx.request_paint();
