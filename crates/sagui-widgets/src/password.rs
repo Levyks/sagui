@@ -28,6 +28,7 @@ impl PasswordBox {
     common_height!();
     common_size!();
     text_field_methods!();
+    crate::textbox::input_style_method!(field.style);
 
     /// The character shown for every character of the password.
     pub fn mask_char(mut self, ch: char) -> Self {
