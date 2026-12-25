@@ -42,7 +42,9 @@ type Menu<T> = Rc<dyn Fn(&mut Cx<'_>, &T, Point)>;
 pub(crate) type Description<T> = Rc<dyn Fn(&T) -> Option<String>>;
 /// Finds search text in a label.
 pub(crate) type Mark = fn(&str, &str) -> Option<Range<usize>>;
-type RowView<T> = Rc<dyn Fn(Row<T>) -> AnyView>;
+/// Sets on the model what a builder method asked for. Only the method names the
+/// code behind it, so a list without it links none of it.
+type Setup<T, K> = Box<dyn FnOnce(&Engine<T, K>, &mut ListData<K>, Option<Predicate<T>>)>;
 type Height<T> = Rc<dyn Fn(&T) -> f64>;
 type Activate<K> = Rc<dyn Fn(&K)>;
 /// Also gets the search text, if the list has one.
@@ -1750,8 +1752,8 @@ pub struct List<T: 'static, K: 'static> {
     modifiers: sagui_core::tree::Modifiers,
     engine: Box<dyn FnOnce() -> Engine<T, K>>,
     label: Option<Label<T>>,
-    view: Option<RowView<T>>,
-    heights: Option<Height<T>>,
+    view: Option<Setup<T, K>>,
+    heights: Option<Setup<T, K>>,
     selected: Option<Binding<Option<K>>>,
     many: Option<Selection<K>>,
     disabled: Option<Predicate<T>>,
@@ -1762,7 +1764,7 @@ pub struct List<T: 'static, K: 'static> {
     search: Option<Search<T, K>>,
     checkboxes: bool,
     on_activate: Option<Activate<K>>,
-    menu: Option<Menu<T>>,
+    menu: Option<Setup<T, K>>,
     status: StatusViews,
     handle: Option<ScrollHandle>,
     reorder: Option<list_reorder::Make<K>>,
@@ -1847,7 +1849,10 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     ///
     /// Rows take the height of their view, at least the theme's row height.
     pub fn item<V: View + 'static>(mut self, f: impl Fn(Row<T>) -> V + 'static) -> Self {
-        self.view = Some(Rc::new(move |row| f(row).boxed()));
+        self.view = Some(Box::new(move |engine, data, disabled| {
+            let make: ItemView<T, K> = Rc::new(move |row, _: &K| f(row).boxed());
+            data.set_view(engine, make, disabled);
+        }));
         self
     }
 
@@ -1855,7 +1860,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// of the [`item`](Self::item) view. Called for every item, not only the
     /// visible ones, when the data changes.
     pub fn row_height(mut self, f: impl Fn(&T) -> f64 + 'static) -> Self {
-        self.heights = Some(Rc::new(f));
+        self.heights = Some(Box::new(move |engine, data, _| {
+            data.set_heights(engine, Rc::new(f));
+        }));
         self
     }
 
@@ -1974,11 +1981,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// A context menu for a row, on right click, the menu key or Shift+F10. The
     /// row is selected first if it was not.
     pub fn row_menu(mut self, f: impl Fn(&T) -> Vec<MenuItem> + 'static) -> Self {
-        self.menu = Some(Rc::new(move |cx, item, at| {
-            let items = f(item);
-            if !items.is_empty() {
-                cx.popup(popup_menu(items)).anchor(at).gap(0.).open();
-            }
+        self.menu = Some(Box::new(move |engine, data, _| {
+            let menu: Menu<T> = Rc::new(move |cx, item, at| {
+                let items = f(item);
+                if !items.is_empty() {
+                    cx.popup(popup_menu(items)).anchor(at).gap(0.).open();
+                }
+            });
+            data.set_menu(engine, menu);
         }));
         self
     }
@@ -2077,15 +2087,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
                 .map(|make| make(Keyed::clone(&engine), data.query));
             data.engine.start();
             if let Some(view) = self.view {
-                let make: ItemView<T, K> = Rc::new(move |row, _: &K| view(row));
-                data.set_view(&engine, make, self.disabled);
+                view(&engine, &mut data, self.disabled.clone());
             }
             if let Some(heights) = self.heights {
-                data.set_heights(&engine, heights);
+                heights(&engine, &mut data, None);
             }
             data.on_activate = self.on_activate;
             if let Some(menu) = self.menu {
-                data.set_menu(&engine, menu);
+                menu(&engine, &mut data, None);
             }
             data.reorder = self
                 .reorder
