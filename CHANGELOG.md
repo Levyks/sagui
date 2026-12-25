@@ -6,7 +6,9 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 
 **Browser**
 
-- Two fingers over the canvas now zoom the page, unless the application is already using the first one.
+- Two fingers over the canvas now zoom the page, unless the application is already using the first one, or it is
+  on something that takes a pinch, such as `zoomable`.
+- Text fields copy to the system's clipboard and paste from it, also from the bar that a finger gets.
 - wgpu loads only the graphics API it uses, DirectX 12 first on Windows. It starts faster, and AMD's OpenGL
   driver, which could hang or crash the process, is no longer loaded: OpenGL is not built on Windows, which
   also makes an application with wgpu about 540 KB smaller.
