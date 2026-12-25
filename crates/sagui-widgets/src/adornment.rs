@@ -190,10 +190,10 @@ impl Slots {
             cx.arrange_child(children[index], Rect::new(x, y, x + size.width, y + height));
         };
         let mut x = bounds.x0 + padding;
-        for index in 0..self.start.min(self.sizes.len()) {
+        for (index, size) in self.sizes.iter().enumerate().take(self.start) {
             place(cx, index, x);
-            if self.sizes[index].width > 0.0 {
-                x += self.sizes[index].width + gap;
+            if size.width > 0.0 {
+                x += size.width + gap;
             }
         }
         let last_visible = self.sizes.last().is_some_and(|s| s.width > 0.0);
