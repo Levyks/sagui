@@ -39,16 +39,28 @@ pub enum TouchPhase {
     Cancelled,
 }
 
+/// Sees a touch before anything else does. `true` if that was all.
+type First = fn(&mut TouchGesture, &mut UiTree, TouchPhase, u64, Point, Modifiers) -> bool;
+
 /// Two fingers, reached through a pointer that a widget for them sets: others do not
 /// link it.
-pub(crate) struct Pinch {
-    begin: fn(&mut TouchGesture, &mut UiTree, u64, u64, Point),
-    go_on: fn(&mut TouchGesture, &mut UiTree, TouchPhase, u64, Point),
+pub(crate) struct Pinch(First);
+
+pub(crate) static PINCH: Pinch = Pinch(TouchGesture::pinch_touch);
+
+/// What a finger does beyond taps, scrolling and dragging, reached through the pointer
+/// that `UiTree::use_touch_screen` sets: other programs do not link it.
+pub(crate) struct Extra {
+    first: First,
+    /// Follows every touch.
+    last: fn(&mut UiTree),
+    pan: fn(&mut UiTree, NodeId, Point, f64, f64) -> bool,
 }
 
-pub(crate) static PINCH: Pinch = Pinch {
-    begin: TouchGesture::begin_pinch,
-    go_on: TouchGesture::go_on_pinching,
+pub(crate) static EXTRA: Extra = Extra {
+    first: TouchGesture::extra_touch,
+    last: UiTree::after_touch,
+    pan: UiTree::pan_or_pull,
 };
 
 #[derive(Debug, Default)]
@@ -131,9 +143,12 @@ impl TouchGesture {
         now: Duration,
         modifiers: Modifiers,
     ) {
-        let before = tree.set_touching(true, false);
+        tree.set_touching(true);
         self.one_touch(tree, phase, finger, pos, now, modifiers);
-        tree.set_touching(before, false);
+        if let Some(extra) = tree.touch_extra() {
+            (extra.last)(tree);
+        }
+        tree.set_touching(false);
     }
 
     fn one_touch(
@@ -145,34 +160,22 @@ impl TouchGesture {
         now: Duration,
         modifiers: Modifiers,
     ) {
-        if let State::Pinching { .. } = self.state {
-            if let Some(pinch) = tree.pinch_driver() {
-                (pinch.go_on)(self, tree, phase, finger, pos);
+        let extra = tree.touch_extra().map(|extra| extra.first);
+        let pinch = tree.pinch_driver().map(|pinch| pinch.0);
+        for first in [pinch, extra].into_iter().flatten() {
+            if first(self, tree, phase, finger, pos, modifiers) {
+                return;
             }
-            return;
         }
-        let active = match self.state {
-            State::Pressed { finger, .. }
-            | State::Panning { finger, .. }
-            | State::Dragging { finger, .. }
-            | State::Handle { finger } => Some(finger),
-            State::Idle | State::Flinging { .. } | State::Pinching { .. } => None,
-        };
+        let active = self.finger();
         if phase == TouchPhase::Started {
-            if let Some(first) = active.filter(|&f| f != finger) {
-                if let Some(pinch) = tree.pinch_driver() {
-                    (pinch.begin)(self, tree, first, finger, pos);
-                }
+            if active.is_some_and(|f| f != finger) {
                 return;
             }
             // The same finger going down again means that its release got lost.
             let stopped_fling = self.is_flinging();
             self.cancel(tree);
             tree.finger_down();
-            if tree.grab_text_handle(pos) {
-                self.state = State::Handle { finger };
-                return;
-            }
             self.state = State::Pressed {
                 finger,
                 start: pos,
@@ -197,21 +200,122 @@ impl TouchGesture {
         }
     }
 
-    /// Finger `second` came down at `pos`, next to `first`.
-    fn begin_pinch(&mut self, tree: &mut UiTree, first: u64, second: u64, pos: Point) {
-        let at = match self.state {
-            State::Pressed { start, .. } => start,
-            State::Panning { last, .. } => last,
-            _ => return,
+    /// The one finger that is followed.
+    fn finger(&self) -> Option<u64> {
+        match self.state {
+            State::Pressed { finger, .. }
+            | State::Panning { finger, .. }
+            | State::Dragging { finger, .. }
+            | State::Handle { finger } => Some(finger),
+            State::Idle | State::Flinging { .. } | State::Pinching { .. } => None,
+        }
+    }
+
+    /// See [`Extra`]. When a finger comes down, it may take a handle of selected text.
+    /// Later, holding it may already have done something.
+    fn extra_touch(
+        &mut self,
+        tree: &mut UiTree,
+        phase: TouchPhase,
+        finger: u64,
+        pos: Point,
+        modifiers: Modifiers,
+    ) -> bool {
+        if self.finger().is_some_and(|f| f != finger) {
+            return false;
+        }
+        if phase == TouchPhase::Started {
+            let took = tree.grab_text_handle(pos);
+            if took {
+                self.cancel(tree);
+                tree.finger_down();
+                self.state = State::Handle { finger };
+            }
+            return took;
+        }
+        let over = phase != TouchPhase::Moved;
+        match self.state {
+            State::Handle { .. } => {
+                if phase != TouchPhase::Cancelled {
+                    tree.drag_text_handle(pos);
+                }
+                if over {
+                    self.state = State::Idle;
+                    tree.release_text_handle();
+                }
+                true
+            }
+            State::Pressed { start: at_rest, .. } | State::Dragging { last: at_rest, .. } => {
+                let Some(follows) = tree.finger_held() else {
+                    let tap = phase == TouchPhase::Ended
+                        && matches!(
+                            self.state,
+                            State::Pressed {
+                                stopped_fling: false,
+                                ..
+                            }
+                        )
+                        && pos.distance(at_rest) < SLOP;
+                    if tap {
+                        tree.before_tap(at_rest);
+                    }
+                    return false;
+                };
+                // Only what took the press hears of the rest.
+                if over {
+                    self.state = State::Idle;
+                }
+                if !follows {
+                    return true;
+                }
+                if phase == TouchPhase::Cancelled {
+                    tree.dispatch_event(&Event::PointerCancel);
+                } else if pos != at_rest {
+                    tree.dispatch_event(&Event::PointerMove { pos, modifiers });
+                }
+                if phase == TouchPhase::Moved {
+                    self.state = State::Dragging { finger, last: pos };
+                }
+                if phase == TouchPhase::Ended {
+                    release(tree, pos, modifiers);
+                    tree.finger_in_text(pos, true);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// See [`Pinch`]: begins with a second finger, and then has them both.
+    fn pinch_touch(
+        &mut self,
+        tree: &mut UiTree,
+        phase: TouchPhase,
+        finger: u64,
+        pos: Point,
+        _: Modifiers,
+    ) -> bool {
+        if let State::Pinching { .. } = self.state {
+            self.go_on_pinching(tree, phase, finger, pos);
+            return true;
+        }
+        let (first, at) = match self.state {
+            State::Pressed { finger, start, .. } => (finger, start),
+            State::Panning { finger, last, .. } => (finger, last),
+            _ => return false,
         };
+        if phase != TouchPhase::Started || first == finger {
+            return false;
+        }
         if let Some(target) = tree.pinch(None, at.midpoint(pos), 1.0, Vec2::ZERO) {
             tree.disarm_long_press();
             tree.end_pan((0.0, 0.0));
             self.state = State::Pinching {
                 target,
-                fingers: [(first, at), (second, pos)],
+                fingers: [(first, at), (finger, pos)],
             };
         }
+        true
     }
 
     fn go_on_pinching(&mut self, tree: &mut UiTree, phase: TouchPhase, finger: u64, pos: Point) {
@@ -240,12 +344,8 @@ impl TouchGesture {
     pub fn cancel(&mut self, tree: &mut UiTree) {
         tree.disarm_long_press();
         let state = std::mem::take(&mut self.state);
-        match state {
-            State::Handle { .. } => tree.release_text_handle(),
-            State::Panning { .. } => {
-                tree.end_pan((0.0, 0.0));
-            }
-            _ => {}
+        if let State::Panning { .. } = state {
+            tree.end_pan((0.0, 0.0));
         }
         if matches!(state, State::Dragging { .. }) || tree.is_dragging() {
             tree.dispatch_event(&Event::PointerCancel);
@@ -273,9 +373,7 @@ impl TouchGesture {
         *last_tick = now;
         let decay = (-dt / FLING_DECAY).exp();
         let travel = FLING_DECAY * (1.0 - decay);
-        let before = tree.set_touching(false, true);
         let scrolled = tree.dispatch_pan(*target, *start, velocity.0 * travel, velocity.1 * travel);
-        tree.set_touching(before, false);
         if !scrolled {
             tree.hit_end(*target, *velocity);
         }
@@ -286,22 +384,6 @@ impl TouchGesture {
     }
 
     fn moved(&mut self, tree: &mut UiTree, pos: Point, now: Duration, modifiers: Modifiers) {
-        if let State::Handle { .. } = self.state {
-            tree.drag_text_handle(pos);
-            return;
-        }
-        if let State::Pressed { finger, start, .. } = self.state
-            && let Some(follows) = tree.finger_held()
-        {
-            // Holding already did something. Only what took it hears of the rest.
-            if !follows {
-                return;
-            }
-            self.state = State::Dragging {
-                finger,
-                last: start,
-            };
-        }
         if let State::Pressed { finger, start, .. } = self.state
             && tree.is_dragging()
         {
@@ -364,15 +446,10 @@ impl TouchGesture {
                 {
                     samples.pop_front();
                 }
-                // A pull past the end is taken back before anything scrolls.
-                let (dx, dy) = tree.relax_overscroll(dx, dy);
-                if dx != 0.0 || dy != 0.0 {
-                    let moved = tree.dispatch_pan(*target, *start, dx, dy);
-                    *scrolled |= moved;
-                    if !moved {
-                        tree.pull_past_end(*target, dx, dy);
-                    }
-                }
+                *scrolled |= match tree.touch_extra() {
+                    Some(extra) => (extra.pan)(tree, *target, *start, dx, dy),
+                    None => tree.dispatch_pan(*target, *start, dx, dy),
+                };
             }
             _ => {}
         }
@@ -380,25 +457,12 @@ impl TouchGesture {
 
     fn released(&mut self, tree: &mut UiTree, now: Duration, modifiers: Modifiers) {
         tree.disarm_long_press();
-        if let State::Handle { .. } = self.state {
+        if let State::Pressed { start, .. } = self.state
+            && tree.is_dragging()
+        {
             self.state = State::Idle;
-            tree.release_text_handle();
+            release(tree, start, modifiers);
             return;
-        }
-        if let State::Pressed { start, .. } = self.state {
-            let held = tree.finger_held();
-            if held == Some(true) || tree.is_dragging() {
-                self.state = State::Idle;
-                release(tree, start, modifiers);
-                if held.is_some() {
-                    tree.finger_in_text(start, true);
-                }
-                return;
-            }
-            if held.is_some() {
-                self.state = State::Idle;
-                return;
-            }
         }
         match std::mem::take(&mut self.state) {
             State::Pressed {
@@ -412,20 +476,10 @@ impl TouchGesture {
                 };
                 let button = MouseButton::Left;
                 let clicks = self.taps.press(now, start, button, DOUBLE_TAP_DISTANCE);
-                let tools = tree.on_text_tools(start).then(|| tree.text_selection());
                 press(tree, start, clicks, modifiers);
                 release(tree, start, modifiers);
-                match tools {
-                    Some(before) => tree.text_tool_used(before),
-                    None => tree.finger_in_text(start, false),
-                }
             }
-            State::Dragging { last, .. } => {
-                release(tree, last, modifiers);
-                if tree.finger_held().is_some() {
-                    tree.finger_in_text(last, true);
-                }
-            }
+            State::Dragging { last, .. } => release(tree, last, modifiers),
             State::Panning {
                 target,
                 start,
@@ -438,6 +492,7 @@ impl TouchGesture {
                     return;
                 }
                 if let Some(velocity) = velocity {
+                    tree.set_fling();
                     self.state = State::Flinging {
                         target,
                         start,

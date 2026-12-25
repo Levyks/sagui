@@ -172,14 +172,16 @@ impl From<accesskit_winit::Event> for TrayUserEvent {
 // `sagui_core::system` without `sagui` calls these itself.
 
 thread_local! {
-    /// What the services need, until the first of them is called.
-    static SYSTEM: std::cell::Cell<Option<UiDispatcher>> = const { std::cell::Cell::new(None) };
+    /// What the services need, until the first of them is called. Never dropped if none
+    /// is, which saves every other application the code to do so when a thread ends.
+    static SYSTEM: std::cell::Cell<Option<std::mem::ManuallyDrop<UiDispatcher>>> =
+        const { std::cell::Cell::new(None) };
 }
 
 /// Makes the services answer at all, and `open_url` work. The others here do it too.
 #[doc(hidden)]
 pub fn link_system() {
-    if let Some(dispatcher) = SYSTEM.take() {
+    if let Some(dispatcher) = SYSTEM.take().map(std::mem::ManuallyDrop::into_inner) {
         #[cfg(not(target_arch = "wasm32"))]
         system::install(dispatcher);
         #[cfg(target_arch = "wasm32")]
@@ -498,7 +500,7 @@ impl WinitAppHandler {
         };
         tree.set_dispatcher(dispatcher.clone());
         // Before the root is built, so that views can use the system.
-        SYSTEM.set(Some(dispatcher.clone()));
+        SYSTEM.set(Some(std::mem::ManuallyDrop::new(dispatcher.clone())));
         if let Some(prepare) = config.prepare_tree {
             prepare(&mut tree);
         }

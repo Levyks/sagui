@@ -148,7 +148,7 @@ pub struct PopupOptions {
     modal: bool,
     fill_window: bool,
     press_through: bool,
-    sheet: bool,
+    sheet: Option<&'static Sheet>,
     tab_into: bool,
     on_close: Option<CloseHandler>,
     on_key: Option<KeyHandler>,
@@ -168,7 +168,7 @@ impl Default for PopupOptions {
             modal: false,
             fill_window: false,
             press_through: false,
-            sheet: false,
+            sheet: None,
             tab_into: false,
             on_close: None,
             on_key: None,
@@ -242,7 +242,7 @@ macro_rules! option_setters {
         /// On a phone ([`UiTree::is_phone`]), show it at the bottom of the window, as wide
         /// as that, over a dimmed background, instead of at its anchor.
         pub fn sheet_on_phone(mut self) -> Self {
-            self.options_mut().sheet = true;
+            self.options_mut().sheet = Some(&SHEET);
             self
         }
         /// Cover the whole window and ignore the anchor's position, for content that
@@ -297,6 +297,17 @@ pub(super) struct PopupLayer {
     dismiss: fn(&mut UiTree),
     close_all: fn(&mut UiTree),
 }
+
+/// How a popup is a sheet, reached through the option that asks for it.
+pub(super) struct Sheet {
+    place: fn(&mut UiTree, usize, Size) -> bool,
+    pub(super) dim: fn(&UiTree, &mut crate::render::RenderList, crate::color::Color),
+}
+
+static SHEET: Sheet = Sheet {
+    place: UiTree::place_sheet,
+    dim: UiTree::dim_for_sheet,
+};
 
 static LAYER: PopupLayer = PopupLayer {
     mount: UiTree::mount_popup,
@@ -458,8 +469,7 @@ pub(super) struct Overlay {
 }
 
 impl Overlay {
-    /// Whether it dims the window behind it while it is a sheet.
-    pub(super) fn is_sheet(&self) -> bool {
+    pub(super) fn sheet(&self) -> Option<&'static Sheet> {
         self.options.sheet
     }
 
@@ -1010,6 +1020,34 @@ impl UiTree {
         }
     }
 
+    /// Places popup `index` at the bottom of a phone. `false` on anything else.
+    fn place_sheet(&mut self, index: usize, viewport: Size) -> bool {
+        if !self.is_phone() {
+            return false;
+        }
+        let node = self.overlays[index].node;
+        let width = (viewport.width - 2.0 * MARGIN).max(0.0);
+        let max = Size::new(width, viewport.height * 0.7);
+        let fill = self.overlays[index].options.match_width;
+        let min = Size::new(if fill { width } else { 0.0 }, 0.0);
+        self.overlays[index].natural = None;
+        let size = self.measure_node(node, BoxConstraints::new(min, max));
+        let origin = Point::new(
+            (viewport.width - size.width) * 0.5,
+            viewport.height - MARGIN - size.height,
+        );
+        self.arrange_node(node, Rect::from_origin_size(origin, size));
+        true
+    }
+
+    /// Dims the window behind a sheet.
+    fn dim_for_sheet(&self, list: &mut crate::render::RenderList, scrim: crate::color::Color) {
+        if self.is_phone() {
+            let window = Rect::from_origin_size(Point::ORIGIN, self.viewport);
+            crate::render::PaintCx::new(list, self.dpi_scale).fill_rect(window, scrim);
+        }
+    }
+
     fn place_popup(&mut self, index: usize, viewport: Size) {
         let overlay = &self.overlays[index];
         let node = overlay.node;
@@ -1018,28 +1056,12 @@ impl UiTree {
             self.arrange_node(node, Rect::from_origin_size(Point::ORIGIN, viewport));
             return;
         }
-        let phone = self.is_phone();
-        let overlay = &self.overlays[index];
-        if overlay.options.sheet && phone {
-            let width = (viewport.width - 2.0 * MARGIN).max(0.0);
-            let max = Size::new(width, viewport.height * 0.7);
-            let min = Size::new(
-                if overlay.options.match_width {
-                    width
-                } else {
-                    0.0
-                },
-                0.0,
-            );
-            self.overlays[index].natural = None;
-            let size = self.measure_node(node, BoxConstraints::new(min, max));
-            let origin = Point::new(
-                (viewport.width - size.width) * 0.5,
-                viewport.height - MARGIN - size.height,
-            );
-            self.arrange_node(node, Rect::from_origin_size(origin, size));
+        if let Some(sheet) = overlay.sheet()
+            && (sheet.place)(self, index, viewport)
+        {
             return;
         }
+        let overlay = &self.overlays[index];
         let o = &overlay.options;
         let (side, align, shift) = (o.side, o.align, o.shift);
         let mut gap = o.gap;

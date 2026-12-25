@@ -807,7 +807,7 @@ impl UiTree {
         if let Some((Some(hit), pos)) = self.pressed_point(start) {
             self.pointer = pos;
             self.keep_pointer = false;
-            let touching = self.set_touching(true, false);
+            self.set_touching(true);
             let text = |id| {
                 let widget = self.nodes.get(id).and_then(|n| n.widget.as_ref());
                 widget.is_some_and(|w| w.cursor() == Some(super::CursorType::Text))
@@ -830,7 +830,7 @@ impl UiTree {
                     self.long_pressed(pos);
                 }
             }
-            self.set_touching(touching, false);
+            self.set_touching(false);
         }
         self.process_reactive_updates();
         None

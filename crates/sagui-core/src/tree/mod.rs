@@ -13,6 +13,8 @@ mod press;
 mod tooltip;
 pub(crate) use drag::DragProps;
 pub use drag::DragSource;
+#[doc(hidden)]
+pub use finger::CapturedPan;
 pub use finger::{Haptic, OnBack, Overscroll, TouchInfo};
 pub use native::{
     NativeContent, NativeCover, NativeEvents, NativeFocus, NativeHole, NativePlacement, NativeSlot,
@@ -114,7 +116,7 @@ pub enum PendingAction {
     /// [`Cx::haptic`].
     Haptic(Haptic),
     /// [`Cx::capture_pan`].
-    CapturePan,
+    CapturePan(&'static CapturedPan),
 }
 
 /// Context passed into widget `event` and user event callbacks.
