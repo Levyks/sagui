@@ -226,6 +226,9 @@ pub(crate) struct Core {
     /// `.row_height()`, over the theme's.
     pub row_height: Option<f64>,
     pub hover: Hover,
+    /// The line under a press that ended an edit moved: the pointer is still on
+    /// it. Where it was on screen, top and bottom, and where it is in the content.
+    pub pin: Option<(f64, f64, f64)>,
     /// A divider being dragged: column, pointer start, width then, and which
     /// way widens it.
     pub resizing: Option<(usize, f64, f64, f64)>,
@@ -383,6 +386,16 @@ impl Core {
         self.body.y0 + self.lines.top(line) - self.scroll.y
     }
 
+    /// Where a point of the body is in the content.
+    pub fn content_y(&self, position: Point) -> f64 {
+        match self.pin {
+            Some((top, bottom, at)) if position.y >= top && position.y < bottom => {
+                at + position.y - top
+            }
+            _ => position.y - self.body.y0 + self.scroll.y,
+        }
+    }
+
     /// Moves the hover, redrawing only where it was and where it is.
     pub fn set_hover(&mut self, cx: &mut Cx<'_>, hover: Hover) {
         if self.hover == hover {
@@ -405,7 +418,7 @@ impl Core {
         if !self.body.contains(position) {
             return None;
         }
-        let y = position.y - self.body.y0 + self.scroll.y;
+        let y = self.content_y(position);
         (y < self.lines.total() && self.line_count() > 0).then(|| self.lines.at(y))
     }
 
@@ -1618,6 +1631,17 @@ impl Widget for TableWidget {
                 }
             }
             return Propagation::Stop;
+        }
+        let core = &mut self.inner.core;
+        match *event {
+            Event::PointerDown { click_count: 1, .. }
+            | Event::PointerWheel { .. }
+            | Event::DragStart
+            | Event::KeyDown { .. } => core.pin = None,
+            Event::PointerMove { pos, .. } => {
+                core.pin = core.pin.filter(|p| pos.y >= p.0 && pos.y < p.1);
+            }
+            _ => {}
         }
         for plugin in &mut self.plugins {
             if let Some(result) = plugin.event(&mut self.inner, cx, event, state) {

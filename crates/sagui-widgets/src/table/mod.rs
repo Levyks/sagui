@@ -467,6 +467,7 @@ fn assemble(
         row_lines: parts.row_lines,
         row_height: parts.row_height,
         hover: Default::default(),
+        pin: None,
         resizing: None,
         pressed_header: None,
         bounds: Rect::ZERO,

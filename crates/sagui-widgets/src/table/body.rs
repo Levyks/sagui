@@ -361,8 +361,8 @@ pub(crate) fn event(widget: &mut TableWidget, cx: &mut Cx<'_>, event: &Event) ->
                 return Propagation::Continue;
             };
             let column = core.column_at(pos);
-            let in_detail = pos.y
-                > core.line_top(line) + core.lines.height(line)
+            let in_detail = core.content_y(pos)
+                > core.lines.top(line) + core.lines.height(line)
                     - table
                         .model
                         .token(match core.line(line) {

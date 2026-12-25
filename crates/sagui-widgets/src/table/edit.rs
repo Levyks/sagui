@@ -1,6 +1,6 @@
 //! Editing a cell in place: the editor an application builds, and the plugin
 //! that opens it, commits, cancels and moves to the next one.
-use super::grid::{Inner, Plugin};
+use super::grid::{Inner, Line, Plugin};
 use sagui_core::{
     event::{Event, Key, Modifiers, Propagation},
     geometry::{BoxConstraints, Point, Rect, Size},
@@ -91,6 +91,13 @@ impl CellEditor {
     }
 }
 
+/// What a press that ends an edit was on, to find it again after the commit
+/// sorted or filtered the rows.
+enum Pressed {
+    Row(u64),
+    Group(std::rc::Rc<str>),
+}
+
 struct Active {
     token: u64,
     column: usize,
@@ -136,6 +143,47 @@ impl Editing {
         }
         if let Some(commit) = self.active.take().and_then(|a| a.commit) {
             untracked(commit);
+        }
+        true
+    }
+
+    /// [`commit`](Self::commit), and reads the rows again: an index from before
+    /// is not to be used after.
+    fn commit_and_read(&mut self, table: &mut Inner) -> bool {
+        let open = self.active.is_some();
+        let done = self.commit();
+        if open && done {
+            untracked(|| table.sync());
+        }
+        done
+    }
+
+    /// The line under the pointer, and what it shows.
+    fn pressed(table: &Inner, pos: Point) -> Option<(usize, Pressed)> {
+        let line = table.core.line_at(pos)?;
+        let pressed = match table.core.line(line) {
+            Line::Row(row) => Pressed::Row(table.model.token(row)?),
+            Line::Group(group) => Pressed::Group(table.core.groups[group].1.clone()),
+            Line::More => return None,
+        };
+        Some((line, pressed))
+    }
+
+    /// Keeps the pointer on what it pressed. `false` if that is no longer shown.
+    fn follow(table: &mut Inner, from: usize, top: f64, pressed: Pressed) -> bool {
+        let core = &table.core;
+        let line = match pressed {
+            Pressed::Row(token) => table.row_token_line(token),
+            Pressed::Group(name) => (0..core.line_count()).find(
+                |&line| matches!(core.line(line), Line::Group(g) if core.groups[g].1 == name),
+            ),
+        };
+        let Some(line) = line else {
+            return false;
+        };
+        if line != from {
+            let bottom = top + table.core.lines.height(line);
+            table.core.pin = Some((top, bottom, table.core.lines.top(line)));
         }
         true
     }
@@ -207,8 +255,10 @@ impl Plugin for Editing {
             .active
             .as_ref()
             .is_some_and(|a| Some(a.token) == token && a.column == column);
-        if !same && self.commit() {
-            self.open(table, cx, row, column);
+        if !same && self.commit_and_read(table) {
+            if let Some(row) = token.and_then(|token| table.model.row_of(token)) {
+                self.open(table, cx, row, column);
+            }
         }
         true
     }
@@ -239,8 +289,11 @@ impl Plugin for Editing {
                 Key::Tab => {
                     let back = modifiers.contains(Modifiers::SHIFT);
                     let row = table.model.row_of(token)?;
-                    let next = Self::neighbour(table, row, column, back);
-                    if self.commit() {
+                    let next = Self::neighbour(table, row, column, back)
+                        .and_then(|(row, column)| Some((table.model.token(row)?, column)));
+                    if self.commit_and_read(table) {
+                        let next = next
+                            .and_then(|(token, column)| Some((table.model.row_of(token)?, column)));
                         match next {
                             Some((row, column)) => {
                                 // Focus passes through the table to the next editor.
@@ -259,9 +312,13 @@ impl Plugin for Editing {
                 if rect.contains(pos) {
                     return Some(Propagation::Stop);
                 }
-                if self.commit() {
+                let pressed = Self::pressed(table, pos)
+                    .map(|(line, what)| (line, table.core.line_top(line), what));
+                if self.commit_and_read(table) {
                     cx.request_layout();
-                    return None;
+                    let found =
+                        pressed.map(|(line, top, what)| Self::follow(table, line, top, what));
+                    return (found == Some(false)).then_some(Propagation::Stop);
                 }
                 if let Some(node) = node {
                     cx.focus(node);
