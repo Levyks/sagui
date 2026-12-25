@@ -417,7 +417,7 @@ mod other_changes {
 
     /// How many lines the text of a box is drawn on.
     fn lines(view: impl View) -> usize {
-        let mut ui = TestApp::new(view);
+        let ui = TestApp::new(view);
         let runs = ui.text_runs();
         let mut tops: Vec<i64> = runs
             .iter()
