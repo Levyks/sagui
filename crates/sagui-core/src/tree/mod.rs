@@ -2961,9 +2961,10 @@ impl UiTree {
                     node.flags.insert(NodeFlags::NEEDS_PAINT);
                 }
             }
-            if active && in_view {
+            if active {
+                // Where it is, this frame's layout has yet to say: see `next_frame_in`.
                 self.active_animations.push(id);
-                any_active = true;
+                any_active |= in_view;
             }
         }
         any_active
