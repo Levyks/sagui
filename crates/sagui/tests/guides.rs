@@ -925,6 +925,7 @@ mod controls {
         })
     }
 
+    #[allow(dead_code)]
     fn payload(body: String) -> impl View {
         card(code_box(body).language(syntax::JSON).quiet().rows(1, 12))
     }

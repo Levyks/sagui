@@ -33,7 +33,7 @@ fn newer(items: RwSignal<Vec<Item>>, text: RwSignal<String>, router: Router<Rout
     let fetched = load(|| async { Ok::<_, String>(1_u32) }).every(std::time::Duration::from_secs(5));
     let delete = task(|()| async { Ok::<_, String>(()) });
     if let Some(dispatcher) = ui_dispatcher() {
-        let _ = dispatcher.batches(8, |_: Vec<u32>| {});
+        let _ = dispatcher.batches(8, |_: Batch<u32>| {});
     }
     vstack((
         vstack((
