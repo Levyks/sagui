@@ -80,7 +80,11 @@ finally {
 
 $maps = @{}
 foreach ($app in 'minimal', 'full') {
-    $maps[$app] = Get-Content -Raw (Join-Path $target "release/deps/$app.map")
+    # Its folder below `release` depends on the version of Cargo.
+    $map = Get-ChildItem (Join-Path $target 'release') -Recurse -File -Filter "$app.map" |
+        Sort-Object LastWriteTime | Select-Object -Last 1
+    if (-not $map) { throw "The linker wrote no $app.map" }
+    $maps[$app] = Get-Content -Raw $map.FullName
 }
 
 $leaked = @()
