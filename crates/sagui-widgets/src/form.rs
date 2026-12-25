@@ -486,7 +486,7 @@ impl<V: View> View for FormField<V> {
             .gap(gap)
             .stretch()
             .fill_width();
-        column.control_child = Some(1);
+        column = column.control_child(1);
         let id = column.build(tree);
         self.modifiers.apply(tree, id)
     }
@@ -1593,11 +1593,8 @@ impl<I: Widget + ?Sized> Widget for InputControl<I> {
     fn text_input_kind(&self) -> TextInputKind {
         self.inner.text_input_kind()
     }
-    fn selection_ends(&self, b: Rect) -> Option<[Option<Rect>; 2]> {
-        self.inner.selection_ends(self.editor_rect(b))
-    }
-    fn scroll_viewport(&self, b: Rect) -> Option<(Rect, bool, bool)> {
-        self.inner.scroll_viewport(self.editor_rect(b))
+    fn touch_info(&self, b: Rect) -> sagui_core::tree::TouchInfo {
+        self.inner.touch_info(self.editor_rect(b))
     }
     fn text_input_state(&self) -> Option<TextInputState<'_>> {
         self.inner.text_input_state()

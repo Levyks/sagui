@@ -187,6 +187,14 @@ impl App {
         self
     }
 
+    /// Runs on the tree of the window before its views are built. For what only some
+    /// applications want linked, such as `touch_screen` of the `sagui` crate.
+    #[doc(hidden)]
+    pub fn prepare_tree(mut self, prepare: fn(&mut crate::tree::UiTree)) -> Self {
+        self.config.prepare_tree = Some(prepare);
+        self
+    }
+
     /// Provides the thread-safe `UiDispatcher` once the platform event loop is initialized,
     /// allowing background threads and timers to post updates onto the UI thread.
     pub fn on_dispatcher_ready(mut self, f: impl FnOnce(UiDispatcher) + 'static) -> Self {

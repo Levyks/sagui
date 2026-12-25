@@ -15,8 +15,15 @@ workspace = true
 
 [dependencies]
 sagui-core = { workspace = true, features = ["swash-text"] }
-wgpu.workspace = true
 bytemuck.workspace = true
 pollster.workspace = true
 swash.workspace = true
 rustc-hash.workspace = true
+
+# No OpenGL on Windows, where DirectX 12 is always there and AMD's OpenGL driver
+# can hang or fault the process. Without `gles` it cannot be loaded at all.
+[target.'cfg(windows)'.dependencies]
+wgpu = { workspace = true, features = ["std", "parking_lot", "dx12", "vulkan", "wgsl"] }
+
+[target.'cfg(not(windows))'.dependencies]
+wgpu = { workspace = true, features = ["default"] }

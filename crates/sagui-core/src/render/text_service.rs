@@ -2,11 +2,30 @@
 //! Draws one mapped glyph per Unicode scalar, without complex-script shaping.
 //! A character that the chosen face lacks is taken from a system file.
 use super::{FontFamily, FontSpec, FontWeight, Size, TextMeasurer};
+use smallvec::SmallVec;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use swash::FontRef;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod emoji;
 mod fallback;
+#[cfg(not(target_arch = "wasm32"))]
+mod gsub;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use emoji::color_glyph;
+
+/// A browser has no colour face to ask, so no glyph is marked as one.
+#[cfg(target_arch = "wasm32")]
+pub fn color_glyph(
+    _: &mut swash::scale::ScaleContext,
+    _: &FontData,
+    _: u16,
+    _: f32,
+) -> Option<swash::scale::image::Image> {
+    None
+}
 
 /// Lightweight handle to raw TTF/OTF font bytes (parsed lazily on demand by `swash`).
 #[derive(Clone)]
@@ -45,7 +64,12 @@ impl FontData {
     }
 
     pub fn from_arc(bytes: Arc<[u8]>) -> Option<Self> {
-        let font = FontRef::from_index(&bytes, 0)?;
+        Self::from_index(bytes, 0)
+    }
+
+    /// The face at `index` of a font collection.
+    fn from_index(bytes: Arc<[u8]>, index: usize) -> Option<Self> {
+        let font = FontRef::from_index(&bytes, index)?;
         let offset = font.offset;
         let key = font.key;
         Some(Self {
@@ -99,6 +123,25 @@ impl FontData {
     }
 }
 
+/// The first of `candidates` that can be read. On Linux and other Unixes, where
+/// distributions differ, what fontconfig names for `pattern` is the last resort.
+/// It is not asked first: the system's font is often a variable one, whose bold
+/// is not drawn here.
+#[cfg(not(target_arch = "wasm32"))]
+fn system_font(pattern: &str, candidates: &[(&str, &'static str)]) -> Option<FontData> {
+    let listed = FontData::load(candidates);
+    if cfg!(any(target_os = "windows", target_os = "macos")) {
+        return listed;
+    }
+    listed.or_else(|| {
+        let found = std::process::Command::new("fc-match")
+            .args(["--format=%{file}", pattern])
+            .output()
+            .ok()?;
+        FontData::from_bytes(std::fs::read(String::from_utf8(found.stdout).ok()?).ok()?)
+    })
+}
+
 /// Loads a default system sans-serif UI font (Windows/macOS/Linux).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load_default_system_font() -> Option<FontData> {
@@ -143,9 +186,13 @@ pub fn load_default_system_font() -> Option<FontData> {
             "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
             "/usr/share/fonts/liberation/LiberationSans-Italic.ttf",
         ),
+        (
+            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSans-Italic.ttf",
+        ),
     ];
 
-    FontData::load(&candidates)
+    system_font("sans-serif", &candidates)
 }
 
 /// On WebAssembly there is no local filesystem; pass a TTF via `App::font_bytes(...)`.
@@ -189,8 +236,16 @@ pub fn load_bold_system_font() -> Option<FontData> {
             "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
             "/usr/share/fonts/TTF/DejaVuSans-BoldOblique.ttf",
         ),
+        (
+            "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSans-BoldItalic.ttf",
+        ),
+        (
+            "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
+            "/usr/share/fonts/liberation/LiberationSans-BoldItalic.ttf",
+        ),
     ];
-    FontData::load(&candidates)
+    system_font("sans-serif:bold", &candidates)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -241,8 +296,16 @@ pub fn load_monospace_system_font() -> Option<FontData> {
             "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
             "/usr/share/fonts/TTF/DejaVuSansMono-Oblique.ttf",
         ),
+        (
+            "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+            "",
+        ),
+        (
+            "/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
+            "/usr/share/fonts/liberation/LiberationMono-Italic.ttf",
+        ),
     ];
-    FontData::load(&candidates)
+    system_font("monospace", &candidates)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -277,6 +340,11 @@ fn load_monospace_bold_system_font() -> Option<FontData> {
             "/usr/share/fonts/TTF/DejaVuSansMono-Bold.ttf",
             "/usr/share/fonts/TTF/DejaVuSansMono-BoldOblique.ttf",
         ),
+        ("/usr/share/fonts/truetype/noto/NotoSansMono-Bold.ttf", ""),
+        (
+            "/usr/share/fonts/liberation/LiberationMono-Bold.ttf",
+            "/usr/share/fonts/liberation/LiberationMono-BoldItalic.ttf",
+        ),
     ];
     #[cfg(not(target_arch = "wasm32"))]
     return FontData::load(&candidates);
@@ -295,6 +363,8 @@ pub struct Glyph<'a> {
     pub slant: bool,
     /// Bold is asked of a face with no bold: 1 for Semibold, 2 for Bold.
     pub thicken: u8,
+    /// A colour emoji: draw it with [`color_glyph`], not in the text's colour.
+    pub color: bool,
 }
 
 impl Glyph<'_> {
@@ -308,7 +378,9 @@ impl Glyph<'_> {
     pub fn cache_size(&self, px: f32) -> u16 {
         // Sizes stop at 512, which leaves the top bits free.
         let size = px.round().clamp(1.0, 512.0) as u16;
-        size | (u16::from(self.slant) << 15) | (u16::from(self.thicken) << 13)
+        size | (u16::from(self.slant) << 15)
+            | (u16::from(self.thicken) << 13)
+            | (u16::from(self.color) << 12)
     }
 }
 
@@ -416,36 +488,85 @@ impl SwashTextMeasurer {
             0
         };
         let language = self.language.load(Ordering::Relaxed);
-        text.chars()
-            .filter(|&ch| ch < '\u{AD}' || !fallback::is_ignorable(ch))
-            .map(move |ch| {
-                let id = cmap.map(ch);
-                if id == 0
-                    && self.fallback
-                    && !ch.is_control()
-                    && let Some(found) = fallback::find(ch, language)
+        let single = move |ch: char| {
+            let id = cmap.map(ch);
+            if id == 0
+                && self.fallback
+                && !ch.is_control()
+                && let Some(found) = fallback::find(ch, language)
+            {
+                let other = found.face.as_ref();
+                let advance = other
+                    .glyph_metrics(&[])
+                    .scale(size as f32)
+                    .advance_width(found.glyph);
+                return Glyph {
+                    face: found.face,
+                    id: found.glyph,
+                    advance: f64::from(advance),
+                    slant: spec.italic,
+                    thicken: if found.pictorial { 0 } else { weight },
+                    color: false,
+                };
+            }
+            Glyph {
+                face,
+                id,
+                advance: f64::from(metrics.advance_width(id)),
+                slant,
+                thicken,
+                color: false,
+            }
+        };
+        let mut rest = text;
+        // What is left of an emoji sequence which is not one glyph, last first.
+        let mut queued = SmallVec::<[Glyph<'a>; 4]>::new();
+        std::iter::from_fn(move || {
+            loop {
+                if let Some(glyph) = queued.pop() {
+                    return Some(glyph);
+                }
+                let ch = rest.chars().next()?;
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(length) = crate::render::emoji_sequence(rest)
+                    && let Some((from, ids)) = self.colour_glyphs(face, &rest[..length])
                 {
-                    let other = found.face.as_ref();
-                    let advance = other
-                        .glyph_metrics(&[])
-                        .scale(size as f32)
-                        .advance_width(found.glyph);
-                    return Glyph {
-                        face: found.face,
-                        id: found.glyph,
-                        advance: f64::from(advance),
-                        slant: spec.italic,
-                        thicken: if found.pictorial { 0 } else { weight },
-                    };
+                    rest = &rest[length..];
+                    let metrics = from.as_ref().glyph_metrics(&[]).scale(size as f32);
+                    queued.extend(ids.iter().rev().map(|&id| Glyph {
+                        face: from,
+                        id,
+                        advance: f64::from(metrics.advance_width(id)),
+                        slant: false,
+                        thicken: 0,
+                        color: true,
+                    }));
+                    continue;
                 }
-                Glyph {
-                    face,
-                    id,
-                    advance: f64::from(metrics.advance_width(id)),
-                    slant,
-                    thicken,
+                rest = &rest[ch.len_utf8()..];
+                if ch < '\u{AD}' || !fallback::is_ignorable(ch) {
+                    return Some(single(ch));
                 }
-            })
+            }
+        })
+    }
+
+    /// The colour face which draws the emoji `sequence`, and its glyphs: the
+    /// app's own face if it has colour, else the system's.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn colour_glyphs<'a>(
+        &self,
+        face: &'a FontData,
+        sequence: &str,
+    ) -> Option<(&'a FontData, emoji::Ids)> {
+        let own = emoji::is_colour(face)
+            .then(|| emoji::glyphs(face, sequence))
+            .flatten();
+        if let Some(ids) = own {
+            return Some((face, ids));
+        }
+        let system = self.fallback.then(fallback::colour_face).flatten()?;
+        Some((system, emoji::glyphs(system, sequence)?))
     }
 
     fn measure_with(&self, spec: &FontSpec, text: &str, font_size: f64) -> Size {
@@ -686,4 +807,13 @@ fn italic_uses_the_italic_file_and_a_supplied_face_is_kept() {
         pinned.resolve(&italic).map(FontData::is_italic),
         Some(false)
     );
+}
+
+/// A desktop without any of these draws no text at all.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn the_system_has_a_font_for_each_role() {
+    assert!(load_default_system_font().is_some(), "default");
+    assert!(load_bold_system_font().is_some(), "bold");
+    assert!(load_monospace_system_font().is_some(), "monospace");
 }

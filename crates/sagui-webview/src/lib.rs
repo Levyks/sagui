@@ -89,16 +89,31 @@
 //!   at the next frame.
 //! - [`data_folder`](WebView::data_folder) does nothing.
 //!
-//! # macOS and Linux
+//! # On Linux
 //!
-//! **Neither has been run.** On macOS pages show in a `WKWebView`, with less than
+//! Pages show on X11, in `WebKitGTK`, clipped around popups as on Windows. An
+//! application with a web view needs GTK 3 and `libwebkit2gtk-4.1` to start at
+//! all, and to be built, their development packages. It has been run on Debian 13
+//! under WSL2 on a virtual X server without a window manager, **not on a real
+//! desktop**.
+//!
+//! - On Wayland there is no view: it fails with
+//!   [`WebViewError::Unsupported`] and, for a web address, offers to open it in
+//!   the system's browser. So does the X11 window of a session where GTK will not
+//!   start.
+//! - While no page has the keyboard, the application grabs its keys on its own
+//!   window, so that the pointer resting over a page does not take what is typed
+//!   beside it.
+//! - A message sent from a frame inside a page is dropped.
+//! - A script run by the first page of a second or later view may see it at
+//!   200 by 200 pixels while it loads; its size follows at once.
+//!
+//! # On macOS
+//!
+//! **It has not been run.** On macOS pages show in a `WKWebView`, with less than
 //! on Windows: the view is hidden while it is partly scrolled out of sight or
 //! anything is drawn over it, a page that cannot be loaded is left blank, new
 //! windows do not open and [`data_folder`](WebView::data_folder) does nothing.
-//!
-//! Linux shows no pages yet, on X11 or Wayland: the view fails with
-//! [`WebViewError::Unsupported`] and, for a web address, offers to open it in the
-//! system's browser.
 //!
 //! # Tests
 //!
@@ -115,6 +130,10 @@ use std::rc::Rc;
 
 #[cfg(any(test, target_arch = "wasm32"))]
 mod clip;
+#[cfg(x11)]
+mod linux_keys;
+#[cfg(x11)]
+mod linux_view;
 #[cfg(target_os = "macos")]
 mod mac_view;
 mod page;
@@ -166,11 +185,11 @@ pub struct WebMessage {
 
 /// The version of the installed web engine, or why there is none.
 pub fn runtime_version() -> Result<String, WebViewError> {
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, x11, target_os = "macos"))]
     return wry::webview_version().map_err(|e| WebViewError::Engine(e.to_string()));
     #[cfg(target_arch = "wasm32")]
     return Ok("the browser".to_owned());
-    #[cfg(not(any(windows, target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(not(any(windows, x11, target_os = "macos", target_arch = "wasm32")))]
     Err(WebViewError::Unsupported)
 }
 

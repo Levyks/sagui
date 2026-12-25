@@ -4,11 +4,10 @@
 //! `--two` adds a second page, `--bad` one that cannot be loaded.
 //! What the page reports is printed, one line each.
 
-// The test rig of the Windows engine: it picks between the Windows renderers.
-#[cfg(windows)]
+// The test rig of the Windows and Linux engines.
+#[cfg(any(windows, x11))]
 mod app {
     use sagui::prelude::*;
-    use sagui::winit::RenderBackend;
     use sagui_webview::{web_view, web_view_handle};
 
     const PAGE: &str = r##"<!doctype html><meta charset="utf-8">
@@ -37,17 +36,22 @@ mod app {
     }
 
     pub fn run() {
-        let backend = if flag("--gdi") {
-            RenderBackend::Gdi
-        } else {
-            RenderBackend::Direct2D
-        };
         println!("engine {:?}", sagui_webview::runtime_version());
         let app = App::new()
             .title("sagui web view proof")
             .size(600, 640)
             .always_on_top(flag("--top"));
-        app.run_with_backend(backend, build);
+        #[cfg(windows)]
+        app.run_with_backend(
+            if flag("--gdi") {
+                sagui::winit::RenderBackend::Gdi
+            } else {
+                sagui::winit::RenderBackend::Direct2D
+            },
+            build,
+        );
+        #[cfg(not(windows))]
+        app.run(build);
     }
 
     fn say(line: impl std::fmt::Display) {
@@ -159,6 +163,6 @@ mod app {
 }
 
 fn main() {
-    #[cfg(windows)]
+    #[cfg(any(windows, x11))]
     app::run();
 }

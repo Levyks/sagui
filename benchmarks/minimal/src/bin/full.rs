@@ -25,7 +25,7 @@ impl sagui::core::tree::NativeContent for Content {
 }
 
 fn main() {
-    App::new().run(|| {
+    App::new().touch_screen().run(|| {
         let items = signal(vec![Item {
             id: 1,
             name: "one".into(),
@@ -90,6 +90,12 @@ fn main() {
                 keyed_tabs(items, open, |i| i.id, |i| i.name.clone(), |_| label("page"))
                     .on_reorder(|_| {})
                     .linked(&link, 0),
+                keyed_tabs(items, open, |i| i.id, |i| i.name.clone(), |_| label("page"))
+                    .closable(true),
+                hstack((label("a"), button("b"))).align_controls(),
+                wrap_panel((label("a"), button("b"))).align_controls(),
+                button_group((button("a"), button("b"))),
+                zoomable(button("a").on_click(|| drop(system::open_url("https://example.com")))),
             )),
         ))
     });

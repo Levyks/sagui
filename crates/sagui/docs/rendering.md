@@ -28,6 +28,14 @@ A widget's event handler can read the same name with `Cx::backend_name`.
 | `wgpu` | Supported desktop adapters | Full-frame GPU rendering. For windowless tests, `WgpuRenderer::new_headless` and `readback()` return an offscreen target and tightly packed premultiplied RGBA8 pixels. Readback waits for GPU completion. |
 | `headless` | Windowless | Command recording and semantic queries. Enable `pixels` for software PNG output. |
 
+## The graphics API under wgpu
+
+`wgpu` is asked for one API at a time, since asking about an API loads its drivers: on Windows DirectX 12, then Vulkan; on Linux Vulkan, then OpenGL; on macOS Metal. `WGPU_BACKEND` replaces the order. The instance is made once and kept until the process ends.
+
+OpenGL is not built on Windows: AMD's OpenGL driver (seen with `atio6axx.dll`) can fault when the process exits or hang when a thread ends, in a program using only `wgpu`. Where `WGPU_BACKEND` asks for OpenGL alone there, `wgpu` says so and fails, and an application which chose `wgpu` goes on to the other renderers. Linux keeps OpenGL.
+
+When `wgpu` fails on Windows and the software renderer takes over, it shows after DirectX 12. After Vulkan the window can go on showing the last `wgpu` frame.
+
 ## Submit a frame
 
 The common interface is `sagui::core::render::FrameRenderer`. Supply the complete display list in paint order, including when the damage is small. The extent is physical pixels. Geometry, rectangular clips and damage are logical device-independent pixels. Only the renderer converts to device pixels. The clear color, brushes and source images are straight-alpha sRGBA. Raw software output is premultiplied.
@@ -72,7 +80,7 @@ Custom renderers may implement `FrameRenderer` directly. Low-level recorders and
 
 Install the chosen renderer’s text measurer before the first layout. Software and wgpu share the optional `swash-text` service for resolving regular, bold and monospace faces, measuring and positioning glyphs. If there is no usable font they use a small bitmap fallback. Named families use the portable default face on these backends. Characters that face lacks come from system files, described [below](#characters-the-font-lacks). Native Windows backends use installed families. The software renderer in the browser needs TTF or OTF bytes through `App::font_bytes`. The Canvas renderer uses the browser's fonts; see [the browser guide](wasm.md#fonts).
 
-Portable rendering maps Unicode scalars to glyphs and accumulates advances. Full script shaping and bidirectional layout remain unsupported. Combining marks and emoji sequences can therefore render differently from native text even when editing respects a grapheme boundary. Native text hinting may also change line breaks at fractional scales.
+Portable rendering maps Unicode scalars to glyphs and accumulates advances. Full script shaping and bidirectional layout remain unsupported. Combining marks and some emoji sequences can therefore render differently from native text even when editing respects a grapheme boundary. Native text hinting may also change line breaks at fractional scales.
 
 Italic (`FontSpec::italic`) uses the family's italic face. GDI, Direct2D and the browser slant the upright face themselves when a family has none. Software and wgpu read the italic file that lies beside each system face they load, the first time italic text is drawn or measured. With no such file, which includes `App::font_bytes`, they slant the glyph outlines by 12 degrees and keep the upright advances. A supplied face that is itself italic is not slanted again.
 
@@ -86,15 +94,43 @@ Software and wgpu take a character that the chosen face lacks from a short list 
 | --- | --- | --- | --- |
 | Han, full-width forms | Microsoft YaHei, Microsoft JhengHei, Yu Gothic, Malgun Gothic | PingFang, Hiragino, Apple SD Gothic Neo | Noto Sans CJK |
 | Hangul | Malgun Gothic | Apple SD Gothic Neo | Noto Sans CJK |
-| Emoji and symbols | Segoe UI Symbol, then Segoe UI Emoji | Apple Symbols | Noto Sans Symbols 2, Noto Emoji |
+| Symbols, emoji in one colour | Segoe UI Symbol, then Segoe UI Emoji | Apple Symbols | Noto Sans Symbols 2 or Symbols, Noto Emoji |
+| Colour emoji | Segoe UI Emoji | Apple Color Emoji | Noto Color Emoji |
 | Thai | Leelawadee UI | Thonburi | Noto Sans Thai |
-| Other letters | Segoe UI | San Francisco | DejaVu Sans |
+| Other letters | Segoe UI | San Francisco | DejaVu Sans, Noto Sans |
 
-The macOS and Linux lists have never been run. A file that is missing or cannot be read is skipped.
+The macOS list has never been run. A file that is missing or cannot be read is skipped.
+
+## Linux
+
+The interface font is DejaVu Sans, else Noto Sans, else Liberation Sans, else what `fc-match` names; monospace and bold likewise. The desktop's chosen font is not asked for first.
+
+What was tried: Debian 13 in WSL2, **not a real Linux desktop**. On X11 (a virtual server without a window manager): drawing and fonts at scales 1 and 2, CJK and Thai, menus, popups, dialogs, tooltips, the wheel, dragging tabs, keyboard layouts, dead keys and compose, the clipboard between two programs, files dropped on a window (from a test program), cursor shapes, resizing, a second window, the file dialog through the desktop portal, light and dark through the portal as the setting changes, wgpu on a software Vulkan driver, and no processor use at rest. Web views (`sagui-webview`) on the same X server. On Wayland (WSLg): small windows open and draw; with the gallery's size WSLg's compositor crashed, cause unknown.
+
+Not tried: a custom title bar's moving and maximizing, an input method, a screen reader, any real compositor or window manager. Known to be missing:
+
+- A tray icon needs GTK 3 and libayatana-appindicator (or libappindicator). Without the latter the application runs without an icon and says so. The system reports no clicks and shows no tooltip there, so only the menu works, and a menu meant to be drawn by sagui is the system's own.
+- Text copied from an application is gone once it quits, unless the desktop runs a clipboard manager.
 
 The locale's language tag picks the Han forms: `ja` takes the Japanese face first, `zh-TW`, `zh-HK` and `zh-Hant` the Traditional Chinese one, `ko` the Korean one, and everything else the Simplified Chinese one. A language change at runtime measures and draws the text again. Kana use a Japanese face once one has been read.
 
-The line keeps the height and baseline of the chosen face. Bold and Semibold thicken the borrowed outlines, so no second large file is read. Emoji are drawn in one colour, and joined sequences such as a family appear as their separate members. Joiners, variation selectors and other default-ignorable characters take no room. A character that no file has is drawn as a box.
+The line keeps the height and baseline of the chosen face. Bold and Semibold thicken the borrowed outlines, so no second large file is read. Joiners, variation selectors and other default-ignorable characters take no room. A character that no file has is drawn as a box.
+
+### Emoji
+
+A character which Unicode shows as an emoji by default, such as 😀 or ✅, and a symbol followed by U+FE0F, such as ❤️, is drawn in colour. A text symbol such as ✔ ⚠ ❤ © or a digit keeps the colour of the text, and U+FE0E keeps an emoji plain. Emoji keep their colours in disabled controls, as in browsers; a translucent text colour fades them.
+
+Software and wgpu draw colour from a font of the application's own if it has colour, else from the system's emoji font:
+
+| Kind of colour font | Example | Software and wgpu |
+| --- | --- | --- |
+| Pictures (`CBDT`, `sbix`) | Noto Color Emoji on Debian and Ubuntu | Colour |
+| Flat layers (`COLR` version 0) | Segoe UI Emoji | Colour |
+| Gradient paints (`COLR` version 1) | Noto Color Emoji on Fedora 39 and later | Not drawn: one colour if Noto Emoji is installed, else a box |
+
+Sequences such as flags, skin tones, keycaps and families become one picture where the font joins them with plain ligatures. Where it needs more than that, the parts are shown side by side: Segoe UI Emoji's families, for example. The browser draws emoji itself with `canvas`; the software renderer in the browser has none.
+
+Direct2D draws emoji in colour, except digit keycaps and symbols which the text font has even with U+FE0F, such as ‼️. GDI draws one colour. In italic text emoji stay upright.
 
 `SoftwareRenderer::pinned` never borrows, and neither does the browser. A desktop application with `App::font_bytes` does.
 
@@ -104,7 +140,7 @@ What software and wgpu draw, on Windows:
 | --- | --- | --- |
 | Latin, Greek, Cyrillic | Drawn | Drawn |
 | Chinese, Japanese, Korean | Drawn | Drawn |
-| Emoji | One colour, not joined | One colour, joined |
+| Emoji | Colour, most sequences joined | Direct2D: colour, joined. GDI: one colour, joined |
 | Thai | Drawn without shaping: marks may sit wrong | Drawn |
 | Arabic, Hebrew | Unsupported: letters unjoined and left to right in proportional text, boxes where the face lacks them | Drawn |
 

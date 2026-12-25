@@ -133,7 +133,10 @@ impl ColorField {
             content: popup,
             width: Box::new(|theme, max| panel_width(theme).min(max)),
         };
-        cx.popup(surface).focus(PopupFocus::MoveInside).open();
+        cx.popup(surface)
+            .focus(PopupFocus::MoveInside)
+            .sheet_on_phone()
+            .open();
     }
 }
 

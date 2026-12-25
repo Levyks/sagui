@@ -228,6 +228,10 @@ pub struct FloatingTokens {
     pub row_height: f32,
     /// Corner radius of the fill under a menu row.
     pub row_radius: f32,
+    /// In a narrow window with controls of a size for touch, dialogs and the lists of
+    /// selects and pickers open from the bottom edge. Turn it off with
+    /// `.configure(|t| t.floating.sheets = false)`.
+    pub sheets: bool,
 }
 
 /// Accent colour of a theme. `Indigo` and `Blue` are tuned by hand; the others
@@ -449,6 +453,7 @@ impl Theme {
                 padding: 4.0,
                 row_height: 28.0,
                 row_radius: check_radius,
+                sheets: true,
             },
             motion: MotionTokens {
                 fade: Duration::from_millis(100),

@@ -13,6 +13,7 @@ import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.accessibility.AccessibilityManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
@@ -38,7 +39,8 @@ public final class SaguiView extends View {
 
     private final Painter painter = new Painter();
     private final InputMethodManager keyboards;
-    private final float scale;
+    private final DeadKeys accents = new DeadKeys(KeyCharacterMap::getDeadChar);
+    private float scale;
     private final Runnable timer = this::sync;
     private Listener listener;
     private Magnifier magnifier;
@@ -54,9 +56,50 @@ public final class SaguiView extends View {
         if (Build.VERSION.SDK_INT >= 26) setDefaultFocusHighlightEnabled(false);
         keyboards = (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
         scale = context.getResources().getDisplayMetrics().density;
+        attach();
+    }
+
+    private void attach() {
         boolean still = Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled();
-        Configuration config = context.getResources().getConfiguration();
+        Configuration config = getResources().getConfiguration();
         Sagui.attach(this, isDark(config), still, config.fontScale);
+    }
+
+    /** Takes the application back from a newer view, once this one is seen again. */
+    private void claim() {
+        if (Sagui.shows(this)) return;
+        attach();
+        told = false;
+        sync();
+        invalidate();
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        claim();
+    }
+
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if (visibility == VISIBLE) claim();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) claim();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        removeCallbacks(timer);
+        if (Build.VERSION.SDK_INT >= 28 && magnifier != null) {
+            magnifier.dismiss();
+            magnifier = null;
+        }
+        super.onDetachedFromWindow();
     }
 
     public void setListener(Listener listener) {
@@ -79,13 +122,16 @@ public final class SaguiView extends View {
     @Override
     protected void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
+        // The display's size can be changed in the system's settings.
+        scale = getResources().getDisplayMetrics().density;
         Sagui.setLook(isDark(config), config.fontScale);
+        invalidate();
         sync();
     }
 
     @Override
     protected void onDraw(Canvas canvas) {
-        if (getWidth() == 0 || getHeight() == 0) return;
+        if (getWidth() == 0 || getHeight() == 0 || !Sagui.shows(this)) return;
         ByteBuffer commands = Sagui.frame(System.nanoTime(), getWidth(), getHeight(), scale);
         if (commands == null) return;
         canvas.drawColor(Sagui.clearColor());
@@ -96,7 +142,7 @@ public final class SaguiView extends View {
     /** Does what the application wants after an event, a frame or a timer. */
     void sync() {
         // Talking to the keyboard can bring us here again.
-        if (syncing) return;
+        if (syncing || !Sagui.shows(this)) return;
         syncing = true;
         long before = state;
         state = Sagui.state(System.nanoTime());
@@ -111,7 +157,8 @@ public final class SaguiView extends View {
 
         boolean typing = (state & Sagui.TYPING) != 0;
         if ((changed >> 16 & 0xff) != 0 || (changed & (Sagui.TYPING | Sagui.MIRRORED | 0xff00)) != 0) {
-            if (keyboard != null || typing) keyboards.restartInput(this);
+            accents.forget();
+            if (keyboard != null || typing) restartKeyboard();
             if (!typing) {
                 keyboard = null;
                 keyboards.hideSoftInputFromWindow(getWindowToken(), 0);
@@ -135,6 +182,13 @@ public final class SaguiView extends View {
             told = true;
             if ((state & Sagui.CLOSE) != 0) listener.onClose();
         }
+    }
+
+    /** Starts the keyboard over. The connection it has now is done with. */
+    void restartKeyboard() {
+        // Marked first: restartInput finishes it, on whatever has the focus now.
+        if (keyboard != null) keyboard.dead = true;
+        keyboards.restartInput(this);
     }
 
     private void vibrate(int kind) {
@@ -182,6 +236,7 @@ public final class SaguiView extends View {
         }
         Keyboard.describe(info, state);
         Keyboard old = keyboard;
+        if (old != null) old.dead = true;
         keyboard = new Keyboard(this, keyboards, (state & Sagui.MIRRORED) != 0, old);
         keyboard.begin(info);
         return keyboard;
@@ -189,6 +244,10 @@ public final class SaguiView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            accents.forget();
+            if (keyboard != null) keyboard.settle();
+        }
         if (event.isFromSource(InputDevice.SOURCE_MOUSE)) return mouse(event);
         int phase;
         switch (event.getActionMasked()) {
@@ -274,8 +333,15 @@ public final class SaguiView extends View {
     }
 
     @Override
-    public boolean onHoverEvent(MotionEvent event) {
-        return event.isFromSource(InputDevice.SOURCE_MOUSE) ? mouse(event) : super.onHoverEvent(event);
+    public boolean dispatchHoverEvent(MotionEvent event) {
+        if (!event.isFromSource(InputDevice.SOURCE_MOUSE)) return super.dispatchHoverEvent(event);
+        // AccessKit's hover listener answers for the mouse too, so that onHoverEvent
+        // never comes, and builds the accessibility tree at the first move. Only a
+        // screen reader needs it to hear of the mouse.
+        AccessibilityManager readers =
+                (AccessibilityManager) getContext().getSystemService(Context.ACCESSIBILITY_SERVICE);
+        if (readers.isTouchExplorationEnabled()) super.dispatchHoverEvent(event);
+        return mouse(event);
     }
 
     @Override
@@ -285,17 +351,43 @@ public final class SaguiView extends View {
 
     @Override
     public boolean onKeyDown(int key, KeyEvent event) {
-        int code = Keyboard.code(event);
-        if (code < 0 || event.isSystem() && key != KeyEvent.KEYCODE_MENU) return super.onKeyDown(key, event);
+        // Keys of their own for these, on some keyboards.
+        int letter = key == KeyEvent.KEYCODE_CUT ? 'x' : key == KeyEvent.KEYCODE_COPY ? 'c'
+                : key == KeyEvent.KEYCODE_PASTE ? 'v' : 0;
+        if (letter != 0) {
+            Sagui.key(1000 + letter, 2, true);
+            Sagui.key(1000 + letter, 2, false);
+            sync();
+            return true;
+        }
         int modifiers = Keyboard.modifiers(event.getMetaState());
-        Sagui.key(code, modifiers, true);
         int typed = event.getUnicodeChar();
         boolean command = (modifiers & ~1) != 0 && !event.isAltPressed();
-        if (typed >= ' ' && (typed & KeyCharacterMap.COMBINING_ACCENT) == 0 && !command) {
-            Sagui.type(new String(Character.toChars(typed)));
+        boolean dead = (typed & KeyCharacterMap.COMBINING_ACCENT) != 0;
+        if (dead && !command && (state & Sagui.TYPING) != 0) {
+            type(accents.dead(typed & KeyCharacterMap.COMBINING_ACCENT_MASK));
+            sync();
+            return true;
+        }
+        // Takes back an accent that waits, and nothing else.
+        if (accents.waiting() && key == KeyEvent.KEYCODE_DEL) {
+            accents.forget();
+            return true;
+        }
+        int code = Keyboard.code(event);
+        if (code < 0 || event.isSystem() && key != KeyEvent.KEYCODE_MENU) return super.onKeyDown(key, event);
+        Sagui.key(code, modifiers, true);
+        if (typed >= ' ' && !dead && !command) {
+            type(accents.typed(typed));
+        } else if (!KeyEvent.isModifierKey(key)) {
+            accents.forget();
         }
         sync();
         return true;
+    }
+
+    private static void type(String text) {
+        if (!text.isEmpty()) Sagui.type(text);
     }
 
     @Override
@@ -312,7 +404,7 @@ public final class SaguiView extends View {
     public boolean onKeyMultiple(int key, int count, KeyEvent event) {
         String text = event.getCharacters();
         if (TextUtils.isEmpty(text)) return super.onKeyMultiple(key, count, event);
-        Sagui.type(text);
+        Sagui.type(Sagui.whole(text));
         sync();
         return true;
     }

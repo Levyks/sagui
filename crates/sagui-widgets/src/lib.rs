@@ -367,11 +367,13 @@ pub mod misc;
 pub mod multiline_textbox;
 pub mod nav_view;
 pub mod numeric;
+mod page_stack;
 pub mod password;
 pub mod popup;
 pub mod progress;
 pub mod progress_ring;
 pub mod radio;
+mod refresh;
 pub mod responsive;
 pub mod rich_text;
 pub mod scroll;
@@ -382,6 +384,7 @@ pub mod slider;
 pub mod split_button;
 pub mod splitter;
 pub mod stack;
+mod swipe;
 pub mod syntax;
 pub mod table;
 pub mod tabs;
@@ -397,6 +400,7 @@ pub mod toggle_button;
 pub mod toolbar;
 pub mod tooltip;
 pub mod tree;
+mod zoom;
 pub use tree::{CheckBehavior, CheckSet, CheckState, Tree, TreeLoad, TreeRow, tree};
 pub mod uniform_grid;
 pub mod viewbox;
@@ -422,7 +426,7 @@ pub use daterange::{DateRangePicker, date_range_picker};
 pub use decorators::{ControlTemplate, ShadowDecorator, shadow_decorator};
 #[cfg(feature = "devtools")]
 pub use devtools::{DevToolsOverlay, dev_tools_overlay};
-pub use dialog::{Dialog, dialog};
+pub use dialog::{Dialog, bottom_sheet, dialog};
 pub use dialog::{DialogButtons, dialog_buttons};
 pub use dock::{DockExt, DockItem, DockPanel, dock_panel};
 pub use drag::{DropEdge, drop_edge, paint_drop_mark};
@@ -455,12 +459,14 @@ pub use nav_view::{
     NavItem, NavigationView, PaneDisplayMode, nav_factory_item, nav_item, navigation_view,
 };
 pub use numeric::{NumberValue, NumericUpDown, numeric_up_down};
+pub use page_stack::{PageStack, Pages, page_stack};
 pub use palette::{CommandPalette, command_palette};
 pub use password::{PasswordBox, password_box};
 pub use popup::{Popup, PopupPlacement, popup};
 pub use progress::{ProgressBar, progress_bar};
 pub use radio::{IntoOptions, RadioGroup, radio_group};
 pub use radio::{RadioButton, radio_button};
+pub use refresh::{PullToRefresh, pull_to_refresh};
 pub use reorder::Reorder;
 pub use responsive::{Breakpoints, Responsive, breakpoints, responsive};
 pub use rich_text::{
@@ -475,10 +481,13 @@ pub use slider::{Slider, slider};
 pub use split_button::{DropDownButton, SplitButton, drop_down_button, split_button};
 pub use splitter::{Splitter, hsplitter, hsplitter_lengths, vsplitter, vsplitter_lengths};
 pub use stack::{Orientation, StackPanel, hstack, layers, spacer, vstack};
+pub use swipe::{SwipeAction, SwipeActions, swipe_action, swipe_actions};
 pub use syntax::{Language, LineState, Token, TokenKind, token_color};
 pub use table::{CellEditor, Column, Table, TableSelection, TableState, table, table_state};
 pub use tabs::{TabControl, TabItem, TabPlacement, tab_control, tab_factory_item, tab_item};
 pub use tabs::{TabDrag, TabLink, TabMove, tab_link};
+#[doc(hidden)]
+pub use text_edit::use_text_tools;
 pub use textbox::{TextBox, text_box};
 pub use timeinput::{TimeInput, time_input};
 pub use toast::{ToastId, ToastPlacement, ToastRef, Toasts, toasts};
@@ -491,6 +500,7 @@ pub use uniform_grid::{UniformGrid, uniform_grid};
 pub use viewbox::{Stretch, StretchDirection, Viewbox, viewbox};
 pub use window_drag::{WindowDragArea, window_drag_area};
 pub use wrap::{WrapPanel, wrap_panel};
+pub use zoom::{Zoomable, zoomable};
 
 /// The text matching of the built-in searches, for filters of your own.
 pub mod search {

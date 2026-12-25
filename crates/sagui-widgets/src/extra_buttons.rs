@@ -363,6 +363,9 @@ impl<C: ViewTuple> View for ButtonGroup<C> {
         let id = {
             let (children, outlined, buttons) =
                 crate::button::joined(|| self.children.build_all(tree));
+            for slot in &buttons {
+                crate::button::cuts_its_name(slot);
+            }
             let waker = signal(0_u64);
             tree.insert_widget(
                 ButtonGroupWidget {

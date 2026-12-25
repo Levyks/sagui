@@ -66,12 +66,19 @@ impl PlatformHost for AndroidHost {
     }
 }
 
-/// Calls into Java, from any thread. An exception there is a bug here, so it is
-/// logged and answered with `None`.
 fn java<R>(
     call: impl FnOnce(&mut Env<'_>, &JClass<'static>) -> jni::errors::Result<R>,
 ) -> Option<R> {
-    let class = JAVA.get()?;
+    call_on(JAVA.get(), call)
+}
+
+/// Calls into Java, from any thread. An exception there is logged and answered
+/// with `None`.
+pub(crate) fn call_on<R>(
+    class: Option<&Global<JClass<'static>>>,
+    call: impl FnOnce(&mut Env<'_>, &JClass<'static>) -> jni::errors::Result<R>,
+) -> Option<R> {
+    let class = class?;
     let result = JavaVM::singleton().and_then(|vm| {
         vm.attach_current_thread(|env| {
             let result = call(env, class);
@@ -131,10 +138,7 @@ impl Fonts for SystemFonts {
             FontWeight::Normal => 400,
             FontWeight::Semibold => 600,
             FontWeight::Bold => 700,
-            _ => {
-                debug_assert!(false, "a new FontWeight is not handled here");
-                400
-            }
+            _ => 400,
         };
         java(|env, class| {
             let family = env.new_string(family)?;
@@ -210,7 +214,7 @@ fn with<R: Default>(f: impl FnOnce(&mut Host) -> R) -> R {
 }
 
 /// The body of a native method. A panic becomes a Java exception with its message.
-fn enter<'a, R: Default>(
+pub(crate) fn enter<'a, R: Default>(
     mut env: EnvUnowned<'a>,
     f: impl FnOnce(&mut Env<'a>) -> jni::errors::Result<R>,
 ) -> R {
@@ -226,6 +230,7 @@ fn create(dark: bool, reduced_motion: bool, text_scale: f32) {
     std::panic::set_hook(Box::new(|info| log(6, &info.to_string())));
     // SAFETY: the application defines it with `android_main!`, whose signature this is.
     unsafe { sagui_android_main() };
+    crate::host::carry_on();
     let Some((config, build)) = STARTED.take() else {
         panic!("the function given to android_main! did not run an App");
     };
@@ -250,6 +255,8 @@ fn create(dark: bool, reduced_motion: bool, text_scale: f32) {
         reduced_motion,
         text_scale,
     };
+    // Before the tree is built, so that views can use the system while mounting.
+    crate::system::install(system.dispatcher.clone());
     #[cfg(not(all(feature = "inspect", debug_assertions)))]
     let host = Host::new(config, build, system);
     #[cfg(all(feature = "inspect", debug_assertions))]
@@ -283,6 +290,7 @@ extern "system" fn Java_dev_sagui_android_Sagui_start<'a>(
         if JAVA.get().is_none() {
             let _ = JAVA.set(env.new_global_ref(&class)?);
         }
+        crate::system::find(env)?;
         if HOST.with_borrow(Option::is_none) {
             create(dark, reduced_motion, text_scale);
         }

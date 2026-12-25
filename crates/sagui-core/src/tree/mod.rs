@@ -10,13 +10,14 @@ pub mod inspect;
 mod layout;
 mod native;
 mod overlay;
-mod press;
-pub(crate) use press::Press;
 mod paint;
+mod press;
 mod tooltip;
 pub(crate) use drag::DragProps;
 pub use drag::DragSource;
-pub use finger::{Haptic, Overscroll};
+#[doc(hidden)]
+pub use finger::CapturedPan;
+pub use finger::{Haptic, OnBack, Overscroll, TouchInfo};
 pub use native::{
     NativeContent, NativeCover, NativeEvents, NativeFocus, NativeHole, NativePlacement, NativeSlot,
     NativeStatus, NativeView, native_view,
@@ -117,7 +118,7 @@ pub enum PendingAction {
     /// [`Cx::haptic`].
     Haptic(Haptic),
     /// [`Cx::capture_pan`].
-    CapturePan,
+    CapturePan(&'static CapturedPan),
 }
 
 /// Context passed into widget `event` and user event callbacks.
@@ -907,18 +908,9 @@ pub trait Widget: 'static {
         None
     }
 
-    /// The caret at the start and at the end of the selection, in window coordinates,
-    /// both the same when nothing is selected, and `None` for one scrolled out of view.
-    /// Answering it means handling [`Event::MoveSelection`] and [`Event::TextTools`]:
-    /// a finger gets handles to change the selection with.
-    fn selection_ends(&self, _bounds: Rect) -> Option<[Option<Rect>; 2]> {
-        None
-    }
-
-    /// The part of the window whose content this widget scrolls, and whether there is
-    /// more than fits, sideways and downwards.
-    fn scroll_viewport(&self, _bounds: Rect) -> Option<(Rect, bool, bool)> {
-        None
+    /// What a finger can do in this widget besides pressing and panning.
+    fn touch_info(&self, _bounds: Rect) -> TouchInfo {
+        TouchInfo::default()
     }
 
     /// Advances any widget-local animations to `now`.
@@ -1028,6 +1020,10 @@ struct Node {
     source: Option<&'static std::panic::Location<'static>>,
 }
 
+/// The size of text the user wants, and how to get it: only a host that asks for it
+/// links that.
+type ScaleText = (fn(Theme, f32) -> Theme, f32);
+
 /// [`UiTree::mark_layout_dirty`], as handed over by what needs it.
 type Relayout = fn(&mut UiTree, NodeId);
 
@@ -1076,7 +1072,7 @@ pub struct UiTree {
     /// The last button pressed, until it is released.
     press: Option<press::Press>,
     /// The press before, and the click it counted as.
-    last_click: Option<(press::Press, u8)>,
+    last_click: Option<(NodeId, Option<NodeId>, u8)>,
     /// Where the pointer was last seen.
     pointer: Point,
     /// The last [`Event::PointerMove`] was where the pointer already was.
@@ -1090,7 +1086,7 @@ pub struct UiTree {
     /// [`TreeLayoutCx::measure_in_line`].
     in_line: bool,
     /// Where a finger rests and since when its long press is due.
-    long_press: Option<(press::Press, Option<web_time::Duration>)>,
+    long_press: Option<(Point, Option<web_time::Duration>)>,
     /// The node files hovering over the window would go to.
     file_target: Option<NodeId>,
     /// Set once something asks for drag and drop.
@@ -1128,7 +1124,7 @@ pub struct UiTree {
     theme_base: ThemeSource,
     theme_mode: Option<ReactiveProp<ThemeMode>>,
     /// How large the user wants text, see `set_text_scale`.
-    text_scale: f32,
+    text_scale: Option<ScaleText>,
     /// What `theme_source` last gave.
     source_theme: Theme,
     /// The system's appearance, `None` where the host was not told, and the
@@ -1185,6 +1181,7 @@ impl UiTree {
         tree.today = self.today.clone();
         tree.system_dark = self.system_dark;
         tree.system_scope = self.system_scope.clone();
+        self.finger.share(&mut tree.finger);
         tree
     }
 
@@ -1322,7 +1319,7 @@ impl UiTree {
             theme_source: None,
             theme_base: ThemeSource::Fixed(Theme::sagui()),
             theme_mode: None,
-            text_scale: 1.0,
+            text_scale: None,
             source_theme: Theme::sagui(),
             system_dark,
             system_scope: Some(std::rc::Rc::new(system_scope)),
@@ -1428,8 +1425,8 @@ impl UiTree {
     /// The size of text the user chose in the system, 1 being the usual one. The theme
     /// follows it; a size given to a single view does not.
     pub fn set_text_scale(&mut self, scale: f32) {
-        if self.text_scale != scale {
-            self.text_scale = scale;
+        if self.text_scale.map_or(1.0, |(_, scale)| scale) != scale {
+            self.text_scale = Some((Theme::scale_text, scale));
             self.compose_theme();
         }
     }
@@ -1451,7 +1448,10 @@ impl UiTree {
                 },
                 other => other.resolve(chosen.unwrap_or_default(), system.get()),
             };
-            theme.scale_text(scale)
+            match scale {
+                Some((scale_text, factor)) => scale_text(theme, factor),
+                None => theme,
+            }
         };
         self.apply_theme_source(ReactiveProp::Dynamic(std::rc::Rc::new(compose)));
     }

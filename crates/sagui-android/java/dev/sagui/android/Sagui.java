@@ -56,11 +56,17 @@ final class Sagui {
 
     static void attach(SaguiView shown, boolean dark, boolean reducedMotion, float textScale) {
         view = new WeakReference<>(shown);
+        Services.attach(shown.getContext());
         int format = start(shown, dark, reducedMotion, textScale);
         if (format != FORMAT) {
             throw new IllegalStateException("The Rust and Java halves of sagui-android are of "
                     + "different versions (" + format + " and " + FORMAT + "). Rebuild both.");
         }
+    }
+
+    /** Whether this is the view that shows the application now. */
+    static boolean shows(SaguiView shown) {
+        return view.get() == shown;
     }
 
     static native int start(SaguiView view, boolean dark, boolean reducedMotion, float textScale);
@@ -99,6 +105,27 @@ final class Sagui {
 
     static native void replace(int start, int end, String text, int anchor, int caret,
             int composingStart, int composingEnd);
+
+    /**
+     * {@code text} with every half of a character replaced. A keyboard or another
+     * application may send one, and Rust has no such text: the places of what follows
+     * would shift.
+     */
+    static String whole(String text) {
+        StringBuilder fixed = null;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (!Character.isSurrogate(c)) continue;
+            if (Character.isHighSurrogate(c) && i + 1 < text.length()
+                    && Character.isLowSurrogate(text.charAt(i + 1))) {
+                i++;
+                continue;
+            }
+            if (fixed == null) fixed = new StringBuilder(text);
+            fixed.setCharAt(i, '\uFFFD');
+        }
+        return fixed == null ? text : fixed.toString();
+    }
 
     // Called from Rust. All but `wake` on the UI thread.
 
@@ -148,8 +175,14 @@ final class Sagui {
         ClipboardManager manager = clipboardManager();
         ClipData clip = manager == null ? null : manager.getPrimaryClip();
         if (clip == null || clip.getItemCount() == 0) return null;
-        CharSequence text = clip.getItemAt(0).coerceToText(view.get().getContext());
-        return text == null ? null : text.toString();
+        // Not coerceToText: that opens an address another application put there, and
+        // waits for that application here on the UI thread.
+        ClipData.Item item = clip.getItemAt(0);
+        CharSequence text = item.getText();
+        if (text == null && item.getHtmlText() != null) {
+            text = android.text.Html.fromHtml(item.getHtmlText(), android.text.Html.FROM_HTML_MODE_LEGACY);
+        }
+        return text == null ? null : whole(text.toString());
     }
 
     private static void setClipboard(String text) {

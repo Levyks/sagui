@@ -128,8 +128,9 @@ cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo --examp
 wasm-bindgen --target web --no-typescript --out-dir target/web-tools/fields target/wasm32-unknown-unknown/release/examples/web_fields.wasm
 Copy-Item crates/sagui-wasm-demo/examples/web_fields.html target/web-tools/fields/index.html
 node scripts/ime-smoke.mjs
+node scripts/touch-smoke.mjs
 ```
 
-It replays what Gboard sends on Android, and checks that the page keeps the wheel, the finger (Chrome only) and the shortcuts the application does not use.
+It replays what Gboard sends on Android, and checks that the page keeps the wheel, the finger (Chrome only) and the shortcuts the application does not use. The second one, for Chrome only, holds a word with a finger and drags a handle of the selection.
 
 Both renderers pass both checks in Chrome 159 and Firefox 162 on Windows. Safari has not been tried.

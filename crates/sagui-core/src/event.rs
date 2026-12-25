@@ -237,7 +237,8 @@ pub enum Event {
     },
     /// The finger of a pan that this widget captured
     /// ([`Cx::capture_pan`](crate::tree::Cx::capture_pan)) lifted, moving at this many
-    /// DIPs per second.
+    /// DIPs per second. A gesture that is given up ends with
+    /// [`PointerCancel`](Self::PointerCancel) instead, and should do nothing.
     PanEnd {
         velocity_x: f64,
         velocity_y: f64,
@@ -253,7 +254,7 @@ pub enum Event {
     },
     /// A finger moves the handle at the start or the `end` of the selection to `pos`.
     /// Sent to a widget that answers
-    /// [`Widget::selection_ends`](crate::tree::Widget::selection_ends).
+    /// [`TouchInfo::selection`](crate::tree::TouchInfo).
     MoveSelection {
         end: bool,
         pos: Point,

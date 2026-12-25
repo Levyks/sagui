@@ -745,7 +745,10 @@ impl Widget for Card {
                 Propagation::Continue
             }
             // A press on the card must not reach what is behind it.
-            Event::PointerDown { .. } => Propagation::Stop,
+            Event::PointerDown {
+                button: MouseButton::Left,
+                ..
+            } => Propagation::Stop,
             _ => Propagation::Continue,
         }
     }

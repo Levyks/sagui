@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 140/150 tasks. 0.4.1: 16/16, 0.5.0: 124/134 |
-| Next action | M26, M27, M28, then E04, E07, E08 |
-| Last verified task | M25 |
+| Progress | 138/151 tasks. 0.4.1: 16/16, 0.5.0: 122/135 |
+| Next action | M26, M29 to M32, then E04, E07, E08 |
+| Last verified task | M28 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -72,6 +72,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24, 09a5e1c | M03 | tried by the author in a real window on Windows: outline while hovering, one file and two files at once with their names | macOS and X11 report no pointer position, never run |
 | 2026-12-24, 2e1b782 | M19 M21 M22 B02 E05 | full check with 2,096 tests; phone typing and scrolling tried by the author on Android; Direct2D failing in a real window moves to GDI and software; comparison in docs/benchmarks.md and docs/binary-size.md | iPhone and Safari never tried; wgpu driver hang and binary size of the last merges being worked on |
 | 2026-12-24, 938db5d | M23 M24 M25 | full check with 2,151 tests; random tests for presses, layout and line breaks; pictures looked at | press tracking and the permissions example are being made smaller |
+| 2026-12-24, d9e75b3 | M27 M28 | package holds README, LICENSE and 18 guides, link check over 23 files and 19 docs.rs pages; fresh project with default features opens a Direct2D window and draws in the browser; default counter 3.3 to 1.7 MB | docs.rs for Linux with all features not built yet |
 
 ## Decisions already made
 
@@ -198,7 +199,7 @@ What each widget lacks, and whether an application could add it with today's pub
 ### Baselines and size budget
 
 - [x] **B01** Capture the gallery, form, data table and permissions examples in light and dark, at 100% and 125%, on software and GDI. These are the "before" pictures.
-- [x] **B02** Record sizes for the minimal GDI counter (1,008,128 bytes in 0.4.0), the permissions example and the license generator. Record clean and incremental build times.
+- [x] **B02** Record sizes for the minimal GDI counter (1,008,128 bytes in 0.4.0), the permissions example and the license generator. Record clean and incremental build times. The license generator is a private application, so its size is measured but not written here (2026-12-24).
 - [x] **B03** Add a size check to CI with a limit per example. **The author wants size kept in mind and optimised, but 1 MiB is a guide, not a hard limit: a feature that is worth it may cross it.** The CI limits catch accidental growth and are raised on purpose, with a reason in the log. An app that does not use `select` search, icons or remote loading must not pay for them.
 - [x] **B04** Study the GDI path fallback, about 106 KiB. Icons, ticks and tree lines need paths, so test whether a smaller routine for short strokes can replace it in apps that use nothing else.
 
@@ -209,7 +210,7 @@ What each widget lacks, and whether an application could add it with today's pub
 - [x] **N03** Ship `Theme::sagui()` as the default and `Theme::windows()`, both in light and dark, with `.accent(…)`, `.radius(…)` and `.density(…)`. Changing the accent must recompute its text, selection and pill colours and keep them readable.
 - [x] **N04** Follow the system light/dark setting by default, with a clear way to force one. Following the Windows accent colour is optional.
 - [x] **N05** Make every widget read corners, heights, gaps and text sizes from the theme. In 0.4.0 only the button reads `radius`, nothing reads `spacing`, and 71 corner sizes are written in the code. Finish with a test that sets extreme values and finds no widget ignoring them.
-- [x] **N06** Give each widget its own small set of overridable tokens, for example `theme.button.radius`. A `.style(…)` closure receives the finished default style, so an app can change one value.
+- [ ] **N06** Give each widget its own small set of overridable tokens, for example `theme.button.radius`. A `.style(…)` closure receives the finished default style, so an app can change one value. Reopened: only buttons have `.style(…)`, and sliders, tabs, progress, scroll bars, splitters and badges have no tokens.
 - [x] **N07** Add text presets for title, heading, label, description, caption and code, plus `.danger()`, `.warning()` and `.success()` that follow the theme. Give text blocks `.padding(…)`, which they lack.
 - [x] **N08** Test contrast for both themes, both modes, every built-in accent and a range of custom accents: 4.5:1 for text and 3:1 for control outlines, including on selected rows.
 - [x] **N09** Measure the cost of passing the larger theme to paint calls. Share it instead of copying it if that matters.
@@ -306,7 +307,7 @@ select_remote(|c: &Customer| c.id, |query, reply| {
 - [x] **I07** Make the calendar work with the keyboard: arrows, Page Up and Down, Home, End, Enter and Escape. It has no key handling today.
 - [x] **I08** Make `date_picker` accept a binding, an empty value, limits and disabled dates. Let the user type a date in the locale's format. Join forms.
 - [x] **I09** Add date ranges and a time input. Keep the date type free of dependencies, with an optional conversion for a common date crate.
-- [x] **I10** Make every value control accept `Bind`, `.on_change`, label, hint and error, and join forms: radio, switch, toggle button, segmented, slider and color picker.
+- [ ] **I10** Make every value control accept `Bind`, `.on_change`, label, hint and error, and join forms: radio, switch, toggle button, segmented, slider and color picker. Reopened: a single `radio_button` has none of this and no document says so.
 - [x] **I11** Add a typed `radio_group` and typed segments, built from items like `select`. Arrow keys move the choice and Tab enters the group once.
 - [x] **I12** Add a slider with two handles, and value labels.
 - [x] **I13** Open the form contract so custom controls can join a form with public API only. Let a form find controls that are mounted later.
@@ -375,7 +376,7 @@ table(orders, |o| o.id)
 - [x] **M09** Add an example that looks like a real product: remote table, filters, details, dialogs, saved layout. Test it without a window.
 - [x] **M10** Add a general native view slot to the core: a widget that reserves a rectangle and reports its position, visible area, visibility and focus to the platform host, following layout, scrolling, DPI, hidden tabs, closed sections, resize and removal. Apps without one pay next to nothing. Asked for by the author on 2026-12-24.
 - [x] **M11** Add an optional `sagui-webview` crate with `web_view(url)`, `.on_navigate` and `.on_message`, on the system engine and never a shipped one: Windows, macOS and the web build; on Linux it offers to open the page in the system's browser. (Changed on 2026-12-24: showing pages on Linux X11 needs GTK running inside the window's event loop and cannot be tried on the author's machine. The author wants nothing deferred, so this moved to M26.) Overlapping popups stay usable, Tab goes in and out, and tests run without an engine. Start with a proof in a real Windows window on GDI and Direct2D and stop if it does not feel right. Say what was only compiled.
-- [x] **M12** Add a Canvas 2D renderer for the browser build behind its own feature: the browser draws shapes, curves, gradients and text, with text measured in the same font. The software renderer stays as fallback and for pixel tests. Report download size and frame times against it, and which browsers were not tried. Asked for by the author on 2026-12-24.
+- [ ] **M12** Add a Canvas 2D renderer for the browser build behind its own feature: the browser draws shapes, curves, gradients and text, with text measured in the same font. The software renderer stays as fallback and for pixel tests. Report download size and frame times against it, and which browsers were not tried. Asked for by the author on 2026-12-24. Reopened: frame times against the software renderer are missing.
 - [x] **M13** Bring ordinary pages in GDI and Direct2D back to the drawing cost of 0.4.1. Icons, arrows and tree lines became paths in 0.5 and are rasterized on the CPU every frame: up to 17 ms more per frame for a tree with lines at 4K. Found by measurement on 2026-12-24.
 - [x] **M14** Improve `MultiLineTextBox` (added by the author): right columns for tabs, CJK and emoji in code mode; undo that stores changes instead of copies of the text; work per edit in proportion to the edit; a handle to read and set the selection, insert, scroll to a line and make undoable changes; Redo in the menu. It stays a form field on a plain `String`.
 - [x] **M15** Italic text (added by the author), in every renderer and text measurer, the browser included.
@@ -390,18 +391,19 @@ table(orders, |o| o.id)
 - [x] **M24** Scroll views leave room for their bar, a documented (or one step) way to centre a page of limited width, and names people look for: `memo(..)` is added.
 - [x] **M25** Break long words after `/`, `-`, `.` and the like before splitting them at a letter, and Chinese, Japanese and Korean between characters.
 - [ ] **M26** Leftovers taken back in, since the author wants nothing deferred: a middle click and the selected tab in the overflow menu of tabs, less code for each new row type in the engine, table, list and select, and Linux: run sagui there, and show web pages on X11.
-- [ ] **M27** Ship the documentation with the crate (asked for by the author on 2026-12-24): today the package has no README and no guides. Plan: a `README.md` in `crates/sagui` that is also the front page of the repository; the guides move to `crates/sagui/docs` and appear on docs.rs as a `guide` module from the same files; links that work on GitHub, in the package and on docs.rs; fragments marked so that they are not doctests while the compiled examples stay tested; the web catalog, 0.4 migration and benchmark notes stay outside; a README line for every other published crate; a CI check of the package contents. Done last, since every other task edits these files.
-- [ ] **M28** `cargo add sagui` gives the best setup for each platform without choosing features (asked for by the author on 2026-12-24): Direct2D falling back to GDI on Windows, Canvas 2D in the browser, software on Linux and macOS, through one default feature resolved by target. Software and every other renderer stay selectable, a default Windows or browser build neither links nor compiles what it does not use, and README and guides start from `cargo add sagui`.
+- [x] **M27** Ship the documentation with the crate (asked for by the author on 2026-12-24): today the package has no README and no guides. Plan: a `README.md` in `crates/sagui` that is also the front page of the repository; the guides move to `crates/sagui/docs` and appear on docs.rs as a `guide` module from the same files; links that work on GitHub, in the package and on docs.rs; fragments marked so that they are not doctests while the compiled examples stay tested; the web catalog, 0.4 migration and benchmark notes stay outside; a README line for every other published crate; a CI check of the package contents. Done last, since every other task edits these files.
+- [x] **M28** `cargo add sagui` gives the best setup for each platform without choosing features (asked for by the author on 2026-12-24): Direct2D falling back to GDI on Windows, Canvas 2D in the browser, software on Linux and macOS, through one default feature resolved by target. Software and every other renderer stay selectable, a default Windows or browser build neither links nor compiles what it does not use, and README and guides start from `cargo add sagui`.
 - [ ] **M29** Android (the author wants it in 0.5.0, 2026-12-24; built in another session on `wip/android`): the system's own Canvas in a view, text input, accessibility and a Gradle template; Android becomes the `native` renderer of its target. Say what was tried on which phone and what is missing.
 - [ ] **M30** The inspector (the author wants it in 0.5.0; built in another session on `wip/inspector`): `sagui-inspect` as a window, a command line and an MCP server for running applications. An application without the `inspect` feature carries none of it, and the connection is safe by default.
 - [ ] **M31** The documentation site (the author wants it in 0.5.0; built in another session on `wip/w-site`) replaces the web catalog, updated to the final state of everything else. Publishing it needs the author's yes.
-- [ ] **M32** The best experience on touch screens (the author: "all of it, I want it to be the best possible experience", 2026-12-24; built in the Android session, in pieces): selecting text by touch with handles and a Cut, Copy, Paste bar, the user's font size; a page stack tied to Back, a bottom bar and a side pane that becomes one; sheets that dialogs and dropdowns use on small screens, pull to refresh, swipe actions; vibration, stretch at the end of a scroll, pinch to zoom; links, sharing, files and photos, permissions, notifications. In core and widgets for every touch screen, and not linked where unused. iOS needs a Mac: open.
+- [ ] **M32** The best experience on touch screens (the author: "all of it, I want it to be the best possible experience", 2026-12-24; built in the Android session, in pieces): selecting text by touch with handles and a Cut, Copy, Paste bar, the user's font size; a page stack tied to Back, a bottom bar and a side pane that becomes one; sheets that dialogs and dropdowns use on small screens, pull to refresh, swipe actions; vibration, stretch at the end of a scroll, pinch to zoom; links, sharing, files and photos, permissions, notifications. In core and widgets for every touch screen, and not linked where unused. iOS is not part of 0.5.0 (the author, 2026-12-24).
+- [ ] **M33** Emoji in colour: Direct2D, and the software renderer and wgpu with bitmap and COLR fonts, joined sequences, text symbols unchanged (found while running on Linux, 2026-12-24).
 
 ### Verification and release
 
 - [x] **E01** Rebuild the permissions, form and gallery examples to match the mockups. Compare against B01 at 100% and 125%, in light and dark, and have the author approve the pictures.
 - [x] **E02** Add a `select` example with local, multiple, grouped and slow remote sources, including failures. Test it without a window or a network.
-- [x] **E03** Run every control by keyboard only and by accessibility actions only.
+- [ ] **E03** Run every control by keyboard only and by accessibility actions only. Reopened by an audit on 2026-12-24: links and text of `markup_text_block`, and copying from a selectable `text_block`, work with the pointer only.
 - [ ] **E04** Run the full matrix: four backends, WASM in a browser, minimum Rust version, Linux and macOS builds, minimal and headless-only consumers.
 - [x] **E05** Compare size, build time, idle work, memory (also after long scrolling) and input delay with 0.4.0. Explain any growth and meet the B03 limits.
 - [x] **E06** Migrate the license generator, or a copy, to 0.5.0. Record every workaround still needed and fix or schedule each one.

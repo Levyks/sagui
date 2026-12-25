@@ -7,6 +7,17 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 **Browser**
 
 - Two fingers over the canvas now zoom the page, unless the application is already using the first one.
+- wgpu loads only the graphics API it uses, DirectX 12 first on Windows. It starts faster, and AMD's OpenGL
+  driver, which could hang or crash the process, is no longer loaded: OpenGL is not built on Windows, which
+  also makes an application with wgpu about 540 KB smaller.
+- On Windows a window which wgpu can no longer draw shows what the renderer after it draws, not the last
+  picture of wgpu.
+- Linux: text is drawn where the DejaVu fonts are not installed, Chinese and Korean have their own shapes, and
+  files dropped on X11 reach the view under the pointer.
+- Linux: the window follows the light or dark setting of the desktop, `sagui-webview` shows pages on X11, and the
+  tray icon works, with a native menu. An application with a web view or a tray needs GTK 3 to start.
+- Following a press while layout moves, closing tabs from the overflow menu, lining up controls and moving
+  between renderers are linked only where they can be used or cost much less than before.
 - The component catalog draws with Canvas 2D.
 
 **Default renderers**
@@ -31,6 +42,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - Tabs move between strips connected with `tab_link` and `.linked`, by dragging or with Ctrl+Alt+PageUp and PageDown.
 - `row![..].align_controls()` and the same on `wrap_panel` line views up on their inputs, so that a button sits level with the fields beside it whatever labels and messages they have.
 - `memo(..)`, short for `Memo::new(..)`.
+- The package has the README and the guides, and docs.rs shows them as `sagui::guide`.
 - `toast_host(..).placement(..)` and `.inset(..)`, `cx.clipboard_set_files(..)`, `wrap_panel(..).align(..)`, and readers such as `get_untracked` where `Memo`, `ReadSignal` and `Binding` lacked them.
 - Italic text: `.italic()` on labels, text blocks and markup runs, in every renderer.
 - `min_width`, `max_width`, `min_height` and `max_height` on every view, and `.padding` on forms and tab controls.
@@ -38,19 +50,34 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - The browser build can draw with the browser itself: feature `canvas`.
 - In the browser, input methods and on-screen keyboards type into text fields, with suggestions and correction, and the page around the application keeps the scrolling and the shortcuts the application does not use. Tried on Android, never on iPhone or Safari.
 
+**Android and phones**
+
+- Applications run on Android: feature `android`, `sagui::android_main!` and a Gradle template in `templates/android`. The system's own Canvas draws them. See [Running sagui on Android](crates/sagui/docs/android.md).
+- `page_stack`, `bottom_sheet`, `pull_to_refresh`, `swipe_actions`, `zoomable` and `navigation_view(..).bottom_bar()`, on every platform. See [Views for phones](crates/sagui/docs/phone.md).
+- In a narrow window with touch density, dialogs, selects and pickers open from the bottom edge.
+- Holding a word on Android and in the browser selects it, with handles and a bar with Cut, Copy and Paste; holding anything else opens its context menu. `App::touch_screen` adds that to a desktop application.
+- `.on_back(..)` on a view handles the Back gesture. `Event::Pinch`, `Event::PanEnd`, `Cx::capture_pan` and `Cx::haptic` are for widgets of your own.
+- A finger moves a tab at once where all tabs fit. Before, it had to be held first. What it drags shows above the finger.
+- A scroll view whose content is not a whole number of pixels tall lets go at its end, so what is around it scrolls on.
+
+**System services**
+
+- `sagui::system` opens links, shares text and files, picks and saves files, asks for permissions and shows notifications, on Android, on the desktop and in the browser. What a platform cannot do it says. The headless harness records the calls. See [system services](crates/sagui/docs/system.md).
+
 **Look and behaviour**
 
 - `Theme::sagui()` is the default and `Theme::windows()` the Windows look, each in light and dark, with accent, corner and density options. Every control reads its colours, corners, sizes and text from the theme. `App::theme_mode` switches between system, light and dark while the app runs.
 - Hover, press, switches, tabs, expanders and tree branches move briefly. An idle window still does no work, and the reduced-motion setting is respected.
 - Every control works from the keyboard and through accessibility actions, and a test keeps it that way. Focus scrolls into view, and stays in place when the focused control goes away.
 - Dates, times and numbers follow the app's locale.
-- The software and wgpu renderers draw Chinese, Japanese, Korean, Thai, symbols and single-colour emoji with system fonts, loaded when first needed. They showed empty boxes before. Arabic and Hebrew still need GDI, Direct2D or the browser canvas.
+- The software and wgpu renderers draw Chinese, Japanese, Korean, Thai, symbols and emoji with system fonts, loaded when first needed. They showed empty boxes before. Arabic and Hebrew still need GDI, Direct2D or the browser canvas.
+- Emoji are in colour in the software, wgpu and Direct2D renderers, and the first two join flags, skin tones and most other sequences. Text symbols such as ✔ and ❤ stay in the text colour unless U+FE0F follows. `Glyph` has a new `color` field. Not yet drawn: `COLR` version 1 fonts, as Fedora ships.
 - Bold monospace text is bold in the software and wgpu renderers.
 - When a renderer fails for good while the window is open, the application moves to the next one and keeps its state. `App::on_backend` and `Cx::backend_name` tell which is in use. The feature `d2d-offscreen` draws with Direct2D without a window.
 - Semibold Chinese, Japanese and Korean text looks semibold in GDI. Table headings stay inside their column.
 - An application with only the `winit` and `canvas` features also compiles for desktop targets, so its tests and rust-analyzer work.
 - Moving over the rows of a table, tree or list redraws two rows instead of the window, and in the software renderer a small redraw no longer costs more than a full one. `Cx::request_paint_in` does the same for your own widgets. Full redraws can differ from 0.4 by one-pixel rows or columns at clip edges.
-- `on_change` is called while a slider is dragged. It was not before.
+- Sliders have `on_change`, called while the thumb is dragged.
 - Check boxes, switches and radio buttons with a label are as tall as buttons and inputs, so they line up and are easier to hit. Row highlights stop before the scroll bar.
 - Pressing empty space or plain text takes the focus from a field, as in a browser. Tab goes on from there.
 - Outside a form, "required" shows only after the field was visited or changed.
@@ -63,7 +90,6 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - Scroll views, `virtual_list` and `virtual_grid` lay their content out beside the scroll bar instead of under it. `.overlay_scrollbars(true)` is the old way.
 - `h_align` places a child across its column, `v_align` across its row, and both within a grid cell. They had no effect there. `.centered(560.)` centres a view of limited width. `for_each` and `for_each_keyed` have `.gap(..)`.
 - The menu of tabs that do not fit can close them, by the cross, a middle click or Delete.
-- A double click does nothing if another row came under the pointer between the two clicks.
 - Toasts fade and slide in, and the others move over.
 - In wrapped text, a word too long for a line is split wherever it stands, without leaving an empty line after it. Lines also break after hyphens, inside paths and web addresses, and between Chinese and Japanese characters.
 
@@ -71,6 +97,8 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 
 - `combo_box`, `list_box`, `grid_view` and `tree_view` are gone: use `select`, `list`, `table` and `tree`. `segmented_control` is `segmented`.
 - `multi_line_text_box` is a plain field: `.language` and `.line_numbers` moved to `code_box`, which also replaces `syntax_viewer`. `SyntaxLanguage` and `tokenize` are gone, and `{{name}}` is coloured only with `.highlight_placeholders(true)`.
+- A plain `multi_line_text_box` wraps long lines. `.word_wrap(false)` scrolls them sideways, as before.
+- `Theme::LIGHT` and `Theme::DARK` are gone: use `Theme::sagui().light()` and `.dark()`.
 - `FontSpec` has a new field: build it with `FontSpec::new`.
 - The theme, table column, popup, toast and drag APIs changed. `number_input` takes any number type and has no default range. Validators return any error that converts, so `Err("..".into())` becomes `Err("..")`.
 - Tooltips wait 500 ms, required fields say so in words, and buttons inside fields act on release.

@@ -30,6 +30,7 @@ pub(crate) fn open(cx: &mut Cx<'_>, area: Rect, tools: Vec<Tool>) {
         .gap(8.0)
         .focus(PopupFocus::KeepOwner)
         .press_through()
+        .beside_own()
         .open();
 }
 

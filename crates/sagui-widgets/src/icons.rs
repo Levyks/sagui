@@ -20,6 +20,16 @@ pub(crate) fn draw_chevron_down(cx: &mut PaintCx<'_>, center: Point, color: Colo
     );
 }
 
+/// Paints an arrow to the left, `size` wide, at `center`.
+pub(crate) fn draw_arrow_left(cx: &mut PaintCx<'_>, center: Point, size: f64, color: Color) {
+    let (w, h) = (size * 0.4, size * 0.32);
+    let tip = Point::new(center.x - w, center.y);
+    let mut line = |to: Point| cx.draw_line(tip, to, color, 1.8);
+    line(Point::new(center.x + w, center.y));
+    line(Point::new(tip.x + h, center.y - h));
+    line(Point::new(tip.x + h, center.y + h));
+}
+
 /// Paints a 3-bar hamburger menu icon centered vertically at `y`, spanning `[x0, x0 + width]`.
 pub(crate) fn draw_hamburger(cx: &mut PaintCx<'_>, x0: f64, y: f64, width: f64, color: Color) {
     for dy in [-4.5, 0.0, 4.5] {

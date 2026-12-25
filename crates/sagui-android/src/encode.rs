@@ -130,6 +130,7 @@ impl Encoder {
     }
 
     fn brush(&mut self, brush: &Brush) {
+        // handles every Brush
         match brush {
             // Android's gradients need two colours.
             Brush::LinearGradient(g) if g.stops.len() > 1 => {
@@ -144,7 +145,7 @@ impl Encoder {
                 self.raw((g.radius * self.scale).max(1.0));
                 self.stops(&g.stops);
             }
-            _ => {
+            Brush::Solid(_) | Brush::LinearGradient(_) | Brush::RadialGradient(_) | _ => {
                 self.int(0);
                 self.color(brush.primary_color());
             }
@@ -284,6 +285,7 @@ impl Encoder {
     }
 
     fn command(&mut self, command: &RenderCommand) {
+        // handles every RenderCommand
         match command {
             RenderCommand::PushClip(rect) => {
                 self.int(op::CLIP);

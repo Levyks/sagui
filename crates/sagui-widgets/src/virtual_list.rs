@@ -65,6 +65,10 @@ pub(crate) trait VirtualModel: RowViews {
     fn is_remote(&self) -> bool {
         false
     }
+    /// Whether items are told apart by their place alone.
+    fn by_place(&self) -> bool {
+        false
+    }
 }
 
 struct Counted {
@@ -98,6 +102,10 @@ impl VirtualModel for Counted {
     fn position(&self, id: u64) -> Option<usize> {
         let key = self.key.as_ref()?;
         (0..self.last).find(|item| key(item) == id)
+    }
+
+    fn by_place(&self) -> bool {
+        self.key.is_none()
     }
 }
 
@@ -253,6 +261,10 @@ impl<T: 'static> VirtualModel for Positional<T> {
     fn position(&self, _: u64) -> Option<usize> {
         None
     }
+
+    fn by_place(&self) -> bool {
+        true
+    }
 }
 
 macro_rules! local {
@@ -337,6 +349,8 @@ struct VirtualPane {
     min_width: Option<f64>,
     gap: Option<f64>,
     version: u64,
+    /// See `TouchInfo::places`.
+    places: Option<RwSignal<u64>>,
     overlay: bool,
     sized: Option<u64>,
     count: usize,
@@ -373,6 +387,9 @@ impl Widget for VirtualPane {
             if let Some(removed) = removed {
                 self.version += 1;
                 self.rows.touch(&removed);
+                if let Some(places) = self.places {
+                    places.set(self.version);
+                }
             }
         });
         dependencies.extend(more);
@@ -445,8 +462,11 @@ impl Widget for VirtualPane {
         self.rows.on_scrollbar(position)
     }
 
-    fn scroll_viewport(&self, _: Rect) -> Option<(Rect, bool, bool)> {
-        Some(self.rows.scroll_viewport())
+    fn touch_info(&self, _: Rect) -> sagui_core::tree::TouchInfo {
+        let (view, x, y) = self.rows.scroll_viewport();
+        let mut info = sagui_core::tree::TouchInfo::scrolls(view, x, y);
+        info.places = self.places;
+        info
     }
 
     fn claims_touch_drag(&self, position: Point, _: f64, _: f64, _: Rect) -> bool {
@@ -542,8 +562,10 @@ fn build_pane(tree: &mut UiTree, model: Model, options: Options) -> NodeId {
     rows.lanes = 1;
     let mut status = StatusArea::new(options.status, tree);
     status.show_empty = model.0.is_remote();
+    let places = model.0.by_place().then(|| reactive::signal(1));
     tree.insert_widget(
         VirtualPane {
+            places,
             items: Items {
                 model: model.0,
                 find: options.find,
@@ -579,7 +601,9 @@ pub struct VirtualList<S: VirtualItems> {
 /// A view is dropped when it scrolls out of sight, with any state inside it
 /// (focus, a half typed draft, an open section). Keep what must last in your
 /// model. Views are told apart by position unless [`key`](VirtualList::key)
-/// is set.
+/// is set. A row that a [`swipe_actions`](crate::swipe_actions) has open then closes
+/// when the items change, since another one may have taken its place; with a count, only
+/// when the count changes.
 ///
 /// Items take the length of their view; set [`item_size`](VirtualList::item_size)
 /// when they are all the same. Arrows, Page Up, Page Down, Home and End scroll

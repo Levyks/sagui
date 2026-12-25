@@ -17,6 +17,7 @@
 
 #![cfg_attr(not(target_os = "android"), allow(dead_code))]
 
+mod codes;
 mod encode;
 mod host;
 #[cfg(all(feature = "inspect", debug_assertions))]
@@ -26,7 +27,12 @@ mod text;
 #[cfg(target_os = "android")]
 mod bridge;
 #[cfg(target_os = "android")]
+mod system;
+#[cfg(target_os = "android")]
 pub use bridge::AndroidHost;
+#[cfg(target_os = "android")]
+#[doc(hidden)]
+pub use host::start;
 
 #[cfg(test)]
 mod testing;

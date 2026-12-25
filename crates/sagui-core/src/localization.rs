@@ -116,6 +116,12 @@ pub enum Message {
     KeyPageDown,
     /// Names the button that folds and unfolds a navigation pane.
     ToggleNavigation,
+    /// Names the way back to the page before.
+    Back,
+    /// Names what loads the content again.
+    Refresh,
+    /// Names a view that can be enlarged.
+    Zoom,
     /// Names the command palette for screen readers.
     CommandPalette,
     /// The hint in the search box of the command palette.
@@ -154,7 +160,7 @@ pub enum Message {
 }
 
 impl Message {
-    pub const ALL: [Self; 85] = [
+    pub const ALL: [Self; 88] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -218,6 +224,9 @@ impl Message {
         Self::KeyPageUp,
         Self::KeyPageDown,
         Self::ToggleNavigation,
+        Self::Back,
+        Self::Refresh,
+        Self::Zoom,
         Self::CommandPalette,
         Self::SearchCommands,
         Self::NoCommands,
@@ -300,6 +309,9 @@ impl Message {
             Self::KeyPageUp => Some("PgUp"),
             Self::KeyPageDown => Some("PgDn"),
             Self::ToggleNavigation => Some("Toggle navigation"),
+            Self::Back => Some("Back"),
+            Self::Refresh => Some("Refresh"),
+            Self::Zoom => Some("Zoom"),
             Self::CommandPalette => Some("Command palette"),
             Self::SearchCommands => Some("Search commands"),
             Self::NoCommands => Some("No matching commands"),
@@ -629,6 +641,9 @@ pub mod packs {
                 (RangeMinimum, "Minimum"),
                 (RangeMaximum, "Maximum"),
                 (ToggleNavigation, "Toggle navigation"),
+                (Back, "Back"),
+                (Refresh, "Refresh"),
+                (Zoom, "Zoom"),
                 (SplitterName, "Resize"),
                 (MoveUp, "Move up"),
                 (MoveDown, "Move down"),
@@ -771,6 +786,9 @@ pub mod packs {
                 (RangeMinimum, "Mínimo"),
                 (RangeMaximum, "Máximo"),
                 (ToggleNavigation, "Alternar navegação"),
+                (Back, "Voltar"),
+                (Refresh, "Atualizar"),
+                (Zoom, "Zoom"),
                 (SplitterName, "Redimensionar"),
                 (MoveUp, "Mover para cima"),
                 (MoveDown, "Mover para baixo"),
@@ -920,6 +938,9 @@ pub mod packs {
                 (RangeMinimum, "Mínimo"),
                 (RangeMaximum, "Máximo"),
                 (ToggleNavigation, "Mostrar u ocultar navegación"),
+                (Back, "Atrás"),
+                (Refresh, "Actualizar"),
+                (Zoom, "Zoom"),
                 (SplitterName, "Cambiar tamaño"),
                 (MoveUp, "Subir"),
                 (MoveDown, "Bajar"),
@@ -1054,6 +1075,9 @@ pub mod packs {
                 (RangeMinimum, "最小值"),
                 (RangeMaximum, "最大值"),
                 (ToggleNavigation, "切换导航"),
+                (Back, "返回"),
+                (Refresh, "刷新"),
+                (Zoom, "缩放"),
                 (SplitterName, "调整大小"),
                 (MoveUp, "上移"),
                 (MoveDown, "下移"),
@@ -1201,6 +1225,9 @@ pub mod packs {
                 (RangeMinimum, "Minimum"),
                 (RangeMaximum, "Maximum"),
                 (ToggleNavigation, "Navigation ein- oder ausblenden"),
+                (Back, "Zurück"),
+                (Refresh, "Aktualisieren"),
+                (Zoom, "Zoom"),
                 (SplitterName, "Größe ändern"),
                 (MoveUp, "Nach oben"),
                 (MoveDown, "Nach unten"),
@@ -1354,6 +1381,9 @@ pub mod packs {
                 (RangeMinimum, "Minimum"),
                 (RangeMaximum, "Maximum"),
                 (ToggleNavigation, "Afficher ou masquer la navigation"),
+                (Back, "Retour"),
+                (Refresh, "Actualiser"),
+                (Zoom, "Zoom"),
                 (SplitterName, "Redimensionner"),
                 (MoveUp, "Monter"),
                 (MoveDown, "Descendre"),
@@ -1491,6 +1521,9 @@ pub mod packs {
                 (RangeMinimum, "最小値"),
                 (RangeMaximum, "最大値"),
                 (ToggleNavigation, "ナビゲーションの切り替え"),
+                (Back, "戻る"),
+                (Refresh, "更新"),
+                (Zoom, "ズーム"),
                 (SplitterName, "サイズ変更"),
                 (MoveUp, "上へ移動"),
                 (MoveDown, "下へ移動"),

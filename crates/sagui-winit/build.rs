@@ -26,6 +26,14 @@ fn main() {
     let renderers = renderers(windows, web, |name| {
         std::env::var_os(format!("CARGO_FEATURE_{}", name.to_uppercase())).is_some()
     });
+    // An X server may be there to talk to: a Unix that is not Apple's or Android.
+    println!("cargo::rustc-check-cfg=cfg(x11)");
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if std::env::var_os("CARGO_CFG_UNIX").is_some()
+        && !matches!(os.as_str(), "macos" | "ios" | "android" | "emscripten")
+    {
+        println!("cargo::rustc-cfg=x11");
+    }
     let any = renderers.iter().any(|(_, has)| *has);
     for (name, has) in renderers.into_iter().chain([("renderer", any)]) {
         println!("cargo::rustc-check-cfg=cfg(has_{name})");
