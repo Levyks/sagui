@@ -3,7 +3,9 @@
 use sagui::core::tree::UiTree;
 use sagui::prelude::*;
 use sagui_inspect::client::{Client, apps};
-use sagui_inspect::protocol::{Action, Card, Op, Reply, VERSION, WindowInfo, cards_dir};
+use sagui_inspect::protocol::{
+    Action, Card, Op, Reply, VERSION, WindowInfo, cards_dir, keep_cards_in,
+};
 use sagui_inspect::server::{Connector, Window};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
@@ -46,6 +48,7 @@ fn raw(card: &Card, line: &str) -> Option<String> {
 // One test, since an application has one card.
 #[test]
 fn only_an_inspector_with_the_token_is_served() {
+    keep_cards_in(std::env::temp_dir().join("sagui-inspect-tests"));
     let clicks = signal(0);
     let mut tree = UiTree::new();
     let root = tree.mount(|tree| {

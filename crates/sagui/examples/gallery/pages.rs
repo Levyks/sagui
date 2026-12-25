@@ -85,6 +85,16 @@ fn run_items(toasts: Toasts) -> Vec<MenuItem> {
     ]
 }
 
+fn export_items(toasts: Toasts) -> Vec<MenuItem> {
+    ["PDF", "Spreadsheet"]
+        .map(|kind| {
+            MenuItem::action(kind, move |_| {
+                toasts.show(format!("Exported as {kind}"));
+            })
+        })
+        .into()
+}
+
 fn actions(toasts: Toasts, search: RwSignal<bool>) -> impl View {
     let bold = signal(true);
     let italic = signal(false);
@@ -141,7 +151,7 @@ fn actions(toasts: Toasts, search: RwSignal<bool>) -> impl View {
                     },
                     run_items(toasts)
                 ),
-                drop_down_button("Export", run_items(toasts)),
+                drop_down_button("Export", export_items(toasts)),
             ]
         ),
         section(
@@ -201,9 +211,10 @@ fn inputs(toasts: Toasts) -> impl View {
         text_input(device)
             .label("Device")
             .hint("Shown in the licence"),
-        text_input(port).label("Port").validation_error(Some(
-            sagui::core::reactive::ValidationError::from("Use 1 to 65535")
-        )),
+        text_input(port).label("Port").validation_error(move || {
+            let good = port.with(|p| matches!(p.parse(), Ok(1..=65535)));
+            (!good).then(|| sagui::core::reactive::ValidationError::from("Use 1 to 65535"))
+        }),
         text_input(signal(String::new()))
             .label("Search")
             .icon(icons::SEARCH)
@@ -279,8 +290,12 @@ fn inputs(toasts: Toasts) -> impl View {
             "Form",
             card(
                 form![
-                    field("Name", text_box(name).placeholder("Ada Lovelace")),
-                    form_field(agree, checkbox("I agree to the terms", agree)),
+                    field(
+                        "Name",
+                        text_input(name).placeholder("Ada Lovelace").required()
+                    ),
+                    form_field(agree, checkbox("I agree to the terms", agree))
+                        .required_when(|agree| !agree),
                     row![spacer(), reset_button("Clear"), submit_button("Send")].gap(8),
                 ]
                 .gap(12)
@@ -935,6 +950,7 @@ fn drawing() -> impl View {
             "Code",
             code_box("let count = signal(0);\ncount.update(|n| *n += 1);")
                 .language(syntax::RUST)
+                .accessible_label("Example")
                 .size(360.0, 72.0)
         ),
         section(

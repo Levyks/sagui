@@ -41,9 +41,11 @@ sagui-inspect problems
 sagui-inspect shot page.png
 ```
 
-`run` starts the application in the background, so that it does not take the keyboard from you, and returns once its window can be inspected. Every command that uses the application says what changed on screen.
+`run` starts the application in the background, so that it does not take the keyboard from you, and returns once its window can be inspected. Every command that uses the application says what changed on screen. What a dialog covers is not gone, and the answer says so.
 
-A widget is given as its name (`Save`), its kind and name (`"button Save"`), an id from the tree (`#12`, or `#2:12` in a second window), or one inside another (`"dialog Delete > button Delete"`). If several match, the command lists them and does nothing.
+A widget is given as its name (`Save`), its kind and name (`"button Save"`), an id from the tree (`#12`, or `#2:12` in a second window), or one inside another (`"dialog Delete > button Delete"`). If several match, the command lists them, each with what is around it and its source line, and does nothing.
+
+A minimized window can be read and used. `resize` and `sheet` open it first, since it keeps its size otherwise, and do not take the keyboard from you on Windows.
 
 `sagui-inspect --help` has all commands. `--json` prints JSON, and a command that fails ends with a code other than 0.
 
