@@ -10,7 +10,7 @@ use std::net::Shutdown;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use web_time::{Duration, Instant};
 
@@ -34,8 +34,9 @@ pub(super) fn string(bytes: &[u8]) -> Option<OsString> {
     Some(OsString::from_vec(bytes.to_vec()))
 }
 
-/// The lock and the socket of `app_id` in this session, without their endings.
-fn place(app_id: &str) -> Option<PathBuf> {
+/// The lock and the socket of `app_id` in this session, without their endings. The
+/// name has dots, so endings are added and never put in their place.
+fn place(app_id: &str) -> Option<String> {
     // macOS has no runtime folder, but its temporary one is of the user alone.
     let variable = if cfg!(target_os = "macos") {
         "TMPDIR"
@@ -56,25 +57,25 @@ fn place(app_id: &str) -> Option<PathBuf> {
         .filter(char::is_ascii_alphanumeric)
         .take(16)
         .collect();
-    Some(dir.join(format!("{app_id}-{display}")))
+    Some(format!("{}/{app_id}-{display}", dir.to_str()?))
 }
 
 pub(super) fn claim(app_id: &str, message: &[u8]) -> Start {
     let Some(place) = place(app_id) else {
         return Start::Alone;
     };
-    let socket = place.with_extension("sock");
+    let socket = PathBuf::from(format!("{place}.sock"));
     let lock = File::options()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(place.with_extension("lock"));
+        .open(format!("{place}.lock"));
     let Ok(lock) = lock else {
         return Start::Alone;
     };
     // A file of another user would not have opened; this is for a folder of one.
-    let owner = |path: &std::path::Path| path.metadata().map(|about| about.uid()).ok();
-    if place.parent().and_then(owner) != lock.metadata().map(|about| about.uid()).ok() {
+    let owner = |path: &Path| path.metadata().map(|about| about.uid()).ok();
+    if Path::new(&place).parent().and_then(owner) != lock.metadata().map(|about| about.uid()).ok() {
         return Start::Alone;
     }
     // Two started at once: the first to lock listens, the other waits for that.

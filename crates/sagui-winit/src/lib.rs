@@ -1404,6 +1404,8 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         self.read_system_theme(event_loop);
         self.title_theme = self.native_theme(self.tree.theme().dark);
         attrs = attrs.with_theme(self.title_theme);
+        #[cfg(x11)]
+        let maximized = attrs.maximized;
         let window = Arc::new(
             event_loop
                 .create_window(attrs)
@@ -1487,6 +1489,11 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         self.tree.set_root(root_id);
 
         self.show(&window, false);
+        // A window manager may not listen about a window it does not have yet.
+        #[cfg(x11)]
+        if maximized {
+            window.set_maximized(true);
+        }
         window.request_redraw();
         #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
         if let Some(tell) = self.on_window {
