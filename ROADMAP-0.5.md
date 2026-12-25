@@ -18,7 +18,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | Progress | 147/152 tasks. 0.4.1: 16/16, 0.5.0: 131/136 |
 | Next action | M31, M34, then E04, E07, E08 |
 | Last verified task | M32 |
-| Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
+| Waiting on the author | Pushing and publishing 0.5.0. A push to `main` also publishes the documentation site |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
 
@@ -94,8 +94,8 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 
 ### Open questions
 
-- [ ] **Q01** Ship 0.4.1 publicly, or keep it local and let 0.5.0 be the first public release after 0.3.3?
-- [ ] **Q02** Remove the old index-based controls in 0.5.0 as planned (M08), or keep them behind a `legacy` feature for one release?
+- [x] **Q01** Ship 0.4.1 publicly, or keep it local and let 0.5.0 be the first public release after 0.3.3? Taken as the default: 0.5.0 is the first public release after 0.3.3, and 0.4.1 stays a local tag. The author can still publish 0.4.1 first.
+- [x] **Q02** Remove the old index-based controls in 0.5.0 as planned (M08), or keep them behind a `legacy` feature for one release? Removed (M08), with a row for each in the migration guide.
 
 ## Design specification
 
