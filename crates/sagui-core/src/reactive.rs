@@ -1627,6 +1627,17 @@ pub fn track_reads<R>(f: impl FnOnce() -> R) -> (R, FxHashSet<SignalId>) {
     (result, tracking.finish())
 }
 
+/// Records `ids`, read inside a nested [`track_reads`], as read by the enclosing
+/// evaluation too.
+#[doc(hidden)]
+pub fn track_again(ids: &FxHashSet<SignalId>) {
+    RUNTIME.with(|rt| {
+        if let Some(deps) = rt.borrow_mut().tracking_stack.last_mut() {
+            deps.extend(ids);
+        }
+    });
+}
+
 /// Runs f without recording any reactive dependencies on the enclosing evaluation.
 pub fn untracked<R>(f: impl FnOnce() -> R) -> R {
     let _tracking = ReadTracking::start();

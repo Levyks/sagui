@@ -100,6 +100,7 @@ fn increments() {
 | [Getting started](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/getting-started.md) | ten-minute tutorial: signals, memos, effects, keyed collections, layout rules |
 | [Migration to 0.5](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/migrating-to-0.5.md) | upgrading from 0.4: compile errors by old name and silent changes |
 | [Migration to 0.4](https://github.com/Levyks/sagui/blob/main/docs/migration-0.4.md) | breaking changes, typed styles, shared actions and worker communication |
+| [Async](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/async.md) | loading, actions, streams, tokio and how to test them |
 | [Forms](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/forms.md) | validation, reset, live field projections and optional derives |
 | [Theming](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/theming.md) | presets, accent, density, system light/dark, tokens and text presets |
 | [Data controls](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/data-controls.md) | typed tables, lists, selection and virtualization |

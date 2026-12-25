@@ -183,11 +183,13 @@ pub enum Message {
     PaletteShowMore,
     /// Said after a value is copied by its button.
     Copied,
+    /// Shown by a button whose action broke without saying why.
+    ActionFailed,
 }
 
 impl Message {
     /// Every message, for a locale pack or a test that has to cover them all.
-    pub const ALL: [Self; 96] = [
+    pub const ALL: [Self; 97] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -284,6 +286,7 @@ impl Message {
         Self::PaletteResults,
         Self::PaletteShowMore,
         Self::Copied,
+        Self::ActionFailed,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -303,6 +306,7 @@ impl Message {
             Self::PaletteResults => Some("Results: {count}"),
             Self::PaletteShowMore => Some("Show more in {}"),
             Self::Copied => Some("Copied"),
+            Self::ActionFailed => Some("That did not work"),
             Self::Delete => Some("Delete"),
             Self::SelectAll => Some("Select all"),
             Self::NoItems => Some("No items"),
@@ -800,6 +804,7 @@ pub mod packs {
                 (PaletteResults, "Results: {count}"),
                 (PaletteShowMore, "Show more in {}"),
                 (Copied, "Copied"),
+                (ActionFailed, "That did not work"),
             ],
             None,
         )
@@ -956,6 +961,7 @@ pub mod packs {
                 (PaletteResults, "Resultados: {count}"),
                 (PaletteShowMore, "Mostrar mais em {}"),
                 (Copied, "Copiado"),
+                (ActionFailed, "Não foi possível concluir"),
             ],
             None,
         )
@@ -1116,6 +1122,7 @@ pub mod packs {
                 (PaletteResults, "Resultados: {count}"),
                 (PaletteShowMore, "Mostrar más en {}"),
                 (Copied, "Copiado"),
+                (ActionFailed, "No se pudo completar"),
             ],
             None,
         )
@@ -1258,6 +1265,7 @@ pub mod packs {
                 (PaletteResults, "结果：{count}"),
                 (PaletteShowMore, "显示“{}”中的更多结果"),
                 (Copied, "已复制"),
+                (ActionFailed, "操作失败"),
             ],
             None,
         )
@@ -1431,6 +1439,7 @@ pub mod packs {
                 (PaletteResults, "Ergebnisse: {count}"),
                 (PaletteShowMore, "Mehr in {} anzeigen"),
                 (Copied, "Kopiert"),
+                (ActionFailed, "Das hat nicht geklappt"),
             ],
             None,
         )
@@ -1589,6 +1598,7 @@ pub mod packs {
                 (PaletteResults, "Résultats : {count}"),
                 (PaletteShowMore, "Afficher plus dans {}"),
                 (Copied, "Copié"),
+                (ActionFailed, "L’action a échoué"),
             ],
             None,
         )
@@ -1737,6 +1747,7 @@ pub mod packs {
                 (PaletteResults, "結果：{count}"),
                 (PaletteShowMore, "{} の結果をさらに表示"),
                 (Copied, "コピーしました"),
+                (ActionFailed, "操作に失敗しました"),
             ],
             None,
         )

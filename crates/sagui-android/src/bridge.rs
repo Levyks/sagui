@@ -402,6 +402,18 @@ extern "system" fn Java_dev_sagui_android_Sagui_setLook<'a>(
     })
 }
 
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_sagui_android_Sagui_hidden<'a>(
+    env: EnvUnowned<'a>,
+    _: JClass<'a>,
+    hidden: jboolean,
+) {
+    enter(env, |_| {
+        with(|host| host.set_hidden(hidden));
+        Ok(())
+    })
+}
+
 /// Both halves are floats, in DIPs.
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_sagui_android_Sagui_magnified<'a>(

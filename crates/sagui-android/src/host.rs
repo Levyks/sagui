@@ -234,12 +234,17 @@ impl Host {
         self.closing = false;
         self.tree.cancel_close_request();
         self.tree.take_window_commands();
+        self.tree.set_window_hidden(false);
         self.tree.invalidate_all_paint();
     }
 
     pub fn set_look(&mut self, dark: bool, text_scale: f32) {
         self.tree.set_system_dark(Some(dark));
         self.tree.set_text_scale(text_scale);
+    }
+
+    pub fn set_hidden(&mut self, hidden: bool) {
+        self.tree.set_window_hidden(hidden);
     }
 
     /// Milliseconds a finger rests for a long press, from the system's settings.

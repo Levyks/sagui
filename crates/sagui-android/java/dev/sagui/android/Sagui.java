@@ -85,6 +85,9 @@ final class Sagui {
 
     static native void setLook(boolean dark, float textScale, int hold);
 
+    /** Whether the window cannot be seen. */
+    static native void hidden(boolean hidden);
+
     /** Where to show the magnifier, x and y as floats in the upper and lower half. */
     static native long magnified();
 

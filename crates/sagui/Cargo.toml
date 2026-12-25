@@ -130,6 +130,11 @@ test = true
 required-features = ["winit", "icons"]
 
 [[example]]
+name = "load_async"
+required-features = ["winit"]
+test = true
+
+[[example]]
 name = "permissions"
 test = true
 required-features = ["winit"]

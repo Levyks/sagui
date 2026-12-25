@@ -17,6 +17,7 @@ pub(crate) struct Host {
     pub today: Option<TodaySource>,
     pub system_dark: Option<RwSignal<Option<bool>>>,
     pub locale: RwSignal<Option<Localization>>,
+    pub window_hidden: Option<RwSignal<bool>>,
 }
 
 thread_local! {
@@ -101,6 +102,21 @@ pub fn localization() -> Option<ReadSignal<Option<Localization>>> {
         .or_else(|| LOCALE.get())
         .filter(|locale| locale.is_alive())
         .map(RwSignal::read_only)
+}
+
+/// Whether nothing of the window can be seen: it is minimised, or the browser
+/// page or the Android activity is in the background. Live, and `None` outside a
+/// mount. A view that polls or animates something of its own can stop then.
+///
+/// Call it while a view is built.
+pub fn window_hidden() -> Option<ReadSignal<bool>> {
+    CURRENT.with(|current| {
+        current
+            .borrow()
+            .as_ref()
+            .and_then(|host| host.window_hidden)
+            .map(RwSignal::read_only)
+    })
 }
 
 /// The dispatcher of the tree that is mounting the current view.
