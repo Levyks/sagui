@@ -148,6 +148,7 @@ pub struct PopupOptions {
     modal: bool,
     fill_window: bool,
     press_through: bool,
+    beside_own: bool,
     sheet: Option<&'static Sheet>,
     tab_into: bool,
     on_close: Option<CloseHandler>,
@@ -168,6 +169,7 @@ impl Default for PopupOptions {
             modal: false,
             fill_window: false,
             press_through: false,
+            beside_own: false,
             sheet: None,
             tab_into: false,
             on_close: None,
@@ -237,6 +239,12 @@ macro_rules! option_setters {
         /// which a menu or a select wants. A modal popup underneath still keeps it.
         pub fn press_through(mut self) -> Self {
             self.options_mut().press_through = true;
+            self
+        }
+        /// Leaves the popup that the same widget has open already, and closes with it.
+        /// Default: a new popup takes the place of the one before.
+        pub fn beside_own(mut self) -> Self {
+            self.options_mut().beside_own = true;
             self
         }
         /// On a phone ([`UiTree::is_phone`]), show it at the bottom of the window, as wide
@@ -552,6 +560,7 @@ pub(super) struct Interaction<'a> {
     pub(super) pointer_rested: bool,
     pub(super) finger: bool,
     pub(super) fling: bool,
+    pub(super) pan_start: bool,
     pub(super) nodes: &'a SlotMap<NodeId, super::Node>,
     pub(super) root: Option<NodeId>,
     pub(super) overlays: &'a [Overlay],
@@ -630,6 +639,7 @@ impl UiTree {
             pointer_rested: self.pointer_rested,
             finger: self.finger.touching,
             fling: self.finger.fling,
+            pan_start: self.finger.pan_start,
             backend_name: self.backend_name,
         }
     }
@@ -767,6 +777,12 @@ impl UiTree {
         id
     }
 
+    /// The popup that `owner` opened last.
+    pub(super) fn popup_of(&self, owner: NodeId) -> Option<PopupHandle> {
+        let mut popups = self.overlays.iter().rev();
+        popups.find(|o| o.owner == Some(owner)).map(|o| o.handle)
+    }
+
     /// Index of the overlay holding `id`.
     pub(super) fn overlay_of(&self, id: NodeId) -> Option<usize> {
         let top = self.top_ancestor(id);
@@ -821,7 +837,10 @@ impl UiTree {
         self.close_overlays(&tooltips, CloseReason::Closed);
 
         let holder = owner.and_then(|id| self.overlay_of(id));
-        let parent = holder.map(|i| self.overlays[i].handle);
+        let own = owner.filter(|_| options.beside_own);
+        let parent = own
+            .and_then(|id| self.popup_of(id))
+            .or_else(|| holder.map(|i| self.overlays[i].handle));
         if !passive {
             let siblings: SmallVec<[PopupHandle; 2]> = self
                 .overlays
@@ -1503,7 +1522,7 @@ impl UiTree {
         order
     }
 
-    fn focusable_in(&self, scope: Option<NodeId>) -> Vec<NodeId> {
+    pub(super) fn focusable_in(&self, scope: Option<NodeId>) -> Vec<NodeId> {
         let mut out = Vec::new();
         if let Some(root) = scope {
             self.collect_focusable(root, &mut out);
@@ -1573,6 +1592,7 @@ impl UiTree {
                 pointer_rested: self.pointer_rested,
                 finger: self.finger.touching,
                 fling: self.finger.fling,
+                pan_start: self.finger.pan_start,
                 backend_name: self.backend_name,
             }),
             needs_layout: &mut requested_layout,

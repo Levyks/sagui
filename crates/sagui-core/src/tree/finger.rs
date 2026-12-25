@@ -1,12 +1,13 @@
 //! What a finger needs beyond taps and scrolling: handles on selected text, long
 //! presses, pinches, the edges of scrolled content, vibration and the Back gesture.
 
-use super::{Cx, PendingAction, UiTree};
+use super::{Cx, PendingAction, PopupHandle, UiTree};
 use crate::color::Color;
 use crate::command::{KeyChord, UiAction};
 use crate::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use crate::geometry::{Point, Rect, RoundedRect, Vec2};
 use crate::id::NodeId;
+use crate::reactive::RwSignal;
 use crate::render::{PaintCx, RenderList};
 use crate::style::Theme;
 use std::rc::Rc;
@@ -33,10 +34,26 @@ impl Cx<'_> {
     }
 
     /// In [`Event::PointerPan`]: every further movement of this finger comes to this
-    /// widget first, and [`Event::PanEnd`] when it lifts. Nothing flings afterwards.
+    /// widget first, and [`Event::PanEnd`] when it lifts, or [`Event::PointerCancel`] if
+    /// the gesture is given up. Nothing flings afterwards.
     pub fn capture_pan(&mut self) {
         self.pending_actions
             .push(PendingAction::CapturePan(&CAPTURED));
+    }
+
+    /// The [`TouchInfo::places`] of the list this widget is in. What waits for a second
+    /// step, such as an open row, gives up when it changes.
+    pub fn places(&self) -> Option<RwSignal<u64>> {
+        let nodes = self.interaction.as_ref()?.nodes;
+        let mut next = self.node;
+        while let Some(node) = next.and_then(|id| nodes.get(id)) {
+            let widget = node.widget.as_ref();
+            if let Some(places) = widget.and_then(|w| w.touch_info(node.bounds).places) {
+                return Some(places);
+            }
+            next = node.parent;
+        }
+        None
     }
 
     /// Whether the event comes from a finger, and not from a mouse or a pen.
@@ -47,6 +64,12 @@ impl Cx<'_> {
     /// In [`Event::PointerPan`]: momentum scrolls on, no finger is down.
     pub fn is_fling(&self) -> bool {
         self.interaction.as_ref().is_some_and(|cx| cx.fling)
+    }
+
+    /// In [`Event::PointerPan`]: this is the first movement of the finger, which shows
+    /// where it is heading.
+    pub fn is_pan_start(&self) -> bool {
+        self.interaction.as_ref().is_some_and(|cx| cx.pan_start)
     }
 }
 
@@ -62,13 +85,16 @@ pub struct TouchInfo {
     /// The part of the window whose content this widget scrolls, and whether there is
     /// more than fits, sideways and downwards.
     pub scrolls: Option<(Rect, bool, bool)>,
+    /// Set by a list that tells its items apart by their place: it counts the changes
+    /// after which a view inside may stand for another item.
+    pub places: Option<RwSignal<u64>>,
 }
 
 impl TouchInfo {
     pub fn selection(ends: Option<[Option<Rect>; 2]>) -> Self {
         Self {
             selection: ends,
-            scrolls: None,
+            ..Self::default()
         }
     }
 
@@ -80,8 +106,8 @@ impl TouchInfo {
 
     pub fn scrolls(viewport: Rect, sideways: bool, downwards: bool) -> Self {
         Self {
-            selection: None,
             scrolls: Some((viewport, sideways, downwards)),
+            ..Self::default()
         }
     }
 }
@@ -108,7 +134,10 @@ pub struct Overscroll {
 pub(super) struct Finger {
     /// The event being dispatched comes from a finger, or from its momentum.
     pub(super) touching: bool,
+    /// So did the last press, or key.
+    by_finger: bool,
     pub(super) fling: bool,
+    pub(super) pan_start: bool,
     pub(super) pan_owner: Option<(NodeId, &'static CapturedPan)>,
     pub(super) haptic: Option<Haptic>,
     /// The widget that stopped the last bubbling event.
@@ -129,7 +158,7 @@ pub(super) struct Finger {
 #[doc(hidden)]
 pub struct CapturedPan {
     pub(super) moved: fn(&mut UiTree, NodeId, &Event) -> bool,
-    ended: fn(&mut UiTree, NodeId, (f64, f64)),
+    ended: fn(&mut UiTree, NodeId, Option<(f64, f64)>),
 }
 
 static CAPTURED: CapturedPan = CapturedPan {
@@ -158,8 +187,8 @@ struct Handles {
     node: NodeId,
     /// The end being dragged (`true` for the later one), and where the finger holds it.
     held: Option<(bool, Vec2)>,
-    /// The bar with Cut and Copy is open.
-    tools: bool,
+    /// The bar with Cut and Copy.
+    tools: Option<PopupHandle>,
     ink: Option<Rect>,
 }
 
@@ -304,6 +333,36 @@ impl UiTree {
         }
     }
 
+    /// Whether the focus is in `node` or in a popup opened from it, or nowhere.
+    #[doc(hidden)]
+    pub fn may_move_focus_in(&self, node: NodeId) -> bool {
+        self.focused.is_none() || self.focus_chain.contains(&node)
+    }
+
+    /// Focuses the first thing in `node` that can have the focus, unless something in it
+    /// has it. A finger does not bring up the keyboard by this: a text is left alone.
+    /// Returns whether the focus is in it.
+    #[doc(hidden)]
+    pub fn focus_into(&mut self, node: NodeId, visible: bool) -> bool {
+        if self.focused.is_some() && self.focus_chain.contains(&node) {
+            return true;
+        }
+        let Some(&first) = self.focusable_in(Some(node)).first() else {
+            return false;
+        };
+        let finger = self.finger.touching || self.finger.touch.is_some() && self.finger.by_finger;
+        let node = &self.nodes[first];
+        let caret = node
+            .widget
+            .as_ref()
+            .and_then(|w| w.ime_cursor_area(node.bounds));
+        if finger && caret.is_some() {
+            return false;
+        }
+        self.set_focus_inner(Some(first), visible);
+        true
+    }
+
     /// The vibration asked for since the last call, for the host.
     #[doc(hidden)]
     pub fn take_haptic(&mut self) -> Option<Haptic> {
@@ -311,7 +370,8 @@ impl UiTree {
     }
 
     /// While `node` is shown and `active` says so, the Back gesture runs `run`
-    /// instead of leaving the application. The one registered last comes first.
+    /// instead of leaving the application. The innermost node comes first, and of several
+    /// beside each other the last. On one node it is the one registered first.
     pub fn on_back(
         &mut self,
         node: NodeId,
@@ -326,14 +386,29 @@ impl UiTree {
     }
 
     fn back_handler(&self) -> Option<UiAction> {
-        let mut actions = self.action_bindings.iter().rev();
-        let found = actions.find(|&&(node, action)| {
-            action.key() == Some(BACK)
+        let mut found = None;
+        for &(node, action) in &self.action_bindings {
+            if action.key() == Some(BACK)
                 && self.can_interact(node)
                 && self.is_shown(node)
                 && action.is_enabled()
-        });
-        found.map(|&(_, action)| action)
+            {
+                let place = self.place_in_window(node);
+                if found.as_ref().is_none_or(|(best, _)| place > *best) {
+                    found = Some((place, action));
+                }
+            }
+        }
+        found.map(|(_, action)| action)
+    }
+
+    /// The way down to `node`. What is inside another, or after it, compares greater.
+    fn place_in_window(&self, node: NodeId) -> Vec<usize> {
+        let layer = self.overlay_of(node).map_or(0, |i| i + 1);
+        let path = self.place_of(node).map(|place| place.path);
+        std::iter::once(layer)
+            .chain(path.unwrap_or_default())
+            .collect()
     }
 
     /// Whether [`go_back`](Self::go_back) has something to do.
@@ -368,19 +443,21 @@ impl UiTree {
     pub(super) fn long_pressed(&mut self, pos: Point) {
         let modifiers = crate::event::Modifiers::empty();
         let button = MouseButton::Right;
+        self.finger.taken_by = None;
         self.dispatch_event(&Event::PointerDown {
             pos,
             button,
             click_count: 1,
             modifiers,
         });
+        let taken = self.finger.taken_by.is_some();
         self.dispatch_event(&Event::PointerUp {
             pos,
             button,
             modifiers,
         });
         self.dispatch_event(&Event::PointerLeave);
-        if self.has_open_popups() {
+        if taken || self.has_open_popups() {
             self.finger.haptic = Some(Haptic::LongPress);
             self.finger.held = true;
         }
@@ -399,6 +476,10 @@ impl UiTree {
         self.finger.held.then_some(self.pressed.is_some())
     }
 
+    pub(crate) fn set_pan_start(&mut self, start: bool) {
+        self.finger.pan_start = start;
+    }
+
     pub(crate) fn finger_down(&mut self) {
         self.finger.held = false;
         self.finger.fling = false;
@@ -407,6 +488,7 @@ impl UiTree {
 
     pub(crate) fn set_touching(&mut self, touching: bool) {
         self.finger.touching = touching;
+        self.finger.by_finger |= touching;
     }
 
     /// From here to the next finger, what pans is momentum.
@@ -430,9 +512,9 @@ impl UiTree {
 
     // --- Panning and pinching ---
 
-    /// The finger that panned lifted, moving at this many DIPs per second. Returns
-    /// whether a widget had captured the pan.
-    pub(crate) fn end_pan(&mut self, velocity: (f64, f64)) -> bool {
+    /// The finger that panned lifted, moving at this many DIPs per second, or its
+    /// gesture was given up. Returns whether a widget had captured the pan.
+    pub(crate) fn end_pan(&mut self, velocity: Option<(f64, f64)>) -> bool {
         if let Some(touch) = self.finger.touch {
             (touch.lifted)(self);
         }
@@ -449,12 +531,14 @@ impl UiTree {
         taken
     }
 
-    fn end_captured_pan(&mut self, owner: NodeId, velocity: (f64, f64)) {
+    fn end_captured_pan(&mut self, owner: NodeId, velocity: Option<(f64, f64)>) {
         if self.nodes.contains_key(owner) {
-            let event = Event::PanEnd {
-                velocity_x: velocity.0,
-                velocity_y: velocity.1,
-            };
+            let event = velocity.map_or(Event::PointerCancel, |(velocity_x, velocity_y)| {
+                Event::PanEnd {
+                    velocity_x,
+                    velocity_y,
+                }
+            });
             self.dispatch_direct(owner, &event);
             self.process_reactive_updates();
         }
@@ -685,11 +769,11 @@ impl UiTree {
         else {
             return;
         };
-        let again = before.is_some_and(|h| h.node == id && !h.tools);
+        let again = before.is_some_and(|h| h.node == id && h.tools.is_none());
         self.finger.handles = Some(Handles {
             node: id,
             held: None,
-            tools: false,
+            tools: None,
             ink: None,
         });
         self.needs_paint = true;
@@ -701,6 +785,7 @@ impl UiTree {
     }
 
     fn open_text_tools(&mut self) {
+        self.close_text_tools();
         let Some(id) = self.finger.handles.as_ref().map(|h| h.node) else {
             return;
         };
@@ -712,23 +797,27 @@ impl UiTree {
             [Some(a), None] | [None, Some(a)] => a,
             [None, None] => return,
         };
+        // The text may have another popup, such as the list of a select.
+        let before = self.popup_of(id);
         self.dispatch_direct(id, &Event::TextTools { area });
+        let bar = self.popup_of(id).filter(|_| self.popup_of(id) != before);
         if let Some(handles) = &mut self.finger.handles {
-            handles.tools = true;
+            handles.tools = bar;
         }
     }
 
     fn close_text_tools(&mut self) {
-        if let Some(handles) = &mut self.finger.handles
-            && std::mem::take(&mut handles.tools)
-        {
-            let node = handles.node;
-            self.close_popup_for(node);
+        let bar = self.finger.handles.as_mut().and_then(|h| h.tools.take());
+        if let Some(bar) = bar {
+            self.close_popup(bar);
         }
     }
 
     /// Typing and a mouse take the handles away.
     fn hide_handles_for(&mut self, event: &Event) {
+        if matches!(event, Event::PointerDown { .. } | Event::KeyDown { .. }) {
+            self.finger.by_finger = self.finger.touching;
+        }
         let hides = match event {
             Event::PointerDown { .. } => !self.finger.touching,
             Event::KeyDown { .. } | Event::TextInput(_) | Event::Ime(_) => true,
@@ -802,7 +891,7 @@ impl UiTree {
 
     /// Whether `pos` is on the bar of the selected text.
     pub(crate) fn on_text_tools(&self, pos: Point) -> bool {
-        let Some(handles) = self.finger.handles.as_ref().filter(|h| h.tools) else {
+        let Some(bar) = self.finger.handles.as_ref().and_then(|h| h.tools) else {
             return false;
         };
         let Some(hit) = self.hit_test(pos) else {
@@ -811,7 +900,7 @@ impl UiTree {
         let root = self.ancestor_path(hit).last().copied();
         self.overlays
             .iter()
-            .any(|o| Some(o.node) == root && o.owner == Some(handles.node))
+            .any(|o| Some(o.node) == root && o.handle == bar)
     }
 
     /// An action of the bar ran: one that selected more text shows it again.

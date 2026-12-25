@@ -237,7 +237,8 @@ pub enum Event {
     },
     /// The finger of a pan that this widget captured
     /// ([`Cx::capture_pan`](crate::tree::Cx::capture_pan)) lifted, moving at this many
-    /// DIPs per second.
+    /// DIPs per second. A gesture that is given up ends with
+    /// [`PointerCancel`](Self::PointerCancel) instead, and should do nothing.
     PanEnd {
         velocity_x: f64,
         velocity_y: f64,

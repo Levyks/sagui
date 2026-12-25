@@ -15,10 +15,6 @@ use smallvec::{SmallVec, smallvec};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Names the way back among the semantic children.
-#[cfg(feature = "a11y")]
-const BACK_KEY: &str = "\u{0}back";
-
 struct Entry {
     id: u64,
     title: Option<TextSource>,
@@ -232,12 +228,15 @@ impl Widget for Stack {
         if same == self.mounted.len() && same == self.wanted.len() {
             return false;
         }
-        // The focus stays with the page it was on.
+        // The focus stays with the page it was on, and other parts of the window keep it.
+        let moves_focus = tree.may_move_focus_in(self_id);
+        let focus = tree.focus_now().filter(|_| moves_focus);
+        let visible = focus.is_some_and(|(_, visible)| visible);
         self.covered.resize(self.mounted.len(), None);
         let mut returning = None;
         if self.wanted.len() > same {
             self.covered.truncate(same);
-            self.covered.push(tree.focus_now());
+            self.covered.push(focus);
             self.covered.resize(self.wanted.len(), None);
         } else {
             returning = self.covered.get(same).copied().flatten();
@@ -253,17 +252,18 @@ impl Widget for Stack {
         for entry in &self.wanted[same..] {
             let pages = self.pages;
             let node = tree.mount(|tree| {
-                let content = (entry.build)(tree);
+                let mut children = SmallVec::new();
+                if entry.title.is_some() {
+                    children.push(tree.insert_widget(BackButton::new(pages), SmallVec::new()));
+                }
+                children.push((entry.build)(tree));
                 tree.insert_widget(
                     Page {
-                        pages,
                         title: entry.title.clone(),
                         shown: String::new(),
-                        back: String::new(),
-                        pressed: false,
                         bar: 0.0,
                     },
-                    smallvec![content],
+                    children,
                 )
             });
             self.mounted.push((entry.id, node));
@@ -275,7 +275,17 @@ impl Widget for Stack {
         self.moving = true;
         tree.replace_children(self_id, self.children());
         if let Some(focus) = returning {
-            tree.give_focus_back(focus);
+            if moves_focus {
+                tree.give_focus_back(focus);
+            }
+        } else if moves_focus && let Some(&(_, page)) = self.mounted.last() {
+            // To the content, or else to the way back.
+            let parts = tree.children_of(page);
+            for &part in parts.iter().rev() {
+                if tree.focus_into(part, visible) {
+                    break;
+                }
+            }
         }
         true
     }
@@ -367,44 +377,17 @@ impl Widget for Stack {
     }
 }
 
-/// One page over the first: its bar, if it has one, and its content.
+/// One page over the first: its bar with the way back, if it has one, and its content.
 struct Page {
-    pages: Pages,
     title: Option<TextSource>,
     shown: String,
-    /// What the way back is called.
-    back: String,
-    pressed: bool,
     /// Height of the bar.
     bar: f64,
-}
-
-impl Page {
-    fn back_rect(&self, bounds: Rect) -> Rect {
-        Rect::new(
-            bounds.x0,
-            bounds.y0,
-            bounds.x0 + self.bar,
-            bounds.y0 + self.bar,
-        )
-    }
 }
 
 impl Widget for Page {
     fn debug_name(&self) -> &'static str {
         "page"
-    }
-
-    fn initial_flags(&self) -> NodeFlags {
-        if self.title.is_some() {
-            NodeFlags::FOCUSABLE
-        } else {
-            NodeFlags::empty()
-        }
-    }
-
-    fn localization_changed(&mut self, localization: &Localization) {
-        self.back = localization.message(Message::Back).to_string();
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
@@ -432,18 +415,25 @@ impl Widget for Page {
             0.0
         };
         let room = Size::new(c.max.width, (c.max.height - self.bar).max(0.0));
-        let own = cx.measure_child(children[0], BoxConstraints::loose(room));
+        let content = children[children.len() - 1];
+        let own = cx.measure_child(content, BoxConstraints::loose(room));
         Size::new(own.width, own.height + self.bar)
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
         let top = (bounds.y0 + self.bar).min(bounds.y1);
         let rect = Rect::new(bounds.x0, top, bounds.x1, bounds.y1);
-        cx.measure_child(children[0], BoxConstraints::loose(rect.size()));
-        cx.arrange_child(children[0], rect);
+        if let &[back, _] = children {
+            let square = Size::new(self.bar, self.bar);
+            cx.measure_child(back, BoxConstraints::tight(square));
+            cx.arrange_child(back, Rect::from_origin_size(bounds.origin(), square));
+        }
+        let content = children[children.len() - 1];
+        cx.measure_child(content, BoxConstraints::loose(rect.size()));
+        cx.arrange_child(content, rect);
     }
 
-    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
+    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _: NodeFlags) {
         let theme = *cx.theme();
         let c = theme.colors;
         // Covers the page it slides over.
@@ -451,31 +441,11 @@ impl Widget for Page {
         if self.title.is_none() {
             return;
         }
-        let back = self.back_rect(bounds);
-        let round = chrome::rounded(back.inset(-4.0), theme.button.radius);
-        if self.pressed {
-            cx.fill_rounded_rect(round, c.pressed);
-        }
-        if state.contains(NodeFlags::FOCUS_VISIBLE) {
-            chrome::focus_ring(cx, back.inset(-6.0), theme.button.radius);
-        }
-        crate::icons::draw_arrow_left(
-            cx,
-            back.center(),
-            f64::from(theme.metrics.icon_size),
-            c.text,
-        );
-        let text = Rect::new(back.x1, back.y0, bounds.x1 - 8.0, back.y1);
+        let x = bounds.x0 + self.bar;
+        let text = Rect::new(x, bounds.y0, bounds.x1 - 8.0, bounds.y0 + self.bar);
         cx.with_clip(text, |cx| {
-            let y = back.center().y;
-            chrome::text(
-                cx,
-                self.shown.clone(),
-                text.x0,
-                y,
-                theme.typography.heading,
-                c.text,
-            );
+            let (title, y) = (self.shown.clone(), text.center().y);
+            chrome::text(cx, title, x, y, theme.typography.heading, c.text);
         });
         let line = bounds.y0 + self.bar - 0.5;
         cx.draw_line(
@@ -486,78 +456,118 @@ impl Widget for Page {
         );
     }
 
-    fn event(
-        &mut self,
-        cx: &mut Cx<'_>,
-        event: &Event,
-        bounds: Rect,
-        state: NodeFlags,
-    ) -> Propagation {
-        if self.title.is_none() {
-            return Propagation::Continue;
-        }
-        match *event {
-            Event::PointerDown {
-                pos,
-                button: MouseButton::Left,
-                ..
-            } if self.back_rect(bounds).contains(pos) => {
-                self.pressed = true;
-                cx.request_paint();
-                Propagation::Stop
-            }
-            Event::PointerUp { pos, .. } if self.pressed => {
-                self.pressed = false;
-                cx.request_paint();
-                if self.back_rect(bounds).contains(pos) {
-                    self.pages.pop();
-                }
-                Propagation::Stop
-            }
-            Event::PointerCancel if self.pressed => {
-                self.pressed = false;
-                cx.request_paint();
-                Propagation::Continue
-            }
-            Event::KeyDown {
-                key: Key::Enter | Key::Space,
-                modifiers,
-            } if modifiers.is_empty() && state.contains(NodeFlags::FOCUSED) => {
-                self.pages.pop();
-                Propagation::Stop
-            }
-            _ => Propagation::Continue,
-        }
-    }
-
     #[cfg(feature = "a11y")]
     fn semantic_children(&self, bounds: Rect) -> Vec<sagui_core::tree::SemanticChild> {
-        use sagui_core::accesskit::{Action, Node, Role};
-        use sagui_core::tree::SemanticChild;
+        use sagui_core::accesskit::{Node, Role};
         if self.title.is_none() {
             return Vec::new();
         }
-        let area = self.back_rect(bounds);
-        let mut back = Node::new(Role::Button);
-        back.set_label(self.back.clone());
-        back.add_action(Action::Click);
-        back.add_action(Action::Focus);
-        let mut back = SemanticChild::new(BACK_KEY, area, back);
-        back.current = true;
         let mut heading = Node::new(Role::Heading);
         heading.set_label(self.shown.clone());
-        let rest = Rect::new(area.x1, area.y0, bounds.x1, area.y1);
-        vec![back, SemanticChild::new("title", rest, heading)]
+        let rest = Rect::new(
+            bounds.x0 + self.bar,
+            bounds.y0,
+            bounds.x1,
+            bounds.y0 + self.bar,
+        );
+        vec![sagui_core::tree::SemanticChild::new("title", rest, heading)]
+    }
+}
+
+/// The arrow in the bar of a page.
+struct BackButton {
+    pages: Pages,
+    #[cfg_attr(not(feature = "a11y"), allow(dead_code))]
+    name: String,
+    pressed: bool,
+}
+
+impl BackButton {
+    fn new(pages: Pages) -> Self {
+        Self {
+            pages,
+            name: String::new(),
+            pressed: false,
+        }
+    }
+}
+
+impl Widget for BackButton {
+    fn initial_flags(&self) -> NodeFlags {
+        NodeFlags::FOCUSABLE
+    }
+
+    fn localization_changed(&mut self, localization: &Localization) {
+        self.name = localization.message(Message::Back).to_string();
+    }
+
+    fn measure(&mut self, _: &mut TreeLayoutCx<'_>, _: &[NodeId], c: BoxConstraints) -> Size {
+        c.min
+    }
+
+    fn arrange(&mut self, _: &mut TreeLayoutCx<'_>, _: &[NodeId], _: Rect) {}
+
+    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
+        let theme = *cx.theme();
+        if self.pressed {
+            let round = chrome::rounded(bounds.inset(-4.0), theme.button.radius);
+            cx.fill_rounded_rect(round, theme.colors.pressed);
+        }
+        if state.contains(NodeFlags::FOCUS_VISIBLE) {
+            chrome::focus_ring(cx, bounds.inset(-6.0), theme.button.radius);
+        }
+        let icon = f64::from(theme.metrics.icon_size);
+        let ink = if state.contains(NodeFlags::DISABLED) {
+            theme.colors.disabled_text
+        } else {
+            theme.colors.text
+        };
+        crate::icons::draw_arrow_left(cx, bounds.center(), icon, ink);
+    }
+
+    fn event(&mut self, cx: &mut Cx<'_>, event: &Event, bounds: Rect, _: NodeFlags) -> Propagation {
+        match *event {
+            Event::PointerDown {
+                button: MouseButton::Left,
+                ..
+            } => self.pressed = true,
+            Event::PointerUp { pos, .. } if self.pressed => {
+                self.pressed = false;
+                if bounds.contains(pos) {
+                    self.pages.pop();
+                }
+            }
+            Event::PointerCancel if self.pressed => self.pressed = false,
+            Event::KeyDown {
+                key: Key::Enter | Key::Space,
+                modifiers,
+            } if modifiers.is_empty() => {
+                self.pages.pop();
+            }
+            _ => return Propagation::Continue,
+        }
+        cx.request_paint();
+        Propagation::Stop
     }
 
     #[cfg(feature = "a11y")]
-    fn on_child_action(
+    fn accessibility(&self, _: Rect, _: NodeFlags) -> Option<sagui_core::accesskit::Node> {
+        use sagui_core::accesskit::{Action, Node, Role};
+        let mut node = Node::new(Role::Button);
+        node.set_label(self.name.clone());
+        node.add_action(Action::Click);
+        Some(node)
+    }
+
+    #[cfg(feature = "a11y")]
+    fn on_accessibility_action(
         &mut self,
         _: &mut Cx<'_>,
-        key: &str,
-        action: sagui_core::accesskit::Action,
+        request: &sagui_core::accesskit::ActionRequest,
+        _: Rect,
+        _: NodeFlags,
     ) {
-        if key == BACK_KEY && action == sagui_core::accesskit::Action::Click {
+        if request.action == sagui_core::accesskit::Action::Click {
             self.pages.pop();
         }
     }

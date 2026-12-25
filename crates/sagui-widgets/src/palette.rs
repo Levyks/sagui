@@ -599,6 +599,10 @@ impl Widget for SearchBox {
         self.editor.layout(cx, self.text);
     }
 
+    fn touch_info(&self, _: Rect) -> sagui_core::tree::TouchInfo {
+        sagui_core::tree::TouchInfo::selection(self.editor.selection_ends(self.text))
+    }
+
     fn text_input_state(&self) -> Option<TextInputState<'_>> {
         self.editor.input_state()
     }

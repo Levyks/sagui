@@ -183,9 +183,9 @@ impl Widget for Refresh {
     fn event(&mut self, cx: &mut Cx<'_>, event: &Event, _: Rect, _: NodeFlags) -> Propagation {
         match *event {
             // What the content under it had no use for, being at its start.
-            Event::PointerPan { delta_y, .. }
-                if self.held || delta_y > 0.0 && !self.busy && !cx.is_fling() =>
-            {
+            Event::PointerPan {
+                delta_x, delta_y, ..
+            } if self.held || delta_y > delta_x.abs() && !self.busy && !cx.is_fling() => {
                 if !self.held {
                     self.held = true;
                     cx.capture_pan();
@@ -213,6 +213,12 @@ impl Widget for Refresh {
                     cx.haptic(Haptic::Confirm);
                     (self.refresh)();
                 }
+                cx.request_paint();
+                Propagation::Stop
+            }
+            Event::PointerCancel if self.held => {
+                self.held = false;
+                self.pull = 0.0;
                 cx.request_paint();
                 Propagation::Stop
             }

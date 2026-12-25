@@ -341,8 +341,10 @@ impl Widget for Backdrop {
         let sheet = self.sheet.unwrap_or_else(|| cx.is_phone());
         self.is_sheet.set(sheet);
         let (width, height) = if sheet {
-            let width = self.width.map_or(SHEET, |w| w.max(SHEET));
-            (width.min(window.width), window.height * 0.92)
+            // On a phone it goes from edge to edge, whatever width it has elsewhere.
+            let width = self.width.filter(|_| window.width >= SHEET);
+            let width = width.unwrap_or(SHEET).min(window.width);
+            (width, window.height * 0.92)
         } else {
             (width, height)
         };
@@ -389,9 +391,9 @@ impl Widget for Backdrop {
                 return Propagation::Stop;
             }
             // What the content had no use for, being at its start.
-            Event::PointerPan { delta_y, .. }
-                if self.held || self.is_sheet.get() && delta_y > 0.0 && !cx.is_fling() =>
-            {
+            Event::PointerPan {
+                delta_x, delta_y, ..
+            } if self.held || self.is_sheet.get() && delta_y > delta_x.abs() && !cx.is_fling() => {
                 if !self.held {
                     self.held = true;
                     cx.capture_pan();
@@ -400,13 +402,15 @@ impl Widget for Backdrop {
                 cx.request_layout();
                 return Propagation::Stop;
             }
-            Event::PanEnd { velocity_y, .. } if self.held => {
+            Event::PanEnd { .. } | Event::PointerCancel if self.held => {
                 self.held = false;
                 self.slide.jump(self.step, self.pulled);
                 self.step += 1;
                 let far = self.pulled > self.surface.height() * 0.3;
                 self.pulled = 0.0;
-                if velocity_y > 700.0 || far && velocity_y > -200.0 {
+                if let Event::PanEnd { velocity_y, .. } = *event
+                    && (velocity_y > 700.0 || far && velocity_y > -200.0)
+                {
                     self.dismiss(cx);
                 }
                 cx.request_layout();

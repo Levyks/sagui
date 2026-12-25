@@ -8,7 +8,7 @@ use sagui_core::animation::Transition;
 use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Rect, Size, Vec2};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive;
+use sagui_core::reactive::{self, RwSignal, signal};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{ChildClip, Cx, Haptic, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
@@ -115,6 +115,8 @@ impl<V: View> View for SwipeActions<V> {
                 shown: 0.0,
                 cell: 0.0,
                 pressed: None,
+                place: signal(None),
+                closed: false,
             },
             smallvec![child],
         );
@@ -140,6 +142,25 @@ struct Swipe {
     /// Width of one action.
     cell: f64,
     pressed: Option<usize>,
+    /// The row was opened for the item there was at this count of changes.
+    place: RwSignal<Option<Place>>,
+    /// Another item came: it closes without a movement.
+    closed: bool,
+}
+
+/// See [`TouchInfo::places`](sagui_core::tree::TouchInfo::places).
+#[derive(Clone, Copy)]
+struct Place(RwSignal<u64>, u64);
+
+impl Place {
+    fn now(cx: &Cx<'_>) -> Option<Self> {
+        let count = cx.places()?;
+        Some(Self(count, count.get_untracked()))
+    }
+
+    fn has_changed(self) -> bool {
+        self.0.is_alive() && self.0.get() != self.1
+    }
 }
 
 impl Swipe {
@@ -201,13 +222,18 @@ impl Swipe {
 
     /// For those who do not swipe.
     fn open_menu(&self, cx: &mut Cx<'_>, at: sagui_core::geometry::Point) {
+        let place = Place::now(cx);
         let items = self
             .actions
             .iter()
             .zip(&self.titles)
             .map(|(action, title)| {
                 let run = action.run.clone();
-                MenuItem::action(title.clone(), move |_| (run.borrow_mut())())
+                MenuItem::action(title.clone(), move |_| {
+                    if !place.is_some_and(Place::has_changed) {
+                        (run.borrow_mut())();
+                    }
+                })
             });
         let menu = popup_menu(items.collect::<Vec<_>>());
         cx.popup(menu).anchor(at).gap(0.0).open();
@@ -246,6 +272,13 @@ impl Widget for Swipe {
                 changed |= *title != next;
                 *title = next;
             }
+            if self.place.get().is_some_and(Place::has_changed) {
+                self.place.set(None);
+                (self.offset, self.held, self.far) = (0.0, false, false);
+                self.pressed = None;
+                self.closed = true;
+                changed = true;
+            }
             changed
         })
     }
@@ -269,7 +302,7 @@ impl Widget for Swipe {
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
-        let shown = if self.held {
+        let shown = if self.held || std::mem::take(&mut self.closed) {
             self.slide.jump(self.step, self.offset);
             self.offset
         } else {
@@ -328,13 +361,20 @@ impl Widget for Swipe {
 
     fn event(&mut self, cx: &mut Cx<'_>, event: &Event, bounds: Rect, _: NodeFlags) -> Propagation {
         match *event {
-            Event::PointerPan { delta_x, .. } if self.held || delta_x != 0.0 && !cx.is_fling() => {
+            Event::PointerPan {
+                delta_x, delta_y, ..
+            } if self.held || delta_x != 0.0 && !cx.is_fling() => {
                 if !self.held {
                     // Nothing there on the side it would uncover.
                     if self.offset == 0.0 && self.room(delta_x) == 0.0 {
                         return Propagation::Continue;
                     }
+                    // A finger that set out up or down scrolls, however it goes on.
+                    if !cx.is_pan_start() || delta_x.abs() <= delta_y.abs() {
+                        return Propagation::Continue;
+                    }
                     self.held = true;
+                    self.place.set(Place::now(cx));
                     cx.capture_pan();
                 }
                 let next = self.offset + delta_x;
@@ -411,6 +451,10 @@ impl Widget for Swipe {
             }
             Event::PointerCancel => {
                 self.pressed = None;
+                if std::mem::take(&mut self.held) {
+                    self.far = false;
+                    self.go(cx, 0.0);
+                }
                 cx.request_paint();
                 Propagation::Continue
             }

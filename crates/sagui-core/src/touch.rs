@@ -309,7 +309,7 @@ impl TouchGesture {
         }
         if let Some(target) = tree.pinch(None, at.midpoint(pos), 1.0, Vec2::ZERO) {
             tree.disarm_long_press();
-            tree.end_pan((0.0, 0.0));
+            tree.end_pan(None);
             self.state = State::Pinching {
                 target,
                 fingers: [(first, at), (finger, pos)],
@@ -345,7 +345,7 @@ impl TouchGesture {
         tree.disarm_long_press();
         let state = std::mem::take(&mut self.state);
         if let State::Panning { .. } = state {
-            tree.end_pan((0.0, 0.0));
+            tree.end_pan(None);
         }
         if matches!(state, State::Dragging { .. }) || tree.is_dragging() {
             tree.dispatch_event(&Event::PointerCancel);
@@ -439,6 +439,7 @@ impl TouchGesture {
                 let dx = if axes.0 { pos.x - last.x } else { 0.0 };
                 let dy = if axes.1 { pos.y - last.y } else { 0.0 };
                 *last = pos;
+                tree.set_pan_start(samples.is_empty());
                 samples.push_back((now, pos));
                 while samples
                     .front()
@@ -488,7 +489,7 @@ impl TouchGesture {
                 ..
             } => {
                 let velocity = release_velocity(&samples, axes, now);
-                if tree.end_pan(velocity.unwrap_or_default()) {
+                if tree.end_pan(Some(velocity.unwrap_or_default())) {
                     return;
                 }
                 if let Some(velocity) = velocity {

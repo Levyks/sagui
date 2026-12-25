@@ -443,6 +443,32 @@ impl NavigationViewWidget {
         }
     }
 
+    /// Keeps the highlight on a place that the bar has.
+    fn settle_active(&mut self) {
+        if !self.uses_bar() || self.titles.is_empty() {
+            return;
+        }
+        let (count, more) = self.bar_places();
+        if more {
+            self.active = self.active.filter(|&at| at < count);
+        } else {
+            self.active = self.active.or(Some(self.cached_selected));
+        }
+    }
+
+    /// Where an arrow along the bar leads. The place for more is `None`.
+    fn along_bar(&self, forward: bool) -> Option<usize> {
+        let (count, more) = self.bar_places();
+        let enabled = |i: &usize| self.enabled[*i];
+        let at = self.active.unwrap_or(count);
+        if forward {
+            let next = (at + 1..count).find(enabled);
+            next.or(self.active.filter(|_| !more))
+        } else {
+            (0..at).rev().find(enabled).or(self.active)
+        }
+    }
+
     fn bar_rect(&self, bounds: Rect) -> Rect {
         let top = (bounds.y1 - self.look.bar).max(bounds.y0);
         Rect::new(bounds.x0, top, bounds.x1, bounds.y1)
@@ -582,17 +608,11 @@ impl NavigationViewWidget {
     }
 
     fn key(&mut self, cx: &mut Cx<'_>, key: Key, modifiers: Modifiers) -> Propagation {
-        // Along the bar, the arrows go sideways.
-        let (count, key) = if self.uses_bar() {
-            let key = match key {
-                Key::Left => Key::Up,
-                Key::Right => Key::Down,
-                Key::Down | Key::Up => return Propagation::Continue,
-                key => key,
-            };
-            (self.bar_places().0, key)
+        let bar = self.uses_bar();
+        let (count, more) = if bar {
+            self.bar_places()
         } else {
-            (self.titles.len(), key)
+            (self.titles.len(), false)
         };
         let enabled = |i: &usize| self.enabled[*i];
         if key == Key::Escape && self.open {
@@ -608,6 +628,10 @@ impl NavigationViewWidget {
             return Propagation::Continue;
         }
         let next = match key {
+            // Along the bar, the arrows go sideways.
+            Key::Down | Key::Up if bar => return Propagation::Continue,
+            Key::Left | Key::Right if bar => self.along_bar(key == Key::Right),
+            Key::End if more => None,
             Key::Down => match self.active {
                 None => (0..count).find(enabled),
                 Some(at) => (at + 1..count).find(enabled).or(self.active),
@@ -635,6 +659,7 @@ impl NavigationViewWidget {
             _ => return Propagation::Continue,
         };
         self.active = next;
+        self.settle_active();
         cx.request_paint();
         Propagation::Stop
     }
@@ -886,6 +911,7 @@ impl Widget for NavigationViewWidget {
         let left = (bounds.x0 + beside + inset).min(bounds.x1);
         let top = bounds.y0 + self.above_page();
         self.back_closes.set(self.open);
+        self.settle_active();
         let bottom = (bounds.y1 - self.below_page()).max(top);
         let content_rect = Rect::new(left, top, left + width, bottom);
         if let Some(&child) = children.get(self.cached_selected) {
@@ -1041,6 +1067,7 @@ impl Widget for NavigationViewWidget {
             // The arrows start from the page that is open.
             Event::FocusGained => {
                 self.active = Some(self.cached_selected);
+                self.settle_active();
                 Propagation::Continue
             }
             // Keys from the page itself bubble through here and are not the pane's.
@@ -1157,10 +1184,11 @@ impl Widget for NavigationViewWidget {
             item.current = self.active == Some(i);
             item
         });
-        std::iter::once(pane)
-            .filter(|_| toggles)
-            .chain(items)
-            .collect()
+        // In the bar, the place for more comes last.
+        let last = self.uses_bar();
+        let pane = toggles.then_some(pane);
+        let (first, last) = if last { (None, pane) } else { (pane, None) };
+        first.into_iter().chain(items).chain(last).collect()
     }
 
     #[cfg(feature = "a11y")]

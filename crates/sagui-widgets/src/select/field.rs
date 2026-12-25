@@ -482,6 +482,13 @@ impl Widget for SelectField {
         (true, true)
     }
 
+    fn touch_info(&self, _: Rect) -> sagui_core::tree::TouchInfo {
+        let editor = self.editor.as_ref().filter(|_| self.is_open());
+        sagui_core::tree::TouchInfo::selection(
+            editor.and_then(|editor| editor.selection_ends(self.parts.editor)),
+        )
+    }
+
     fn text_input_state(&self) -> Option<TextInputState<'_>> {
         self.editor.as_ref()?.input_state()
     }
@@ -613,6 +620,8 @@ impl Widget for SelectField {
                     Propagation::Continue
                 }
             }
+            // Closed, it shows what is chosen and not a text.
+            Event::LongPress { .. } if !self.searching() => Propagation::Continue,
             _ => self.edit(cx, event, state),
         }
     }

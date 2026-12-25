@@ -586,3 +586,87 @@ mod system_services {
         );
     }
 }
+
+/// crates/sagui/docs/phone.md
+mod phone {
+    use sagui::core::accesskit::Role;
+    use sagui::core::geometry::Vec2;
+    use sagui::core::touch::TouchPhase::{Ended, Moved, Started};
+    use sagui::headless::TestHarness;
+    use sagui::prelude::*;
+    use std::time::Duration;
+
+    fn pages() -> impl View {
+        let pages = Pages::new();
+        page_stack(
+            pages,
+            button("Details").on_click(move || pages.push("Details", || label("More here"))),
+        )
+    }
+
+    fn places() -> impl View {
+        navigation_view(
+            signal(0),
+            vec![
+                nav_item("Home", label("Home")),
+                nav_item("Settings", label("Settings")),
+            ],
+        )
+        .display_mode(PaneDisplayMode::Auto)
+        .bottom_bar()
+    }
+
+    fn inbox(busy: RwSignal<bool>) -> impl View {
+        let row = swipe_actions(row![label("Message")].padding(16)).trailing([swipe_action(
+            "Delete",
+            || println!("deleted"),
+        )
+        .danger()]);
+        pull_to_refresh(scroll_viewer(row), busy, move || busy.set(true))
+    }
+
+    fn phone(view: impl View) -> TestHarness {
+        let theme = Theme::sagui().density(Density::Touch);
+        let ui = TestHarness::new(view).with_size(360.0, 720.0);
+        let mut ui = ui.bind_theme(theme);
+        ui.pump_frame();
+        ui
+    }
+
+    #[test]
+    fn the_examples_do_what_the_page_says() {
+        let mut ui = phone(pages());
+        ui.button("Details").click();
+        ui.advance_time(Duration::from_secs(1));
+        assert!(ui.drawn_texts().contains(&"More here"));
+        assert!(ui.go_back());
+
+        let mut ui = phone(places());
+        assert!(ui.by_role(Role::Link).name("Settings").center().y > 600.0);
+
+        let busy = signal(false);
+        let mut ui = phone(inbox(busy));
+        let top = Point::new(100.0, 20.0);
+        ui.touch(Started, 0, top);
+        for step in 1..=30 {
+            ui.advance_time(Duration::from_millis(16));
+            ui.touch(Moved, 0, top + Vec2::new(0.0, f64::from(step) * 10.0));
+        }
+        ui.touch(Ended, 0, top + Vec2::new(0.0, 300.0));
+        assert!(busy.get());
+    }
+}
+
+/// crates/sagui/docs/android.md
+#[cfg(feature = "native")]
+#[allow(dead_code)]
+mod android {
+    use sagui::prelude::*;
+
+    sagui::android_main!(run);
+
+    // Opens a window, so it is only compiled.
+    pub fn run() {
+        App::new().title("Hello").run(|| text("Hello"));
+    }
+}
