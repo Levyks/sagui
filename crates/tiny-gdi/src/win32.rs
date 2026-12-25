@@ -14,10 +14,10 @@ use windows_sys::Win32::Graphics::Gdi::{
     CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateRectRgn,
     DIB_RGB_COLORS, DT_LEFT, DT_NOCLIP, DT_NOPREFIX, DT_SINGLELINE, DT_TOP, DeleteDC, DeleteObject,
     DrawTextW, ETO_OPTIONS, ExtTextOutW, FF_SWISS, FW_BOLD, FW_SEMIBOLD,
-    GGI_MARK_NONEXISTING_GLYPHS, GdiFlush, GetDC, GetGlyphIndicesW, GetTextExtentExPointW,
-    GetTextExtentPoint32W, GetTextFaceW, GetTextMetricsW, HBITMAP, HDC, HFONT, HGDIOBJ,
-    OUT_DEFAULT_PRECIS, RGBQUAD, ReleaseDC, SRCCOPY, SelectClipRgn, SelectObject, SetBkMode,
-    SetTextCharacterExtra, SetTextColor, TEXTMETRICW, TRANSPARENT,
+    GGI_MARK_NONEXISTING_GLYPHS, GdiFlush, GetCharWidth32W, GetDC, GetGlyphIndicesW,
+    GetTextExtentExPointW, GetTextExtentPoint32W, GetTextFaceW, GetTextMetricsW, HBITMAP, HDC,
+    HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, RGBQUAD, ReleaseDC, SRCCOPY, SelectClipRgn, SelectObject,
+    SetBkMode, SetTextCharacterExtra, SetTextColor, TEXTMETRICW, TRANSPARENT,
 };
 use windows_sys::Win32::Graphics::GdiPlus::{
     CombineModeReplace, CompositingModeSourceCopy, CompositingModeSourceOver, FillModeAlternate,
@@ -136,11 +136,11 @@ fn uneven_digit_cell(dc: HDC, text: &[u16]) -> Option<i32> {
     if !text.iter().any(digit) {
         return None;
     }
-    let widths = std::array::from_fn::<i32, 10, _>(|i| {
-        let mut one = SIZE::default();
-        unsafe { GetTextExtentPoint32W(dc, &(u16::from(b'0') + i as u16), 1, &mut one) };
-        one.cx
-    });
+    // One call for all ten: this runs for every run of tabular text.
+    let mut widths = [0i32; 10];
+    if unsafe { GetCharWidth32W(dc, u32::from(b'0'), u32::from(b'9'), widths.as_mut_ptr()) } == 0 {
+        return None;
+    }
     let widest = widths.into_iter().max()?;
     widths
         .iter()

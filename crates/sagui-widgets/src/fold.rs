@@ -76,6 +76,49 @@ pub(crate) fn has_words(text: &str, query: &str) -> bool {
     })
 }
 
+/// [`fold`] added to the end of `into`, so that a buffer can be used again.
+pub(crate) fn fold_into(into: &mut String, text: &str) {
+    if text.is_ascii() {
+        let start = into.len();
+        into.push_str(text);
+        into[start..].make_ascii_lowercase();
+    } else {
+        into.extend(text.chars().flat_map(fold_char));
+    }
+}
+
+/// [`matches_words`] for one query and many texts, as a search over rows does:
+/// the query is folded when it changes and every text goes into one buffer.
+#[derive(Default)]
+pub(crate) struct Finder {
+    asked: String,
+    query: String,
+    text: String,
+}
+
+impl Finder {
+    /// Whether `parts`, taken as lines of one text, have the words of `asked`.
+    pub(crate) fn matches<S: AsRef<str>>(
+        &mut self,
+        asked: &str,
+        parts: impl IntoIterator<Item = S>,
+    ) -> bool {
+        if self.asked != asked {
+            asked.clone_into(&mut self.asked);
+            self.query.clear();
+            fold_into(&mut self.query, asked);
+        }
+        self.text.clear();
+        for (at, part) in parts.into_iter().enumerate() {
+            if at > 0 {
+                self.text.push('\n');
+            }
+            fold_into(&mut self.text, part.as_ref());
+        }
+        has_words(&self.text, &self.query)
+    }
+}
+
 /// The bytes of `text` to mark for `query`, when `text` matches it.
 pub(crate) fn find(text: &str, query: &str) -> Option<Range<usize>> {
     matches_words(text, query).then(|| find_part(text, query))?
@@ -126,6 +169,29 @@ mod tests {
         assert_eq!(find("red apple pie", "pie red"), Some(10..13));
         assert_eq!(find("red apple", "apple pie"), None);
         assert_eq!(find_part("red apple", "pie apple"), Some(4..9));
+    }
+
+    #[test]
+    fn a_finder_answers_as_matches_words_does() {
+        let texts = [
+            "Zoom out",
+            "São Paulo\nBrasil",
+            "ΟΔΟΣ",
+            "Sa\u{303}o",
+            "New York",
+            "",
+        ];
+        let queries = ["zoom o", "bra SÃO", "οδος", "sao", "new new", "  ", "x"];
+        let mut finder = Finder::default();
+        for query in queries {
+            for text in texts {
+                assert_eq!(
+                    finder.matches(query, text.split('\n')),
+                    matches_words(text, query),
+                    "{text:?} {query:?}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -49,8 +49,9 @@ pub(crate) fn factory<T: Choice>(source: impl IntoSource<T> + 'static) -> Sugges
         engine.set_group(Some(Grouping::new(Rc::new(|item: &T| {
             item.group().map(|g| g.into_owned()).unwrap_or_default()
         }))));
-        engine.set_matcher(Some(Rc::new(|item: &T, text| {
-            crate::fold::matches_words(&item.label(), text)
+        let finder = std::cell::RefCell::new(crate::fold::Finder::default());
+        engine.set_matcher(Some(Rc::new(move |item: &T, text| {
+            finder.borrow_mut().matches(text, [item.label()])
         })));
         engine.set_narrowing();
         engine.start_lazy();
