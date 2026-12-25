@@ -1,13 +1,13 @@
 # Migrating from 0.4 to 0.5
 
-For an application on 0.4.1. Read the checklist, then search [the table](#compile-errors-by-old-name) for each name the compiler complains about. The [silent changes](#what-changes-without-a-compile-error) are the ones the compiler will not tell you about.
+For an application on 0.4.0 or 0.4.1 (on 0.4.0, also read [what 0.4.1 changed](#coming-from-040)). Read the checklist, then search [the table](#compile-errors-by-old-name) for each name the compiler complains about. The [silent changes](#what-changes-without-a-compile-error) are the ones the compiler will not tell you about.
 
-`text` blocks are 0.4.1 code, compiled once against 0.4.1. `rust` blocks are compiled and run by `crates/sagui/tests/migration_05.rs`.
+`text` blocks are 0.4 code, compiled once against 0.4.1. `rust` blocks are compiled and run by `crates/sagui/tests/migration_05.rs`.
 
 ## Checklist
 
 1. Set `sagui` and any `sagui-*` dependency to `0.5`. The minimum Rust version is unchanged.
-2. Fix the theme: `from_seed`, `Theme::dark()` and the flat colour fields are gone.
+2. Fix the theme: `from_seed`, `Theme::LIGHT`, `Theme::DARK`, `Theme::dark()` and the flat colour fields are gone.
 3. Replace `combo_box`, `list_box`, `grid_view`, `tree_view`, `segmented_control` and the `table` column methods.
 4. Give `toast_host` a `toasts()` queue.
 5. Annotate validation closures that return `Err("…".into())`.
@@ -24,6 +24,12 @@ For an application on 0.4.1. Read the checklist, then search [the table](#compil
 | `BuiltInAccent` | `Accent`; `Terracotta` is `Accent::Custom(color)` |
 | `Button::style(\|theme, flags\| …)` | `.style(\|style, theme, flags\| …)`; `style` is the finished one |
 | `combo_box`, `ComboBox` | [`select`](#combo_box-to-select) |
+| a column or label closure, such as `\|row\| &row.name`: E0282 or E0631 | name the item type: `\|row: &Package\| &row.name`, or name it on the column: `Column::<Package>::text(..)`; see [columns](#table-list-and-select) |
+| `Cx::open_popup` or `UiTree::open_popup_at` as the last expression of a closure: E0308, found `PopupHandle` | end it with `;`, or keep the handle. The view given to `open_popup_at` must be `'static` |
+| `keyed_tabs` returned as `TabControl`, with a key that is not a `String` | `TabControl<K>`, from `sagui::widgets` |
+| your own trait on views with a method such as `width`, `max_width` or `centered`: E0034 | `ViewExt` has these now; rename yours or name the trait in the call |
+| `sagui::widgets::data`, `widgets::misc::segmented_control`, `widgets::syntax::tokenize` and the module of any removed control | the controls are at the root of `sagui::widgets` and in the prelude |
+| `sagui::core::render::text_service`, `sagui::sw`, `RenderBackend::Software` | add the feature `sw` (`wgpu` also brings `text_service`), see [renderers](#default-renderers) |
 | `Cx::open_child_popup`, `popup_depth`, `trim_popups`; `UiTree::open_popup_for`, `trim_popups` | `Cx::popup(…)` and the returned `PopupHandle`; see [popups](popups.md) |
 | `DataObject` in `Event::DragOver`, `Drop` | `DragEvent`; see [drag and drop](drag-and-drop.md) |
 | `Row<T>::with` with a type that is not `Default`, error E0277 | `row.try_with(f)`, which returns an `Option`; the item may be gone. Do not derive `Default` on your type, whatever rustc suggests. |
@@ -37,7 +43,7 @@ For an application on 0.4.1. Read the checklist, then search [the table](#compil
 | `list(…).column…` | `table(…)`; `list` is no longer a table |
 | `list_box`, `ListBox` | [`list`](#list_box-to-list) |
 | `LocaleFormats { … }` literal | add `weekday_names`, `long_date`, `hour12`, `day_periods` |
-| `MenuItem::Action { … }` pattern | add `..`; new `danger`, and `icon` is an `ItemIcon` |
+| `MenuItem::Action { … }` or `Submenu { … }` pattern | add `..`; new `danger` and submenu `icon`, and `icon` is an `ItemIcon` |
 | `number_input(…).on_change` | the closure takes the value's own type |
 | `PaneDisplayMode::Top` | removed, it did nothing; use `Auto` or `Left` |
 | `multi_line_text_box(…).language(…)`, `.line_numbers(…)` | [`code_box`](#code) |
@@ -54,7 +60,7 @@ For an application on 0.4.1. Read the checklist, then search [the table](#compil
 | `Table::column_width`, `sort_by`, `row` | `.width`, `.sort_by` and `Column::view` on a [`Column`](#table-list-and-select) |
 | `Table::multi_selection` | `.selected_many` |
 | `Table::selection(signal(Option<K>))` | `.selected`; `.selection` now takes a `TableSelection<K>` |
-| `Theme::dark()`, `Theme::light()` | `Theme::sagui().dark()`, `.light()` |
+| `Theme::DARK`, `Theme::LIGHT`, `Theme::dark()`, `Theme::light()` | `Theme::sagui().dark()`, `.light()`; see [theme](#theme) |
 | `Theme { … }` literal, `Theme: Eq` | a preset with `.configure(…)`; `Theme` is only `PartialEq` |
 | `Theme::from_seed`, `ThemeSeed`, `ThemeVariant` | [presets and modifiers](#theme) |
 | `toast_host(signal(None::<String>), …)` | [`toast_host(toasts(), …)`](#toasts) |
@@ -76,6 +82,7 @@ The default features now pick the renderer by target, with the feature `native` 
 A default Windows application goes from the software renderer to Direct2D, with GDI behind it:
 
 - Text is drawn by DirectWrite with ClearType, so it looks different and wraps a little differently.
+- With the `wgpu` feature, Windows uses DirectX 12 or Vulkan. OpenGL is no longer built there.
 - It uses more memory: about 30 to 45 MB of private memory for a small window, against 4 to 6 MB with GDI or software. Choose `gdi` if that matters.
 - The executable is smaller, about 1.7 MB against 3.3 MB for a counter, and `sagui::sw` needs the feature `sw`.
 
@@ -125,6 +132,27 @@ fn styled() -> impl View {
         foreground: theme.colors.danger,
         border: None,
         radius: 0.0,
+    })
+}
+```
+
+The constants `Theme::LIGHT` and `Theme::DARK` are now built by calls. A theme made with `.light()` or `.dark()` carries its mode in `dark`, so ask that instead of comparing themes:
+
+```text
+button("Toggle").on_click(move || {
+    theme.update(|t| {
+        *t = if *t == Theme::LIGHT { Theme::DARK } else { Theme::LIGHT };
+    });
+});
+```
+
+```rust
+fn toggle(theme: Signal<Theme>) -> impl View {
+    button("Toggle").on_click(move || {
+        theme.update(|t| {
+            let next = Theme::sagui();
+            *t = if t.dark { next.light() } else { next.dark() };
+        });
     })
 }
 ```
@@ -186,7 +214,7 @@ fn chosen(value: Signal<Option<u32>>) -> impl View {
 }
 ```
 
-A column takes what was said about "the previous column" as its own methods.
+A column takes what was said about "the previous column" as its own methods. A closure that returns a borrow from the item, or compares two items, needs the item type written: `|f: &Fruit|`, or `Column::<Fruit>::text(..)`. Rust cannot take it from the table the column goes into.
 
 `.column_text(..).cell_view(..)` kept the text for sorting and accessibility. A `Column::view` has none until you give it: add `.as_text(…)`, which is used to sort, copy, find the cell by text and name the row. Without it the column silently loses all four. Add `.sort_key(…)` or `.sort_by(…)` when the order of the text is not the order you want.
 
@@ -251,6 +279,18 @@ The value is any `Clone + PartialEq + Default` type, not only a position. Withou
 ## Code
 
 `multi_line_text_box` is now a plain text field. Code, edited or only shown, is a `code_box`.
+
+A plain `multi_line_text_box` now wraps long lines; 0.4 scrolled them sideways. Say `.word_wrap(false)` for the old behaviour. A `code_box` does not wrap unless asked.
+
+```text
+multi_line_text_box(notes) // long lines scrolled sideways
+```
+
+```rust
+fn notes(text: Signal<String>) -> impl View {
+    multi_line_text_box(text).word_wrap(false)
+}
+```
 
 ```text
 syntax_viewer(source)
@@ -336,6 +376,9 @@ A rule may return any error that converts into `ValidationError`: a `&str`, a `S
 
 | Area | 0.4.1 | 0.5 |
 | --- | --- | --- |
+| Multi-line text box | a long line scrolled sideways | wraps; `.word_wrap(false)` for the old way. Its text size and padding come from the theme. |
+| Press on empty space or plain text | a focused field kept the focus | the field loses it, so what happens when a field is left happens then |
+| Fixed and maximum sizes | the minimum of a parent could win over them, and wrapped text could lose its last line | the fixed or maximum size wins, and text is measured at the width it gets, so a view may be narrower or taller |
 | Look | blue accent | `Theme::sagui()`, with the indigo accent; `Theme::windows()` is the blue one. Sizes and fonts differ, so pixel snapshots fail. |
 | Theme mode | | `.dark()` or `.light()` keeps that mode on any system; see [theming](theming.md#applying-it). Colour edits made with `configure` are lost when the mode changes. |
 | Number input | range 0 to 100; a value outside was shown clamped | no range; a value outside a range you set is shown as it is, with an error. `.clamp(true)` clamps. Thousands are grouped. |
@@ -368,12 +411,27 @@ In tests:
 - Tab order has changed (see above), so tests that count Tab presses may land elsewhere.
 - A checkable menu item has the role `MenuItemCheckBox`, so `ui.menu_item(…)` does not find it: use `ui.by_role(Role::MenuItemCheckBox)`.
 - A tooltip needs `advance_time(Duration::from_millis(500))` before it is visible.
+- `expect_text` fails for text that is only painted, as by `custom_paint`, and carried by no semantic node.
 - Headless tests run with reduced motion; `TestApp::builder().reduced_motion(false)` to step through a transition.
 
 A custom `Locale` should translate the new messages too, among them the name of a splitter and the actions that move and resize (`SplitterName`, `MoveUp`, `MoveDown`, `MoveIntoAbove`, `MoveOut`, `MoveLeft`, `MoveRight`, `MoveToNextTabs`, `MoveToPreviousTabs`, `WidenColumn`, `NarrowColumn`).
 
+## Coming from 0.4.0
+
+0.4.1 removed and renamed nothing, but changed this without a compile error:
+
+- `show`, `when`, `switch`, `for_each` and layout containers that paint no background no longer take input on their empty space. To block clicks with one, give it a background.
+- Popups can hold popups. Escape and outside clicks close one level at a time, and `popup()` sets its signal to `false` however it is closed.
+- Single-line inputs keep their height beside a taller grid cell or in a stretched stack.
+- An app starts in the system's light or dark mode unless a signal is passed to `App::theme`.
+- `.required()` messages follow the app's language.
+- An empty `select` opens a "No items" row, and long table and list text ends in an ellipsis.
+
+The [release notes](../../../CHANGELOG.md#041) have the rest.
+
 ## Worth adopting
 
+- `slider(..).on_change(..)`, which 0.4 did not have, is called for every step while the thumb is dragged.
 - `splitter(…).label("Sidebar width")` names a divider for screen readers.
 - `.centered(560.)` for a page of at most that width in the middle of the window.
 - `App::theme_mode` takes a signal, so light, dark or the system's can be a setting that applies while running.
@@ -394,7 +452,7 @@ A custom `Locale` should translate the new messages too, among them the name of 
 
 # The removed controls
 
-`combo_box`, `list_box`, `grid_view` and `tree_view` held strings and positions. The new controls keep your items, each with a key, and select by key. Sources are signals or memos of a `Vec`, or a `remote` loader. A fixed list of strings becomes `signal(vec![…])`, or `select_of(…)`. Keys must be unique: if labels repeat, use `labels.into_iter().enumerate()` and `.0` as the key.
+`combo_box`, `list_box`, `grid_view` and `tree_view` held strings and positions. The new controls keep your items, each with a key, and select by key. Sources are signals or memos of a `Vec`, or a `remote` loader. A fixed list of strings becomes `signal(vec![…])`; `select_of(signal)` needs no key, and `list` takes `|s: &String| s.clone()` for one. Keys must be unique: if labels repeat, use `labels.into_iter().enumerate()` and `.0` as the key.
 
 ## `combo_box` to `select`
 
@@ -422,6 +480,18 @@ fn after(chosen: Signal<Option<u32>>) -> impl View {
         .search()
         .selected(chosen)
         .width(220)
+}
+```
+
+A list of strings, chosen by the string:
+
+```text
+combo_box(index, vec!["Apple".into(), "Banana".into()])
+```
+
+```rust
+fn by_name(chosen: Signal<Option<String>>) -> impl View {
+    select_of(signal(names())).selected(chosen)
 }
 ```
 
@@ -617,6 +687,16 @@ tree_view(chosen, roots)
     .size(260, 200)
 ```
 
+Your own type replaces `TreeNode`. It needs a key, a label and, for branches, its children:
+
+```rust
+struct Folder {
+    id: &'static str,
+    name: &'static str,
+    children: Vec<Folder>,
+}
+```
+
 ```rust
 fn after(
     chosen: Signal<Option<&'static str>>,
@@ -632,7 +712,16 @@ fn after(
 }
 ```
 
-Lazy branches:
+Lazy branches. What `TreeNode::lazy` marked is now a question you answer about the item, here with a field:
+
+```rust
+struct Node {
+    id: String,
+    branch: bool,
+}
+```
+
+A tree may have both `.children` and `.lazy`: `.lazy` speaks for the items it answers `true` for.
 
 ```rust
 /// `on_expand`: answer at once. `on_expand_async`: keep the [`TreeLoad`] and
