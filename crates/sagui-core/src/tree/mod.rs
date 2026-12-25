@@ -729,7 +729,7 @@ pub trait Widget: 'static {
         1.0
     }
 
-    /// How far to the right of its place, in DIPs, the child at `index` is drawn. Asked
+    /// How far below its place, in DIPs, the child at `index` is drawn. Asked
     /// only after [`PaintCx::move_children`](crate::render::PaintCx::move_children).
     fn child_paint_offset(&self, _index: usize) -> f64 {
         0.0

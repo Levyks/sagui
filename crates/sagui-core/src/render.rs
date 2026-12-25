@@ -778,7 +778,7 @@ impl<'a> PaintCx<'a> {
     }
 
     /// Says that some children are to be drawn away from where they were laid out,
-    /// so that [`Widget::child_paint_offset`](crate::tree::Widget::child_paint_offset)
+    /// so that [`Widget::child_paint_offset`](crate::tree::Widget)
     /// is asked for each of them. Holds until the widget is painted again.
     pub fn move_children(&mut self) {
         // Handed over as a function, so that a program without such a widget

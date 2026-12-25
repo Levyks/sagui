@@ -134,9 +134,9 @@ pub enum Message {
     ReorderMovedManyInto,
     /// What a screen reader calls the handle of a splitter which was given no name.
     SplitterName,
-    /// Moves a row or a navigation entry up one place; an action for screen readers.
+    /// Moves a row up one place; an action for screen readers.
     MoveUp,
-    /// Moves a row or a navigation entry down one place.
+    /// Moves a row down one place.
     MoveDown,
     /// Makes a tree node the last child of the node above it.
     MoveIntoAbove,
