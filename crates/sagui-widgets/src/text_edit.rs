@@ -628,13 +628,19 @@ impl TextBuffer {
         if !policy.editable || text.is_empty() {
             return Outcome::Handled;
         }
-        self.cancel_preedit();
+        let composed = self.cancel_preedit();
         let kind = if text.contains('\n') {
             EditKind::Other
         } else {
             EditKind::Typing
         };
-        self.replace(kind, self.selection_or_caret(), &text)
+        let outcome = self.replace(kind, self.selection_or_caret(), &text);
+        // Refused, as over `max_length`: the model still holds the composed text.
+        if composed && outcome != Outcome::Edited {
+            self.publish();
+            return Outcome::Edited;
+        }
+        outcome
     }
 
     /// The text and the selection for [`Widget::text_input_state`](sagui_core::tree::Widget::text_input_state).
@@ -661,6 +667,13 @@ impl TextBuffer {
     ) -> Outcome {
         if !policy.editable {
             return Outcome::Handled;
+        }
+        // The host's ranges are over a text that holds what is being composed,
+        // so that becomes text like any other, undone with what follows.
+        let composed = self.preedit.take();
+        let held = composed.as_ref().map(|_| self.cached_text.clone());
+        if composed.is_some() {
+            self.last_edit = None;
         }
         let underlined = self.underline.take().is_some();
         let chars =
@@ -697,13 +710,40 @@ impl TextBuffer {
         if underlined || self.underline.is_some() {
             outcome = outcome.or_moved();
         }
+        if let (Some(composed), Some(mut original)) = (composed, held) {
+            if outcome == Outcome::Edited {
+                self.undo_stack.pop();
+            }
+            let before = composed.before;
+            original.replace_range(
+                before.at..before.at + before.inserted.len(),
+                &before.removed,
+            );
+            let (from, to, new) = difference(&original, &self.cached_text);
+            if from != to || !new.is_empty() {
+                let step = Change {
+                    at: from,
+                    removed: original[from..to].to_owned(),
+                    inserted: new.to_owned(),
+                    selection: before.selection,
+                };
+                self.undo_stack.push(step);
+                self.redo_stack.clear();
+            }
+            self.last_edit = None;
+        }
         outcome
     }
 
     /// Replaces the whole text as one undoable step (clear button, assistive technology).
     pub fn replace_all(&mut self, text: &str) -> Outcome {
-        self.cancel_preedit();
-        self.replace(EditKind::Other, (0, self.char_len()), text)
+        let composed = self.cancel_preedit();
+        let outcome = self.replace(EditKind::Other, (0, self.char_len()), text);
+        if composed && outcome != Outcome::Edited {
+            self.publish();
+            return Outcome::Edited;
+        }
+        outcome
     }
 
     #[cfg(test)]
@@ -782,7 +822,7 @@ impl TextBuffer {
         }
         let edits = std::mem::take(&mut *self.menu.edits.borrow_mut());
         for edit in edits {
-            self.cancel_preedit();
+            let composed = self.cancel_preedit();
             match edit {
                 MenuEdit::Undo => {
                     self.undo();
@@ -800,6 +840,10 @@ impl TextBuffer {
                 MenuEdit::ReplaceAll(text) => {
                     self.replace_all(&text);
                 }
+            }
+            // Also when the edit did nothing, so the model is not left with it.
+            if composed {
+                self.publish();
             }
             changed = true;
         }

@@ -2,7 +2,7 @@
 //! was typed, and after a form reset.
 use super::*;
 use sagui_core::accesskit::Role;
-use sagui_core::event::{Key, Modifiers};
+use sagui_core::event::{Event, ImeEvent, Key, Modifiers};
 use sagui_core::reactive::{Binding, RwSignal, ValidatedSignal, signal};
 use sagui_widgets::{
     FormState, NumberValue, NumericUpDown, SimpleDate, SimpleTime, date_picker, form,
@@ -323,5 +323,100 @@ fn closing_a_dialog_closes_what_was_opened_from_it() {
         ui.pump_frame();
         assert!(!open.get(), "number {which} stayed open");
         assert!(!ui.has_open_popups(), "number {which}");
+    }
+}
+
+/// A text field with `text` in it, focused, the caret at the end.
+fn text_field(multiline: bool, text: &str, max: usize) -> (TestHarness, RwSignal<String>) {
+    use sagui_widgets::{multi_line_text_box, text_box};
+    let value = signal(text.to_owned());
+    let mut ui = if multiline {
+        TestHarness::new(vstack((multi_line_text_box(value).max_length(max),)))
+    } else {
+        TestHarness::new(vstack((text_box(value).max_length(max),)))
+    };
+    ui.press_key(Key::Tab, NONE);
+    ui.press_key(Key::End, CTRL);
+    ui.press_key(Key::End, NONE);
+    (ui, value)
+}
+
+fn compose(ui: &mut TestHarness, text: &str) {
+    ui.dispatch(Event::Ime(ImeEvent::Preedit {
+        text: text.into(),
+        cursor: None,
+    }));
+}
+
+#[test]
+fn a_commit_the_limit_refuses_takes_the_composed_text_out_of_the_value() {
+    for multiline in [false, true] {
+        let (mut ui, value) = text_field(multiline, "ab", 2);
+        compose(&mut ui, "ni");
+        ui.dispatch(Event::Ime(ImeEvent::Commit("x".into())));
+        ui.pump_frame();
+        assert_eq!(value.get(), "ab");
+    }
+}
+
+#[test]
+fn replace_text_during_a_composition_makes_one_step_of_both() {
+    for multiline in [false, true] {
+        let (mut ui, value) = text_field(multiline, "abc", 100);
+        compose(&mut ui, "é");
+        // The host's range is over the text with the composition in it.
+        ui.dispatch(Event::ReplaceText {
+            range: 1..5,
+            text: "Z".into(),
+            selection: (2, 2),
+            composing: None,
+        });
+        assert_eq!(value.get(), "aZ");
+        compose(&mut ui, "");
+        assert_eq!(value.get(), "aZ", "the composition is over");
+        ui.press_key(Key::Char('z'), CTRL);
+        assert_eq!(value.get(), "abc");
+        ui.press_key(Key::Char('y'), CTRL);
+        assert_eq!(value.get(), "aZ");
+    }
+}
+
+#[test]
+fn replace_text_takes_any_range_a_host_sends() {
+    let ranges = [0..0, 0..999, 999..1000, 5..2, 2..4, 3..3];
+    for range in ranges {
+        for composing in [false, true] {
+            let (mut ui, value) = text_field(false, "aé👨‍👩‍👧z", 100);
+            if composing {
+                compose(&mut ui, "漢字");
+            }
+            ui.dispatch(Event::ReplaceText {
+                range: range.clone(),
+                text: "🇧🇷".into(),
+                selection: (999, 3),
+                composing: Some(998..2),
+            });
+            compose(&mut ui, "x");
+            compose(&mut ui, "");
+            for _ in 0..4 {
+                ui.press_key(Key::Char('z'), CTRL);
+            }
+            assert_eq!(value.get(), "aé👨‍👩‍👧z", "{range:?} composing {composing}");
+        }
+    }
+}
+
+#[test]
+fn a_write_from_outside_leaves_the_caret_between_characters() {
+    for (next, typed) in [("👨‍👩‍👧b", "👨‍👩‍👧Xb"), ("e\u{301}b", "e\u{301}Xb")]
+    {
+        for multiline in [false, true] {
+            let (mut ui, value) = text_field(multiline, "ab", 100);
+            ui.press_key(Key::Left, NONE);
+            value.set(next.into());
+            ui.pump_frame();
+            ui.type_text("X");
+            assert_eq!(value.get(), typed, "multiline {multiline}");
+        }
     }
 }
