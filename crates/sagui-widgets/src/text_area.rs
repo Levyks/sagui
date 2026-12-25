@@ -172,6 +172,7 @@ impl Area {
                 advance: None,
                 char_widths: FxHashMap::default(),
                 measured_scale: 0.,
+                text_probe: Size::ZERO,
                 bounds: Rect::ZERO,
                 upstream: false,
                 goal_x: None,
@@ -297,6 +298,8 @@ pub(crate) struct TextAreaWidget {
     advance: Option<f64>,
     char_widths: FxHashMap<char, f64>,
     measured_scale: f64,
+    /// A sample as last measured. It differs under another text measurer.
+    text_probe: Size,
     bounds: Rect,
     /// Caret sits at the end of a wrapped row rather than the start of the next one.
     upstream: bool,
@@ -1140,7 +1143,12 @@ impl Widget for TextAreaWidget {
             let mono = FontSpec::new(FontFamily::Monospace, FontWeight::Normal);
             self.digit_width = cx.measure_text_styled("0000000000", font_size, &mono).width / 10.0;
         }
-        if self.measured_scale != cx.dpi_scale() || self.font_size != font_size {
+        let probe = cx.measure_text_styled("Ag... 0123456789", font_size, &self.font());
+        if self.measured_scale != cx.dpi_scale()
+            || self.font_size != font_size
+            || self.text_probe != probe
+        {
+            self.text_probe = probe;
             self.measured_scale = cx.dpi_scale();
             self.font_size = font_size;
             self.char_widths.clear();
