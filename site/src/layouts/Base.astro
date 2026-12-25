@@ -7,8 +7,8 @@ import Mark from '../components/Mark.astro';
 import Search from '../components/Search.astro';
 import { url } from '../lib/demos';
 interface Props { title: string; description?: string; section?: string }
-const { title, description = 'A GUI toolkit for Rust: signals, a full set of controls, and tests that need no window. For the desktop, the browser and Android.', section } = Astro.props;
-const nav = [['guides', 'Guides', 'guides/getting-started/'], ['components', 'Components', 'components/'], ['showcase', 'Showcase', 'showcase/'], ['performance', 'Performance', 'performance/']];
+const { title, description = 'A GUI toolkit for Rust: signals, a full set of controls, and tests that need no window. For apps on the desktop, in the browser and on Android.', section } = Astro.props;
+const nav = [['guides', 'Guides', 'guides/getting-started/'], ['components', 'Components', 'components/'], ['showcase', 'Showcase', 'showcase/'], ['inspector', 'Inspector', 'inspector/'], ['performance', 'Performance', 'performance/']];
 ---
 <!doctype html>
 <html lang="en">
@@ -71,8 +71,10 @@ const nav = [['guides', 'Guides', 'guides/getting-started/'], ['components', 'Co
   @media (max-width: 620px) {
     .bar .wrap { flex-wrap: wrap; height: auto; padding-block: 10px 6px; gap: 6px 12px; }
     .home span { display: inline; }
-    nav { order: 3; width: 100%; margin-inline: -7px; justify-content: space-between; }
+    nav { order: 3; width: calc(100% + 6px); margin-inline: -3px; gap: 0; justify-content: space-between; }
+    nav a { padding: 6px 3px; font-size: 0.8rem; }
   }
+  @media (max-width: 380px) { nav a { padding: 6px 2px; font-size: 0.75rem; } }
 </style>
 
 <script>

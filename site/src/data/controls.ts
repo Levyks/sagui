@@ -77,7 +77,7 @@ export const controls = [
   group('Drawing', [
     c('custom-paint', 'Custom drawing', 'Paths, text and shapes, repainted when a signal they read changes.', 'drawing', { guide: 'rendering' }),
     c('style', 'A look of your own', 'Sizes for every control, colours for one.', 'custom_look', { guide: 'theming',
-      examples: [{ id: 'tokens', title: 'Sizes are tokens', text: 'Move the sliders. The controls follow, and the code below them is what you would write.' },
+      examples: [{ id: 'tokens', title: 'Sizes are tokens', text: 'Move the sliders. The controls follow, and the code below them is what you would write. <code>theme_scope_with</code> starts from the theme around it, so light and dark still work.' },
         { id: 'custom_look', title: 'One control on its own', text: '<code>.style()</code> gets the finished look of a control and returns another.' }] }),
     c('icon', 'Icons', 'An optional set of outlines that follow the theme.', 'icon_set', { guide: 'icons' }),
     c('drag-and-drop', 'Drag and drop', 'Typed values between views. Each drag has a button that does the same.', 'board', { guide: 'drag-and-drop', keys: [['Esc', 'Cancels a drag']] }),

@@ -59,9 +59,14 @@ pub struct Connector {
     highlight: Option<(u32, NodeId)>,
     picking: bool,
     hovered: Option<(u32, NodeId)>,
-    /// By connection: the window that was acted in last, and what it showed before.
-    acted: HashMap<u64, (u32, Vec<Item>)>,
+    /// By connection: the window that was acted in last, and how it was before.
+    acted: HashMap<u64, (u32, Before)>,
     revision: u64,
+}
+
+struct Before {
+    items: Vec<Item>,
+    modal: Option<NodeId>,
 }
 
 impl Connector {
@@ -368,7 +373,10 @@ impl Connector {
             }
             Op::Act { target, action } => {
                 engine::settle(window.tree);
-                let before = engine::outline(window.tree, None, false);
+                let before = Before {
+                    items: engine::everything(window.tree),
+                    modal: window.tree.modal(),
+                };
                 self.acted.insert(from, (number, before));
                 let done = engine::act(window.tree, target.as_deref(), &action);
                 if !after.touched.contains(&index) {
@@ -415,13 +423,20 @@ impl Connector {
     }
 
     fn changes(&self, from: u64, tree: &UiTree) -> Reply {
-        let now = engine::outline(tree, None, false);
-        Reply::Changes {
-            changes: self
-                .acted
-                .get(&from)
-                .map_or(Vec::new(), |(_, before)| engine::differences(before, &now)),
+        let Some((_, before)) = self.acted.get(&from) else {
+            return Reply::Changes {
+                changes: Vec::new(),
+            };
+        };
+        let mut changes = engine::differences(&before.items, &engine::everything(tree));
+        if tree.modal().is_some() && before.modal.is_none() {
+            changes.push(
+                "The rest of the window is still there, behind this, and cannot be used until \
+                 it is closed."
+                    .into(),
+            );
         }
+        Reply::Changes { changes }
     }
 }
 

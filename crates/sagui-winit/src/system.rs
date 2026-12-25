@@ -3,9 +3,9 @@
 //! and Linux show notifications. What there is not, the calls say.
 
 use sagui_core::platform::UiDispatcher;
-use sagui_core::system::{
-    self, Notification, Permission, PermissionState, SystemError, SystemHost,
-};
+use sagui_core::system::{self, SystemError, SystemHost};
+#[cfg(any(windows, x11))]
+use sagui_core::system::{Notification, Permission, PermissionState};
 use std::cell::{Cell, RefCell};
 use std::path::Path;
 #[cfg(feature = "dialogs")]

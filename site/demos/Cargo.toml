@@ -18,6 +18,14 @@ sagui = { path = "../../crates/sagui", default-features = false, features = ["wi
 wasm-bindgen = "=0.2.130"
 console_error_panic_hook = "0.1"
 
+[features]
+# Only for `examples/settings.rs`, which opens one on the desktop.
+window = ["sagui/native", "sagui/sw", "sagui/a11y"]
+
+[[example]]
+name = "settings"
+required-features = ["window"]
+
 # The tests drive the examples without a window.
 [dev-dependencies]
 sagui = { path = "../../crates/sagui", default-features = false, features = ["headless"] }
