@@ -1,6 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Uncomment what your application asks for with `system::request_permission`.
+         Without its line here, sagui answers that the permission is not declared.
+         Google Play shows these to people, so keep only what you use. -->
+    <!-- `system::notify`, from Android 13. -->
+    <!-- <uses-permission android:name="android.permission.POST_NOTIFICATIONS" /> -->
+    <!-- <uses-permission android:name="android.permission.CAMERA" /> -->
+    <!-- <uses-permission android:name="android.permission.RECORD_AUDIO" /> -->
+    <!-- Location: the first, and the second with it for exact places. -->
+    <!-- <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" /> -->
+    <!-- <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" /> -->
+
     <application
         android:allowBackup="true"
         android:enableOnBackInvokedCallback="true"
@@ -21,5 +32,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Lets the application that receives `system::share` read the shared
+             files, and only those. -->
+        <provider
+            android:name="dev.sagui.android.SharedFiles"
+            android:authorities="${applicationId}.sagui"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

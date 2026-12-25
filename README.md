@@ -96,6 +96,7 @@ fn increments() {
 | [WebAssembly](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/wasm.md) | build and run sagui in the browser |
 | [Android](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/android.md) | build and run sagui on a phone |
 | [Views for phones](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/phone.md) | pages, sheets, a bottom bar and gestures |
+| [System services](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/system.md) | links, sharing, files, permissions and notifications on each platform |
 | [Accessibility](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/accessibility.md) | UIA/screen-reader integration — what works, what doesn't yet |
 | [Localization](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/localization.md) | live locale switching, custom catalogs, formatting rules |
 | [Benchmarks](https://github.com/Levyks/sagui/blob/main/docs/benchmarks.md) | full tables + measurement methodology |

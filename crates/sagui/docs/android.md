@@ -55,13 +55,14 @@ Enable the `android` feature of sagui next to `winit` and a desktop renderer. Ea
 - The application keeps its state while its process lives, also when Android makes a new activity. Save what must outlive the process yourself.
 - With the `a11y` feature, screen readers get the same information as on the desktop, through [AccessKit](https://accesskit.dev).
 - `ui_dispatcher()` works from any thread, and the clipboard holds text. A mouse and a hardware keyboard work as on the desktop.
+- Links, sharing, pickers, saving, permissions and notifications go through [`sagui::system`](system.md).
 - A panic becomes a Java exception with the same message. It is in `adb logcat` under `sagui`.
 
 `SaguiView` can also be placed in a layout of your own. Load the library with `System.loadLibrary` first. There is one application per process, shown by the newest view.
 
 ## Limits
 
-- One window: `Cx::open_window` does nothing. Tray icons, native file dialogs, web views, file drops and window options such as `size` do not apply.
+- One window: `Cx::open_window` does nothing. Tray icons, `FileDialog` (use [`system::pick_files`](system.md)), web views, file drops and window options such as `size` do not apply.
 - The user's text size changes the sizes of the theme. A size you give to one view, or a theme you give to `theme_scope`, stays as it is.
 - The keyboard is given the whole text of a field on every change, so very long documents will type slowly.
 - AccessKit's Android adapter has [open issues](https://github.com/AccessKit/accesskit/issues), such as changes of check boxes that TalkBack does not say.

@@ -56,11 +56,15 @@ mod motion;
 mod page_share;
 mod recovery;
 mod secondary;
+#[cfg(not(target_arch = "wasm32"))]
+mod system;
 #[cfg(target_arch = "wasm32")]
 mod text_agent;
 mod today;
 #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
 pub mod tray;
+#[cfg(target_arch = "wasm32")]
+mod web_system;
 #[cfg(windows)]
 mod win32;
 #[cfg(x11)]
@@ -136,6 +140,31 @@ impl From<accesskit_winit::Event> for TrayUserEvent {
     fn from(event: accesskit_winit::Event) -> Self {
         Self::AccessKit(event)
     }
+}
+
+// What `sagui::system` calls before a service, so that only the code of the
+// services an application calls is linked into it. A program that uses
+// `sagui_core::system` without `sagui` calls these itself.
+
+/// Makes `pick_files` and `save_file` work.
+pub fn link_files() {
+    #[cfg(not(target_arch = "wasm32"))]
+    system::link_files();
+    #[cfg(target_arch = "wasm32")]
+    web_system::link_files();
+}
+
+/// Makes `share` work, where there is a share sheet: in a browser.
+pub fn link_share() {
+    #[cfg(target_arch = "wasm32")]
+    web_system::link_share();
+}
+
+/// Makes notifications and their permission work, where there are any: in a
+/// browser.
+pub fn link_notifications() {
+    #[cfg(target_arch = "wasm32")]
+    web_system::link_notifications();
 }
 
 /// `PlatformHost` backed by `winit` (Windows, macOS, Linux X11/Wayland, and WebAssembly).
@@ -421,6 +450,11 @@ impl WinitAppHandler {
             })
         };
         tree.set_dispatcher(dispatcher.clone());
+        // Before the root is built, so that views can use the system.
+        #[cfg(not(target_arch = "wasm32"))]
+        system::install(dispatcher.clone());
+        #[cfg(target_arch = "wasm32")]
+        web_system::install(dispatcher.clone());
         tree.set_reduced_motion(
             config
                 .reduced_motion
@@ -1262,6 +1296,8 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             self.proxy.clone(),
         );
         window.set_ime_allowed(true);
+        #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
+        system::set_parent(&window);
         #[cfg(windows)]
         {
             if !self.decorations {

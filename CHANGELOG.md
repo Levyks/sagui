@@ -53,6 +53,10 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - A finger moves a tab at once where all tabs fit. Before, it had to be held first. What it drags shows above the finger.
 - A scroll view whose content is not a whole number of pixels tall lets go at its end, so what is around it scrolls on.
 
+**System services**
+
+- `sagui::system` opens links, shares text and files, picks and saves files, asks for permissions and shows notifications, on Android, on the desktop and in the browser. What a platform cannot do it says. The headless harness records the calls. See [system services](crates/sagui/docs/system.md).
+
 **Look and behaviour**
 
 - `Theme::sagui()` is the default and `Theme::windows()` the Windows look, each in light and dark, with accent, corner and density options. Every control reads its colours, corners, sizes and text from the theme. `App::theme_mode` switches between system, light and dark while the app runs.

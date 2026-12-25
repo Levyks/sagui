@@ -8,6 +8,7 @@ pub use clipboard::set_files_on;
 mod query;
 #[cfg(feature = "a11y")]
 mod select;
+mod system;
 pub use builder::TestBuilder;
 #[cfg(feature = "a11y")]
 pub use query::Locator;
@@ -16,6 +17,7 @@ pub use query::Locator;
 pub use sagui_core::accesskit::Role;
 #[cfg(feature = "a11y")]
 pub use select::SelectDriver;
+pub use system::FakeSystem;
 pub type TestApp = TestHarness;
 #[cfg(feature = "pixels")]
 mod pixels;
@@ -99,6 +101,7 @@ pub struct TestHarness {
     renderer: RecordingRenderer,
     touch: TouchGesture,
     tasks: TaskQueue,
+    system: FakeSystem,
 }
 
 /// Work posted to the harness dispatcher, run only when the test asks for it.
@@ -229,6 +232,11 @@ impl TestHarness {
     /// The theme in effect.
     pub fn theme(&self) -> sagui_core::style::Theme {
         self.tree.theme()
+    }
+
+    /// What the application asked of the system, and what it will be told.
+    pub fn system(&self) -> FakeSystem {
+        self.system.clone()
     }
 
     pub fn clock(&self) -> &VirtualClock {
@@ -647,6 +655,9 @@ mod text_layout_tests;
 
 #[cfg(test)]
 mod touch_tests;
+
+#[cfg(test)]
+mod system_tests;
 
 #[cfg(test)]
 mod layout_regressions;

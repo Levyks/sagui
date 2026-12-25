@@ -1,0 +1,536 @@
+package dev.sagui.android;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.DocumentsContract;
+import android.provider.MediaStore;
+import android.provider.OpenableColumns;
+import android.util.SparseArray;
+import android.webkit.MimeTypeMap;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
+
+/**
+ * Links, sharing, files, permissions and notifications for the Rust library.
+ *
+ * <p>An activity other than {@link SaguiActivity} that shows a {@link SaguiView} passes
+ * its {@code onActivityResult}, {@code onRequestPermissionsResult} and new intents on to
+ * the methods here, or the callbacks in Rust never come.
+ */
+public final class Services {
+    private static final int NOTIFICATIONS = 0, CAMERA = 1, MICROPHONE = 2, LOCATION = 3;
+    /** How a permission stands; the same as in services.rs. */
+    private static final int GRANTED = 0, DENIED = 1, PROMPT = 2, UNDECLARED = 3;
+
+    private static final String CHANNEL = "sagui";
+    private static final String TAPPED = "dev.sagui.notification";
+    /** Above what an application is likely to use itself. */
+    private static final int FIRST_CODE = 0x5A00;
+
+    private static final class Pending {
+        final long ticket;
+        /** What to write when the user has chosen where, or null. */
+        final byte[] bytes;
+        /** For a permission: its number, else -1. */
+        final int permission;
+
+        Pending(long ticket, byte[] bytes, int permission) {
+            this.ticket = ticket;
+            this.bytes = bytes;
+            this.permission = permission;
+        }
+    }
+
+    // Static, so that requests outlive an activity that is made anew.
+    private static final SparseArray<Pending> pending = new SparseArray<>();
+    private static final Handler main = new Handler(Looper.getMainLooper());
+    private static WeakReference<Context> context = new WeakReference<>(null);
+    private static int codes;
+
+    private Services() {}
+
+    // Results go to Rust through `main`, never from inside a call that Rust made.
+
+    private static native void picked(long ticket, String[] uris, String[] names, String[] mimes,
+            long[] sizes);
+
+    /** {@code error} is null when the file was written, "cancelled" or why not. */
+    private static native void saved(long ticket, String error);
+
+    private static native void permitted(long ticket, int state);
+
+    private static native void tapped(int id);
+
+    static void attach(Context shown) {
+        context = new WeakReference<>(shown);
+    }
+
+    private static Context context() {
+        Context shown = context.get();
+        if (shown == null) throw new IllegalStateException("there is no view");
+        return shown;
+    }
+
+    private static Activity activity() {
+        Context at = context();
+        while (at instanceof ContextWrapper) {
+            if (at instanceof Activity) return (Activity) at;
+            at = ((ContextWrapper) at).getBaseContext();
+        }
+        throw new IllegalStateException("there is no activity");
+    }
+
+    private static int remember(long ticket, byte[] bytes, int permission) {
+        int code = FIRST_CODE + (codes++ & 0xff);
+        pending.put(code, new Pending(ticket, bytes, permission));
+        return code;
+    }
+
+    private static String why(Exception error) {
+        return error.getMessage() == null ? error.toString() : error.getMessage();
+    }
+
+    // Called from Rust. Those that return a String answer null when all went well,
+    // "denied", or why it did not work.
+
+    static String openUrl(String url) {
+        try {
+            Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(url).normalizeScheme());
+            view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context().startActivity(view);
+            return null;
+        } catch (ActivityNotFoundException error) {
+            return "no application opens this address";
+        } catch (Exception error) {
+            return why(error);
+        }
+    }
+
+    private static File shareRoot() {
+        return new File(context().getCacheDir(), SharedFiles.DIRECTORY);
+    }
+
+    private static void delete(File file) {
+        File[] inside = file.listFiles();
+        if (inside != null) {
+            for (File child : inside) delete(child);
+        }
+        file.delete();
+    }
+
+    /**
+     * Writes a file to be shared into the cache, under a folder of this share's own.
+     * Returns its {@code content://} address, or null if that did not work.
+     */
+    static String shareFile(long share, String name, byte[] bytes) {
+        try {
+            File root = shareRoot();
+            File[] old = root.listFiles();
+            if (old != null) {
+                long yesterday = System.currentTimeMillis() - 24 * 60 * 60 * 1000;
+                for (File folder : old) {
+                    if (folder.lastModified() < yesterday) delete(folder);
+                }
+            }
+            File folder = new File(root, Long.toString(share));
+            folder.mkdirs();
+            File file = new File(folder, new File(name).getName());
+            try (OutputStream out = new FileOutputStream(file)) {
+                out.write(bytes);
+            }
+            return new Uri.Builder().scheme("content").authority(authority())
+                    .appendPath(folder.getName()).appendPath(file.getName()).build().toString();
+        } catch (Exception error) {
+            android.util.Log.w("sagui", "could not write a file to share", error);
+            return null;
+        }
+    }
+
+    private static String authority() {
+        return context().getPackageName() + ".sagui";
+    }
+
+    static String share(String title, String text, String[] uris, String[] mimes) {
+        try {
+            Intent send = new Intent(uris.length > 1 ? Intent.ACTION_SEND_MULTIPLE
+                    : Intent.ACTION_SEND);
+            if (title != null) {
+                send.putExtra(Intent.EXTRA_SUBJECT, title);
+                send.putExtra(Intent.EXTRA_TITLE, title);
+            }
+            if (text != null) send.putExtra(Intent.EXTRA_TEXT, text);
+            if (uris.length == 0) {
+                send.setType("text/plain");
+            } else {
+                if (context().getPackageManager().resolveContentProvider(authority(), 0) == null) {
+                    return "AndroidManifest.xml has no provider dev.sagui.android.SharedFiles with "
+                            + "the authority " + authority();
+                }
+                ArrayList<Uri> files = new ArrayList<>();
+                for (String uri : uris) files.add(Uri.parse(uri));
+                if (files.size() == 1) send.putExtra(Intent.EXTRA_STREAM, files.get(0));
+                else send.putParcelableArrayListExtra(Intent.EXTRA_STREAM, files);
+                send.setType(common(mimes));
+                // The chooser grants what the clip holds.
+                ClipData clip = ClipData.newRawUri(null, files.get(0));
+                for (int i = 1; i < files.size(); i++) {
+                    clip.addItem(new ClipData.Item(files.get(i)));
+                }
+                send.setClipData(clip);
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }
+            activity().startActivity(Intent.createChooser(send, title));
+            return null;
+        } catch (Exception error) {
+            return why(error);
+        }
+    }
+
+    /** The narrowest type that covers all of them. */
+    private static String common(String[] mimes) {
+        String all = mimes[0];
+        for (String mime : mimes) {
+            if (mime.equals(all)) continue;
+            int slash = all.indexOf('/') + 1;
+            if (slash > 0 && mime.startsWith(all.substring(0, slash))) {
+                all = all.substring(0, slash) + "*";
+            } else {
+                return "*/*";
+            }
+        }
+        return all;
+    }
+
+    /** {@code kinds} are MIME types, and extensions with their dot. */
+    static String pick(long ticket, String[] kinds, boolean multiple) {
+        try {
+            LinkedHashSet<String> types = new LinkedHashSet<>();
+            for (String kind : kinds) {
+                if (kind.startsWith(".")) {
+                    kind = MimeTypeMap.getSingleton()
+                            .getMimeTypeFromExtension(kind.substring(1).toLowerCase(java.util.Locale.ROOT));
+                    // A type nobody knows: any file, rather than not the wanted one.
+                    if (kind == null) kind = "*/*";
+                }
+                types.add(kind);
+            }
+            boolean images = !types.isEmpty();
+            for (String type : types) images &= type.startsWith("image/");
+            Intent intent;
+            if (images && Build.VERSION.SDK_INT >= 33) {
+                intent = new Intent(MediaStore.ACTION_PICK_IMAGES);
+                if (types.size() == 1) intent.setType(types.iterator().next());
+                else intent.setType("image/*");
+                if (multiple) {
+                    intent.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit());
+                }
+            } else {
+                intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType(types.size() == 1 ? types.iterator().next() : images ? "image/*" : "*/*");
+                if (types.size() > 1) {
+                    intent.putExtra(Intent.EXTRA_MIME_TYPES, types.toArray(new String[0]));
+                }
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
+            }
+            start(intent, remember(ticket, null, -1));
+            return null;
+        } catch (Exception error) {
+            return why(error);
+        }
+    }
+
+    static String save(long ticket, String name, String mime, byte[] bytes) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType(mime.isEmpty() ? "application/octet-stream" : mime);
+            intent.putExtra(Intent.EXTRA_TITLE, name);
+            start(intent, remember(ticket, bytes, -1));
+            return null;
+        } catch (Exception error) {
+            return why(error);
+        }
+    }
+
+    private static void start(Intent intent, int code) {
+        try {
+            activity().startActivityForResult(intent, code);
+        } catch (RuntimeException error) {
+            pending.remove(code);
+            throw error;
+        }
+    }
+
+    /** The content of a picked file. Throws if it cannot be read any more. */
+    static byte[] read(String uri) throws IOException {
+        try (InputStream in = context().getContentResolver().openInputStream(Uri.parse(uri))) {
+            ByteArrayOutputStream all = new ByteArrayOutputStream();
+            byte[] part = new byte[64 * 1024];
+            for (int n = in.read(part); n >= 0; n = in.read(part)) all.write(part, 0, n);
+            return all.toByteArray();
+        }
+    }
+
+    /** Answers an activity result. Returns false if the request was not sagui's. */
+    public static boolean onActivityResult(int code, int result, Intent data) {
+        Pending request = pending.get(code);
+        if (request == null || request.permission >= 0) return false;
+        pending.remove(code);
+        boolean chosen = result == Activity.RESULT_OK && data != null;
+        if (request.bytes != null) {
+            Uri to = chosen ? data.getData() : null;
+            if (to == null) main.post(() -> saved(request.ticket, "cancelled"));
+            else write(request, to);
+            return true;
+        }
+        List<Uri> uris = new ArrayList<>();
+        if (chosen) {
+            ClipData clip = data.getClipData();
+            if (clip != null) {
+                for (int i = 0; i < clip.getItemCount(); i++) uris.add(clip.getItemAt(i).getUri());
+            } else if (data.getData() != null) {
+                uris.add(data.getData());
+            }
+        }
+        deliver(request.ticket, uris);
+        return true;
+    }
+
+    private static void write(Pending request, Uri to) {
+        ContentResolver resolver = context().getContentResolver();
+        // A document provider may be slow, or on the network.
+        new Thread(() -> {
+            String error = null;
+            try (OutputStream out = resolver.openOutputStream(to, "wt")) {
+                out.write(request.bytes);
+            } catch (Exception failed) {
+                error = why(failed);
+                try {
+                    DocumentsContract.deleteDocument(resolver, to);
+                } catch (Exception ignored) {
+                    // The half written file stays.
+                }
+            }
+            String said = error;
+            main.post(() -> saved(request.ticket, said));
+        }).start();
+    }
+
+    private static void deliver(long ticket, List<Uri> uris) {
+        ContentResolver resolver = context().getContentResolver();
+        String[] addresses = new String[uris.size()];
+        String[] names = new String[uris.size()];
+        String[] mimes = new String[uris.size()];
+        long[] sizes = new long[uris.size()];
+        for (int i = 0; i < uris.size(); i++) {
+            Uri uri = uris.get(i);
+            addresses[i] = uri.toString();
+            names[i] = uri.getLastPathSegment() == null ? "file" : uri.getLastPathSegment();
+            String mime = resolver.getType(uri);
+            mimes[i] = mime == null ? "application/octet-stream" : mime;
+            sizes[i] = -1;
+            String[] columns = {OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE};
+            try (Cursor cursor = resolver.query(uri, columns, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst()) {
+                    if (!cursor.isNull(0)) names[i] = cursor.getString(0);
+                    if (!cursor.isNull(1)) sizes[i] = cursor.getLong(1);
+                }
+            } catch (Exception ignored) {
+                // The name from the address has to do.
+            }
+        }
+        main.post(() -> picked(ticket, addresses, names, mimes, sizes));
+    }
+
+    private static String[] names(int permission) {
+        switch (permission) {
+            case CAMERA:
+                return new String[] {Manifest.permission.CAMERA};
+            case MICROPHONE:
+                return new String[] {Manifest.permission.RECORD_AUDIO};
+            case LOCATION:
+                return new String[] {Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION};
+            default:
+                return new String[] {Manifest.permission.POST_NOTIFICATIONS};
+        }
+    }
+
+    /** Those of the permission's names that the manifest declares. */
+    private static String[] declared(int permission) {
+        try {
+            PackageInfo info = context().getPackageManager()
+                    .getPackageInfo(context().getPackageName(), PackageManager.GET_PERMISSIONS);
+            List<String> all = info.requestedPermissions == null ? new ArrayList<>()
+                    : Arrays.asList(info.requestedPermissions);
+            ArrayList<String> found = new ArrayList<>();
+            for (String name : names(permission)) {
+                if (all.contains(name)) found.add(name);
+            }
+            return found.toArray(new String[0]);
+        } catch (PackageManager.NameNotFoundException error) {
+            return new String[0];
+        }
+    }
+
+    private static SharedPreferences asked() {
+        return context().getSharedPreferences("dev.sagui.asked", Context.MODE_PRIVATE);
+    }
+
+    static int permission(int permission) {
+        NotificationManager notifications =
+                (NotificationManager) context().getSystemService(Context.NOTIFICATION_SERVICE);
+        // Before Android 13 there is nothing to ask, only a switch in the settings.
+        if (permission == NOTIFICATIONS && Build.VERSION.SDK_INT < 33) {
+            return notifications.areNotificationsEnabled() ? GRANTED : DENIED;
+        }
+        String[] names = declared(permission);
+        if (names.length == 0) return UNDECLARED;
+        for (String name : names) {
+            if (context().checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED) {
+                return permission != NOTIFICATIONS || notifications.areNotificationsEnabled()
+                        ? GRANTED : DENIED;
+            }
+        }
+        // The system does not say "for good"; asked before and no reason to explain means it.
+        boolean rationale = false;
+        for (String name : names) rationale |= activity().shouldShowRequestPermissionRationale(name);
+        return !rationale && asked().getBoolean(names[0], false) ? DENIED : PROMPT;
+    }
+
+    static String requestPermission(long ticket, int permission) {
+        try {
+            if (permission == NOTIFICATIONS && Build.VERSION.SDK_INT < 33) {
+                int state = permission(permission);
+                main.post(() -> permitted(ticket, state));
+                return null;
+            }
+            String[] names = declared(permission);
+            if (names.length == 0) return undeclared(permission);
+            Activity activity = activity();
+            int code = remember(ticket, null, permission);
+            // Posted: the answer may come before this returns.
+            main.post(() -> activity.requestPermissions(names, code));
+            return null;
+        } catch (Exception error) {
+            return why(error);
+        }
+    }
+
+    private static String undeclared(int permission) {
+        return names(permission)[0] + " is not declared in AndroidManifest.xml";
+    }
+
+    /** Answers a permission request. Returns false if the request was not sagui's. */
+    public static boolean onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        Pending request = pending.get(code);
+        if (request == null || request.permission < 0) return false;
+        pending.remove(code);
+        // Empty when the system dropped the request.
+        if (permissions.length > 0) {
+            SharedPreferences.Editor editor = asked().edit();
+            for (String name : permissions) editor.putBoolean(name, true);
+            editor.apply();
+        }
+        int state = permission(request.permission);
+        main.post(() -> permitted(request.ticket, state));
+        return true;
+    }
+
+    static String notify(int id, String title, String body) {
+        try {
+            int state = permission(NOTIFICATIONS);
+            if (state == UNDECLARED) return undeclared(NOTIFICATIONS);
+            if (state != GRANTED) return "denied";
+            Context at = context();
+            NotificationManager manager =
+                    (NotificationManager) at.getSystemService(Context.NOTIFICATION_SERVICE);
+            CharSequence app = at.getApplicationInfo().loadLabel(at.getPackageManager());
+            manager.createNotificationChannel(
+                    new NotificationChannel(CHANNEL, app, NotificationManager.IMPORTANCE_DEFAULT));
+            Intent open = new Intent(at, activity().getClass());
+            open.putExtra(TAPPED, id);
+            open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent tap = PendingIntent.getActivity(at, id, open,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            Notification shown = new Notification.Builder(at, CHANNEL)
+                    .setSmallIcon(icon())
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setStyle(new Notification.BigTextStyle().bigText(body))
+                    .setContentIntent(tap)
+                    .setAutoCancel(true)
+                    .build();
+            manager.notify(id, shown);
+            return null;
+        } catch (Exception error) {
+            return why(error);
+        }
+    }
+
+    /**
+     * The drawable that the activity names in {@code dev.sagui.notificationIcon},
+     * which should be white on nothing, or else the application's icon.
+     */
+    private static int icon() {
+        try {
+            ActivityInfo info = context().getPackageManager()
+                    .getActivityInfo(activity().getComponentName(), PackageManager.GET_META_DATA);
+            int named = info.metaData == null ? 0 : info.metaData.getInt("dev.sagui.notificationIcon");
+            if (named != 0) return named;
+        } catch (PackageManager.NameNotFoundException ignored) {
+            // The application's icon.
+        }
+        int own = context().getApplicationInfo().icon;
+        return own != 0 ? own : android.R.drawable.ic_dialog_info;
+    }
+
+    static String cancelNotification(int id) {
+        try {
+            ((NotificationManager) context().getSystemService(Context.NOTIFICATION_SERVICE)).cancel(id);
+            return null;
+        } catch (Exception error) {
+            return why(error);
+        }
+    }
+
+    /** Looks for a tapped notification in an intent that started or reached the activity. */
+    public static void onIntent(Intent intent) {
+        if (intent == null || !intent.hasExtra(TAPPED)) return;
+        // From the list of recent applications it is the old tap again.
+        boolean old = (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
+        int id = intent.getIntExtra(TAPPED, 0);
+        intent.removeExtra(TAPPED);
+        if (!old) main.post(() -> tapped(id));
+    }
+}
