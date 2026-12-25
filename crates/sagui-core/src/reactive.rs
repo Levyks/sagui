@@ -1233,6 +1233,7 @@ impl_static_reactive!(
     char,
     f32,
     f64,
+    i16,
     i32,
     i64,
     u8,

@@ -185,10 +185,19 @@ pub(crate) struct Shown {
 /// The weight of titles, group names and totals.
 pub(crate) const SEMIBOLD: FontSpec = FontSpec::new(FontFamily::System, FontWeight::Semibold);
 
+/// The face of a column's totals.
+pub(crate) fn total_font(cells: &FontSpec) -> FontSpec {
+    let mut font = SEMIBOLD;
+    font.tabular = cells.tabular;
+    font.spacing = cells.spacing;
+    font
+}
+
 pub(crate) const DETAIL: usize = usize::MAX;
 
 /// Draws a line of a cell in its own way. `false` to draw it as usual.
-pub(crate) type Highlight = Rc<dyn Fn(&mut PaintCx<'_>, &str, Point, f64, Color) -> bool>;
+pub(crate) type Highlight =
+    Rc<dyn Fn(&mut PaintCx<'_>, &str, Point, f64, &FontSpec, Color) -> bool>;
 
 /// Everything but the model, the plugins and the realized cells.
 pub(crate) struct Core {
@@ -1012,7 +1021,8 @@ impl Inner {
                 let loose = BoxConstraints::loose(Size::new(f64::INFINITY, look.row));
                 width = width.max(cx.measure_child(cell.node, loose).width);
             } else if let Some(text) = self.model.cell(row, column) {
-                width = width.max(cx.measure_text(&text, look.font).width);
+                let font = &self.core.specs[column].font;
+                width = width.max(cx.measure_text_styled(&text, look.font, font).width);
             }
         }
         (width + 2. * look.pad).ceil()
@@ -1121,7 +1131,7 @@ impl Inner {
                             text,
                             avail,
                             look.font,
-                            &FontSpec::default(),
+                            &spec.font,
                             spec.wrap,
                             spec.cut,
                         );
@@ -1315,14 +1325,14 @@ impl Inner {
     /// Measures the texts painted outside the cells.
     fn measure_extras(&mut self, cx: &mut TreeLayoutCx<'_>) {
         let core = &mut self.core;
-        let totals = core.footers.iter_mut();
-        for (text, width) in totals
-            .chain(core.group_footers.iter_mut().flatten())
-            .flatten()
-        {
-            *width = cx
-                .measure_text_styled(text, core.look.font, &SEMIBOLD)
-                .width;
+        let totals = std::iter::once(&mut core.footers).chain(core.group_footers.iter_mut());
+        for totals in totals {
+            for (total, spec) in totals.iter_mut().zip(&core.specs) {
+                if let Some((text, width)) = total {
+                    let font = total_font(&spec.font);
+                    *width = cx.measure_text_styled(text, core.look.font, &font).width;
+                }
+            }
         }
         let message = self.slot_text().map(|(_, text)| text);
         self.core.slot_width =

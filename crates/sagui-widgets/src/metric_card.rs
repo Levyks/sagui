@@ -133,12 +133,17 @@ struct Card {
 
 /// The text with every digit as wide as an eight, so that a number that
 /// changes does not change what the card asks for.
-// Tabular figures, once `FontSpec` has them, go in `value_style`'s font.
 fn steady(value: &str) -> String {
     value
         .chars()
         .map(|c| if c.is_ascii_digit() { '8' } else { c })
         .collect()
+}
+
+/// The value's size, in digits of one width.
+fn value_size(cx: &TreeLayoutCx<'_>, text: &str, style: TextStyle) -> Size {
+    let font = chrome::font(style).tabular();
+    cx.measure_text_styled(text, f64::from(style.size), &font)
 }
 
 fn line_height(style: TextStyle) -> f64 {
@@ -228,7 +233,7 @@ impl Widget for Card {
         let t = theme.typography;
         let lead = lead(&theme, self.icon.is_some()).1;
         let mut widest = lead + chrome::measure(cx, &self.name, t.label).width;
-        widest = widest.max(chrome::measure(cx, &steady(&self.value), t.title).width);
+        widest = widest.max(value_size(cx, &steady(&self.value), t.title).width);
         for line in &self.lines {
             widest = widest.max(chrome::measure(cx, &steady(line), t.caption).width);
         }
@@ -265,7 +270,9 @@ impl Widget for Card {
         };
         self.shown = [
             trim(&self.name, width - lead, t.label),
-            trim(&self.value, width, t.title),
+            trim_line(&self.value, width, TextTrimming::CharacterEllipsis, &|s| {
+                value_size(cx, s, t.title).width
+            }),
         ]
         .into_iter()
         .chain(self.lines.iter().map(|line| trim(line, width, t.caption)))
@@ -315,7 +322,11 @@ impl Widget for Card {
             let mut next = || shown.next().map_or("", String::as_str);
             Self::line(cx, next(), Point::new(x + lead, y), t.label, muted);
             y += line_height(t.label);
-            Self::line(cx, next(), Point::new(x, y), t.title, ink);
+            let size = f64::from(t.title.size);
+            // Where `chrome::text` would put it.
+            let top = y + line_height(t.title) * 0.5 - size * 0.665;
+            let font = chrome::font(t.title).tabular();
+            cx.draw_text_styled(next(), Point::new(x, top), size, font, ink);
             y += line_height(t.title);
             for _ in &self.lines {
                 Self::line(cx, next(), Point::new(x, y), t.caption, muted);

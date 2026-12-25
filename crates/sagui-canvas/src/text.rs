@@ -147,9 +147,13 @@ pub(crate) fn pieces(
         piece(text, 0.0);
         return width(text);
     }
-    let cell = (0..10u8)
-        .map(|digit| width(&char::from(b'0' + digit).to_string()))
-        .fold(0.0, f64::max);
+    let digits = std::array::from_fn::<f64, 10, _>(|i| width(&i.to_string()));
+    let cell = digits.into_iter().fold(0.0, f64::max);
+    // Digits which already share a width leave the text whole.
+    if digits.iter().all(|own| cell - own < 0.01) {
+        piece(text, 0.0);
+        return width(text);
+    }
     let mut x = 0.0;
     let mut rest = text;
     while !rest.is_empty() {
