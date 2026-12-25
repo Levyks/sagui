@@ -28,6 +28,27 @@ fn main() {
 }
 ```
 
+## Titles and the tray in other languages
+
+`App::title`, the title given to `cx.open_window` and `open_window_remembered`, and the tooltip of `TrayIconConfig::new` take what a label takes. A signal or closure renames the window or changes the tooltip when it changes:
+
+```rust,ignore
+let locale = signal(packs::english());
+let title = move || match locale.with(|l| l.formats().language_tag.clone()) {
+    tag if tag == "pt-BR" => "Notas".to_owned(),
+    _ => "Notes".to_owned(),
+};
+App::new().title(title).localization_signal(locale)
+```
+
+The items of a tray menu are plain text, read once. With several languages, give the tray `menu_builder` instead of `menu`: it is called again for the current texts.
+
+```rust,ignore
+TrayIconConfig::new(title).menu_builder(move || {
+    vec![TrayMenuItem::action(quit_text(locale), quit)]
+})
+```
+
 ## The window's place
 
 With `remember_window`, the main window opens where and as large as it was when it was last closed, and maximized if it was. `size` and `startup_location` are what the first start uses.

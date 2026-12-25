@@ -19,7 +19,7 @@ use crate::{
     CheckState,
     engine::{Engine, IntoSource, Row, Selection, Status},
     form::{InputOptions, ValidationReply},
-    label::IntoTextSource,
+    label::{IntoTextSource, TextSource},
     list::{Description, ItemView, ListData, ListModel, ListPane, Mark, PaneStyle, Picker},
     status::StatusViews,
 };
@@ -644,7 +644,8 @@ pub struct Select<T: 'static, K: 'static, V: 'static = Option<K>, R = NoRules> {
     group: Option<Grouping<T>>,
     value: Option<Binding<V>>,
     options: InputOptions<V>,
-    placeholder: String,
+    placeholder: TextSource,
+    style: crate::textbox::InputRestyle,
     clearable: bool,
     search: Option<Search<T>>,
     chips: Option<fn(usize) -> Box<dyn chips::Strip>>,
@@ -712,7 +713,8 @@ pub fn select<T: 'static, K: Clone + Eq + Hash + 'static>(
         group: None,
         value: None,
         options: InputOptions::default(),
-        placeholder: String::new(),
+        placeholder: TextSource::Static(String::new()),
+        style: None,
         clearable: false,
         search: None,
         chips: None,
@@ -788,6 +790,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, R> Select<T, K, Option<K>, R> {
             value: Some(value.bind()),
             options,
             placeholder: self.placeholder,
+            style: self.style,
             clearable: self.clearable,
             search: self.search,
             chips: Some(chips::strip),
@@ -814,10 +817,12 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
     }
 
     /// Shown muted while nothing is chosen.
-    pub fn placeholder(mut self, text: impl Into<String>) -> Self {
-        self.placeholder = text.into();
+    pub fn placeholder(mut self, text: impl IntoTextSource) -> Self {
+        self.placeholder = text.into_text_source();
         self
     }
+
+    crate::textbox::input_style_method!(style);
 
     /// Hides local items the function rejects. Signals it reads are tracked.
     pub fn filter(mut self, f: impl Fn(&T) -> bool + 'static) -> Self {
@@ -1033,6 +1038,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
             value: self.value,
             options: self.options,
             placeholder: self.placeholder,
+            style: self.style,
             clearable: self.clearable,
             search: self.search,
             chips: self.chips,
@@ -1119,6 +1125,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R: 'static> 
                 self.placeholder,
             );
             field.invalid = invalid.clone();
+            field.style = self.style;
             let mut old = self.options;
             // A decorated field keeps its own height under the caption.
             let mut options = if old.label.is_some() || old.hint.is_some() {

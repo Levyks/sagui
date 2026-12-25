@@ -47,7 +47,6 @@ pub(crate) struct SecondaryWindow {
     pub(crate) ime_area: Option<Rect>,
     pub(crate) touch: TouchGesture,
     pub(crate) schedule: FrameSchedule,
-    #[cfg(feature = "a11y")]
     pub(crate) title: String,
     #[cfg(feature = "a11y")]
     pub(crate) a11y_adapter: accesskit_winit::Adapter,
@@ -141,7 +140,6 @@ impl WinitAppHandler {
             ime_area: None,
             touch: TouchGesture::new(),
             schedule: FrameSchedule::default(),
-            #[cfg(feature = "a11y")]
             title: req.title,
             #[cfg(feature = "a11y")]
             a11y_adapter,

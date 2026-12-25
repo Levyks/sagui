@@ -258,17 +258,42 @@ impl<'a> Cx<'a> {
     }
 
     /// Requests the platform host to spawn a new secondary top-level window.
+    ///
+    /// A `title` given as a signal or closure, such as one that reads the
+    /// language, renames the window when it changes.
+    ///
+    /// ```
+    /// use sagui_core::geometry::Size;
+    /// use sagui_core::reactive::signal;
+    /// use sagui_core::tree::{Cx, UiTree, View};
+    ///
+    /// fn open(cx: &mut Cx<'_>, view: impl View + 'static) {
+    ///     let lines = signal(0);
+    ///     let title = move || format!("Log ({})", lines.get());
+    ///     cx.open_window(title, Size::new(600.0, 400.0), view);
+    /// }
+    /// ```
     pub fn open_window<V: View + 'static>(
         &mut self,
-        title: impl Into<String>,
+        title: impl IntoReactive<String>,
         size: Size,
         view: V,
     ) {
+        // Only one that can change goes with the view into the window's tree.
+        let (title, changing) = match title.into_reactive() {
+            ReactiveProp::Static(title) => (title, None),
+            changing => (reactive::untracked(|| changing.eval()), Some(changing)),
+        };
         self.pending_actions
             .push(PendingAction::OpenWindow(NewWindowRequest {
-                title: title.into(),
+                title,
                 size,
-                builder: Box::new(move |tree| view.build(tree)),
+                builder: Box::new(move |tree| {
+                    if let Some(title) = changing {
+                        tree.set_window_title(title);
+                    }
+                    view.build(tree)
+                }),
                 remember: None,
             }));
     }
@@ -284,7 +309,7 @@ impl<'a> Cx<'a> {
     pub fn open_window_remembered<V: View + 'static>(
         &mut self,
         name: impl Into<String>,
-        title: impl Into<String>,
+        title: impl IntoReactive<String>,
         size: Size,
         view: V,
     ) {
@@ -1239,6 +1264,7 @@ pub struct UiTree {
     clipboard: Box<dyn Clipboard>,
     dispatcher: Option<UiDispatcher>,
     today: Option<crate::host::TodaySource>,
+    window_title: Option<ReactiveProp<String>>,
     timers: Timers,
     diagnostics: crate::diagnostics::FrameDiagnostics,
 }
@@ -1275,6 +1301,30 @@ impl UiTree {
         tree.system_scope = self.system_scope.clone();
         self.finger.share(&mut tree.finger);
         tree
+    }
+
+    /// What the window showing this tree is called. A host reads it with
+    /// [`window_title`](Self::window_title) after signals change.
+    ///
+    /// ```
+    /// use sagui_core::tree::UiTree;
+    /// let mut tree = UiTree::new();
+    /// tree.set_window_title("Log");
+    /// assert_eq!(tree.window_title().as_deref(), Some("Log"));
+    /// ```
+    pub fn set_window_title(&mut self, title: impl IntoReactive<String>) {
+        self.window_title = Some(title.into_reactive());
+    }
+
+    /// The title given with [`set_window_title`](Self::set_window_title), as it
+    /// reads now. `None` if the window was not given one through its tree.
+    ///
+    /// ```
+    /// assert_eq!(sagui_core::tree::UiTree::new().window_title(), None);
+    /// ```
+    pub fn window_title(&self) -> Option<String> {
+        let title = self.window_title.as_ref()?;
+        Some(reactive::untracked(|| title.eval()))
     }
 
     /// Set by the host before the first view is built, so that
@@ -1439,6 +1489,7 @@ impl UiTree {
             clipboard: Box::new(MemoryClipboard::new()),
             dispatcher: None,
             today: None,
+            window_title: None,
             timers: Timers::default(),
             diagnostics: crate::diagnostics::FrameDiagnostics::new(),
         }

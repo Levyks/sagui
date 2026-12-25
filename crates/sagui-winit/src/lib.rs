@@ -785,13 +785,18 @@ impl WinitAppHandler {
     }
 
     fn request_reactive_redraws(&mut self) {
-        if let Some(signal) = self.title_signal {
-            let next = signal.get_untracked();
-            if next != self.title {
-                self.title = next;
-                if let Some(window) = &self.window {
-                    window.set_title(&self.title);
-                }
+        let title = match self.title_signal {
+            Some(signal) => Some(signal.get_untracked()),
+            None => self.tree.window_title(),
+        };
+        if let Some(next) = title
+            && next != self.title
+        {
+            self.title = next;
+            if let Some(window) = &self.window {
+                window.set_title(&self.title);
+                // For the name of the window that screen readers have.
+                window.request_redraw();
             }
         }
         self.tree.process_reactive_updates();
@@ -801,6 +806,13 @@ impl WinitAppHandler {
             window.request_redraw();
         }
         for secondary in &mut self.secondary_windows {
+            if let Some(next) = secondary.tree.window_title()
+                && next != secondary.title
+            {
+                secondary.window.set_title(&next);
+                secondary.title = next;
+                secondary.window.request_redraw();
+            }
             secondary.tree.set_theme(self.tree.theme());
             secondary
                 .tree

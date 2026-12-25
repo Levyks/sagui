@@ -56,7 +56,7 @@ fn main() {
 
 For an application with more than these two languages, use an application catalog keyed by language tag. The same change updates both the displayed numeric label and the accessible name used by `ui.input("Valor")`.
 
-The date changes from `12/31/2026` to `31/12/2026` and the value from `1.25` to `1,25`. Sagui updates the mounted controls in place. Native OS dialogs and tray menu snapshots have separate lifetimes. For a static locale, configure `App::new().localization(packs::brazilian_portuguese())`. Run the [localization example](../examples/localization.rs) with `cargo run -p sagui --features locale-pt-br --example localization`.
+The date changes from `12/31/2026` to `31/12/2026` and the value from `1.25` to `1,25`. Sagui updates the mounted controls in place. Native OS dialogs and tray menu snapshots have separate lifetimes. The placeholder of a `select`, the message of a `busy_indicator`, window titles and the tray tooltip take what a label takes, so a closure that reads the signal keeps them in the current language. For a tray menu see [desktop applications](desktop.md#titles-and-the-tray-in-other-languages). For a static locale, configure `App::new().localization(packs::brazilian_portuguese())`. Run the [localization example](../examples/localization.rs) with `cargo run -p sagui --features locale-pt-br --example localization`.
 
 ## What a pack controls
 

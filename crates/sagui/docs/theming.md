@@ -122,7 +122,7 @@ toggle_switch("Wi-Fi", wifi).style(|style, theme, _state, on| ToggleStyle {
 | `progress_bar` | `ProgressStyle` | `track`, `fill`, `radius` |
 | `badge`, `count_pill` | `BadgeStyle` | `background`, `foreground`, `border`, `radius` |
 | `tab_control`, with `.strip_style` | `TabsStyle` | `indicator`, `text`, `selected_text`, `selected_fill`, `hover`, `radius` |
-| `text_box`, `password_box`, `multi_line_text_box`, `numeric_up_down` | `InputStyle` | `background`, `border`, `radius` |
+| `text_box`, `password_box`, `multi_line_text_box`, `numeric_up_down`, `select`, `date_picker`, `date_range_picker`, `time_input`, `color_picker`, `code_box` | `InputStyle` | `background`, `border`, `radius` |
 
 - A check box also tells the closure its `CheckState`, which may be `Mixed`, and
   a switch or radio button whether it is on. A radio group calls it for each
@@ -133,8 +133,7 @@ toggle_switch("Wi-Fi", wifi).style(|style, theme, _state, on| ToggleStyle {
 - On a tab control `.style` picks underline, card or pill, so its colours are
   `.strip_style`.
 - A field with a wrong value keeps the line that says so.
-- Select, date, time, colour and code fields have no `.style`: `theme.input`
-  changes them together with the other fields.
+- On a select or picker `.style` changes the closed field, not what it opens.
 - A style changes paint only. Sizes that take room are tokens, below.
 - Later releases may add fields: write a style from the given one, with `..`.
 
@@ -153,8 +152,21 @@ text_box(query).style(|style, theme, _state| InputStyle {
 });
 ```
 
-`card` needs no style: it has `.background`, `.border_color` and
-`.corner_radius`.
+`card` and `border` need no style: they have `.background`, `.border_color`,
+`.border_width` and `.corner_radius`. Edges and corners can differ:
+
+```rust,ignore
+// A line under a heading, and no other. A `border` needs a colour for it.
+border(label("Title"))
+    .border_color(line)
+    .border_widths((0.0, 0.0, 0.0, 1.0)); // left, top, right, bottom
+
+// Round at the top, square at the bottom.
+card(label("Header")).corner_radii((9.0, 9.0, 0.0, 0.0)); // clockwise from top left
+```
+
+The corners shape the background and the line. They do not clip the content, so
+give rounded corners padding when the content fills its box.
 
 ## A look of your own
 

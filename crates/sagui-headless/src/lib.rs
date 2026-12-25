@@ -351,6 +351,25 @@ impl TestHarness {
         self.pump_frame();
     }
 
+    /// The title of a window from [`take_windows`](Self::take_windows), as it
+    /// reads now. `None` for the window that the test mounted itself.
+    ///
+    /// ```
+    /// use sagui_headless::TestApp;
+    /// use sagui_widgets::button;
+    /// use sagui_core::geometry::Size;
+    ///
+    /// let mut ui = TestApp::new(button("Log").on_click_with(|cx| {
+    ///     cx.open_window("Log", Size::new(300.0, 200.0), button("Clear"));
+    /// }));
+    /// ui.by_text("Log").click();
+    /// let log = ui.take_windows().remove(0);
+    /// assert_eq!(log.window_title().as_deref(), Some("Log"));
+    /// ```
+    pub fn window_title(&self) -> Option<String> {
+        self.tree.window_title()
+    }
+
     pub fn take_window_commands(&mut self) -> Vec<sagui_core::tree::WindowCommand> {
         self.tree.take_window_commands()
     }

@@ -1293,6 +1293,18 @@ impl IntoReactive<String> for &String {
     }
 }
 
+impl IntoReactive<String> for Box<str> {
+    fn into_reactive(self) -> ReactiveProp<String> {
+        ReactiveProp::Static(self.into())
+    }
+}
+
+impl IntoReactive<String> for std::borrow::Cow<'_, str> {
+    fn into_reactive(self) -> ReactiveProp<String> {
+        ReactiveProp::Static(self.into_owned())
+    }
+}
+
 impl<T: Clone + 'static> IntoReactive<T> for RwSignal<T> {
     fn into_reactive(self) -> ReactiveProp<T> {
         ReactiveProp::Dynamic(std::rc::Rc::new(move || self.get()))

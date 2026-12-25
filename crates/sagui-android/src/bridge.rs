@@ -608,7 +608,9 @@ mod a11y {
             HOST.with(|host| {
                 let host = host.try_borrow().ok()?;
                 let host = host.as_ref()?;
-                Some(host.tree.build_accessibility_update(&host.title))
+                let title = host.tree.window_title();
+                let title = title.as_deref().unwrap_or(&host.title);
+                Some(host.tree.build_accessibility_update(title))
             })
         }
     }
@@ -640,7 +642,9 @@ mod a11y {
             let Some(host) = host else { return };
             A11Y.with_borrow_mut(|adapter| {
                 if let Some(adapter) = adapter {
-                    adapter.update_if_active(|| host.tree.build_accessibility_update(&host.title));
+                    let title = host.tree.window_title();
+                    let title = title.as_deref().unwrap_or(&host.title);
+                    adapter.update_if_active(|| host.tree.build_accessibility_update(title));
                 }
             });
         });
