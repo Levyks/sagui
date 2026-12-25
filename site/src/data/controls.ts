@@ -15,7 +15,7 @@ export const controls = [
     c('button', 'Button', 'Starts something. One primary button per surface.', 'button', { keys: [['Enter, Space', 'Runs the action']] }),
     c('menu-button', 'Split and menu buttons', 'A main action with others behind it, or a list of actions alone.', 'menu_buttons', { guide: 'controls', keys: [['Down', 'Opens the menu'], ['Esc', 'Closes it']] }),
     c('toggle-button', 'Toggle button', 'A button that stays pressed while something is on.', 'toggle_buttons', { keys: [['Enter, Space', 'Switches it']] }),
-    c('toolbar', 'Toolbar', 'Frequent actions in one row, and one stop for the Tab key.', 'toolbar', { guide: 'controls', keys: [['Left, Right', 'Moves between the buttons']] }),
+    c('toolbar', 'Toolbar', 'Frequent actions in one row, which leave the focus where it was when clicked.', 'toolbar', { guide: 'controls', keys: [['Left, Right', 'Moves between the buttons']] }),
     c('menu', 'Menus', 'A menu bar, submenus, and a context menu on right-click.', 'menus', { guide: 'controls', keys: [['Up, Down', 'Moves in the menu'], ['Right, Left', 'Opens and closes a submenu'], ['Enter', 'Chooses'], ['Esc', 'Closes the topmost menu']] }),
     c('command-palette', 'Command palette', 'Every action of the application, found by typing.', 'palette', { guide: 'popups', keys: [['Ctrl+K', 'Opens it here. No key is taken unless you set one.'], ['Up, Down', 'Moves in the results'], ['Enter', 'Runs the action']] }),
   ]),
