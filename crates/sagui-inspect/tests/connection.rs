@@ -71,6 +71,32 @@ fn only_an_inspector_with_the_token_is_served() {
     let said = raw(&card, &hello(&card.token, VERSION + 1)).unwrap();
     assert!(said.contains("Install the sagui-inspector"), "{said}");
 
+    // Strangers that say nothing get no thread each, and are gone soon.
+    let started = std::time::Instant::now();
+    let crowd: Vec<_> = (0..300)
+        .map(|_| TcpStream::connect(("127.0.0.1", card.port)).unwrap())
+        .collect();
+    std::thread::sleep(Duration::from_millis(200));
+    let turned_away = crowd
+        .iter()
+        .filter(|s| {
+            let mut s = *s;
+            s.set_read_timeout(Some(Duration::from_millis(5))).unwrap();
+            match std::io::Read::read(&mut s, &mut [0]) {
+                Ok(n) => n == 0,
+                Err(e) => e.kind() == std::io::ErrorKind::ConnectionReset,
+            }
+        })
+        .count();
+    assert!(turned_away >= 280, "{turned_away} of 300");
+    // Also one that says a little all the time.
+    let mut slow = crowd.into_iter().next().unwrap();
+    while started.elapsed() < Duration::from_secs(6) && slow.write_all(b" ").is_ok() {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(started.elapsed() < Duration::from_secs(5), "still there");
+    assert_eq!(raw(&card, &" ".repeat(100_000)), None);
+
     let inspector = std::thread::spawn(move || {
         let mut client = Client::connect(&card).unwrap();
         let tree = client.ask(
@@ -90,10 +116,14 @@ fn only_an_inspector_with_the_token_is_served() {
         let changes = client.ask(None, Op::Changes);
         let lost = client.ask(Some(7), Op::Problems);
         let pick = client.ask(None, Op::Pick { on: true });
+        let theme = |dark, keep| Op::Theme { dark, keep };
+        client.ask(None, theme(Some(true), false)).unwrap();
         (tree, act, changes, lost, pick)
     });
     let mut picked = false;
-    while !inspector.is_finished() || connector.picking() {
+    let own = tree.theme().dark;
+    let mut dark = false;
+    while !inspector.is_finished() || connector.picking() || tree.theme().dark != own {
         if woken.recv_timeout(Duration::from_secs(10)).is_err() {
             break;
         }
@@ -104,8 +134,11 @@ fn only_an_inspector_with_the_token_is_served() {
             picture: Box::new(|_, _| None),
         }];
         connector.answer(&mut windows);
+        drop(windows);
         picked |= connector.picking();
+        dark |= tree.theme().dark;
     }
+    let after = tree.theme().dark;
     let (tree, act, changes, lost, pick) = inspector.join().unwrap();
     assert!(
         matches!(tree, Ok(Reply::Tree { ref items }) if items.iter().any(|i| i.name == "Save")),
@@ -120,6 +153,8 @@ fn only_an_inspector_with_the_token_is_served() {
     assert!(pick.is_ok());
     assert!(picked, "picking was on");
     assert!(!connector.picking(), "picking ends with the inspector");
+    assert!(dark, "the theme was forced");
+    assert_eq!(after, own, "the theme is as before");
 
     let file = cards_dir().join(format!("{}.json", std::process::id()));
     drop(connector);

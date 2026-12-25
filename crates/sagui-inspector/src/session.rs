@@ -280,7 +280,11 @@ pub fn sheet(
         dark: None,
         keep: false,
     })?;
-    session.resize(now.width, now.height)?;
+    if now.maximized {
+        session.ask(Op::Maximize)?;
+    } else {
+        session.resize(now.width, now.height)?;
+    }
     made?;
     let gap = 12;
     let width = shots
@@ -294,6 +298,9 @@ pub fn sheet(
         .map(|r| r.iter().map(|s| s.1).max().unwrap_or(0) + gap)
         .sum::<usize>()
         + gap;
+    if width.saturating_mul(height) > 100_000_000 {
+        return Err("The pictures are too large for one sheet.".into());
+    }
     let mut data = vec![0x88u8; width * height * 4];
     let mut y = gap;
     for row in &shots {

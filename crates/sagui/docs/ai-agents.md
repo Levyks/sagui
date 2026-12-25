@@ -30,4 +30,4 @@ After a change of the user interface, look at the real application:
 
 The last part needs the [inspector](inspector.md). It finds what agents tend to miss: in our trials, agents looked at pictures of pages with cut-off text and called them fine. `sagui-inspect problems` says it in words, with the line of code.
 
-An agent without a terminal can use the same through the Model Context Protocol: `sagui-inspect mcp`.
+An agent without a terminal can use the same through the Model Context Protocol: `sagui-inspect mcp`, or `sagui-inspect mcp --read-only` if it should look and not act.

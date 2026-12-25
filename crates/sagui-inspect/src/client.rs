@@ -1,8 +1,9 @@
 //! The side of the inspector.
 
+use crate::limits;
 use crate::protocol::{Answer, Card, Op, Reply, Request, VERSION, cards_dir};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::time::Duration;
 
@@ -111,11 +112,12 @@ impl Client {
         self.out.write_all(line.as_bytes()).map_err(gone)?;
         loop {
             let mut line = String::new();
-            let read = self.lines.read_line(&mut line);
-            if read.is_err() || line.is_empty() {
+            let read = (&mut self.lines).take(limits::ANSWER).read_line(&mut line);
+            if read.is_err() || !line.ends_with('\n') {
                 return Err(format!("The connection to {} is gone.", self.card.app));
             }
-            let answer: Answer = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+            let mut answer: Answer = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+            limits::cut(&mut answer.reply);
             if answer.id == request.id {
                 return match answer.reply {
                     Reply::Error { message } => Err(message),

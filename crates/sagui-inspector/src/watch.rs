@@ -44,7 +44,13 @@ struct Watch {
     /// When the problems were last looked for: that draws the whole window.
     checked: Option<Instant>,
     stale: bool,
+    /// Not before this, so that the application spends little of its time on answers,
+    /// however large its window is and however much moves in it.
+    next: Instant,
 }
+
+/// The part of the time that the application may spend on us: one in so many.
+const SHARE: u32 = 8;
 
 /// Runs until the window is gone.
 pub fn run(pick: Pick, wishes: &Receiver<Wish>, mut tell: impl FnMut(News) -> bool) {
@@ -58,6 +64,7 @@ pub fn run(pick: Pick, wishes: &Receiver<Wish>, mut tell: impl FnMut(News) -> bo
         revision: None,
         checked: None,
         stale: false,
+        next: Instant::now(),
     };
     let mut last_error = String::new();
     loop {
@@ -195,7 +202,9 @@ impl Watch {
             let target = self.selected.clone().filter(|_| self.outline);
             self.try_ask(Op::Highlight { target })?;
         }
-        let moved = self.revision != Some(status.revision);
+        let started = Instant::now();
+        let first = self.revision.is_none();
+        let moved = self.revision != Some(status.revision) && (first || started >= self.next);
         if moved {
             self.revision = Some(status.revision);
             self.stale = true;
@@ -223,11 +232,19 @@ impl Watch {
                 .checked
                 .is_none_or(|at| at.elapsed() > Duration::from_millis(900))
         {
+            if started < self.next && !first {
+                news.status = Some(Ok(status));
+                return Ok(());
+            }
             if let Some(Reply::Problems { problems }) = self.try_ask(Op::Problems)? {
                 news.problems = Some(problems);
             }
             self.checked = Some(Instant::now());
             self.stale = false;
+        }
+        if moved || picked {
+            let rest = (started.elapsed() * SHARE).max(Duration::from_millis(250));
+            self.next = Instant::now() + rest.min(Duration::from_secs(10));
         }
         news.status = Some(Ok(status));
         Ok(())

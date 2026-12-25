@@ -11,7 +11,7 @@ use sagui::widgets::syntax::{TokenKind, token_color};
 use sagui::widgets::{Run, hstack, markup_text_block};
 use sagui_inspect::protocol::{Details, Item, Performance, Problem, Status};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{Sender, channel};
 
@@ -678,7 +678,7 @@ fn facts(state: &State, d: &Details) -> impl View + use<> {
     };
     let file = place
         .as_ref()
-        .map(|s| absolute(&state.dir.get_untracked(), s));
+        .and_then(|s| absolute(&state.dir.get_untracked(), s));
     let mut parts: Vec<AnyView> = Vec::new();
     if !d.problems.is_empty() {
         let found = d.problems.iter().map(|p| finding(ink, p).boxed()).collect();
@@ -725,8 +725,8 @@ fn facts(state: &State, d: &Details) -> impl View + use<> {
             .enabled(file.is_some())
             .padding(Insets::new(8.0, 0.0, 8.0, 0.0))
             .on_click(move || {
-                if let Some(file) = &file {
-                    edit(file);
+                if let Some((file, line)) = &file {
+                    edit(file, *line);
                 }
             }),
         separator(),
@@ -959,23 +959,31 @@ fn performance(state: State) -> impl View {
     )
 }
 
-/// A source line in full, if it is relative to where the application was started or to a
-/// folder above it.
-fn absolute(dir: &str, source: &str) -> String {
-    let (file, line) = source.rsplit_once(':').unwrap_or((source, "1"));
-    let mut base = Some(PathBuf::from(dir));
-    while let Some(at) = base {
-        let full = at.join(file);
-        if full.is_file() {
-            return format!("{}:{line}", full.display());
-        }
-        base = at.parent().map(PathBuf::from);
+/// The file of a source line, if it is there, and the line. The text comes from the
+/// application, so nothing else of it reaches the editor.
+fn absolute(dir: &str, source: &str) -> Option<(PathBuf, u32)> {
+    let (file, line) = source.rsplit_once(':')?;
+    let line = line.parse().ok()?;
+    // A path on another computer, which only looking at would sign in to. And what an
+    // editor takes for an option.
+    let odd = |path: &str| {
+        path.starts_with(['-', '+'])
+            || path.replace('/', "\\").starts_with("\\\\")
+            || path.chars().any(char::is_control)
+    };
+    if odd(file) || odd(dir) || !Path::new(dir).is_absolute() {
+        return None;
     }
-    source.to_owned()
+    // Relative to where the application was started, or to a folder above it.
+    Path::new(dir)
+        .ancestors()
+        .map(|base| base.join(file))
+        .find(|full| full.is_file())
+        .map(|full| (full, line))
 }
 
 /// Opens the editor of `SAGUI_EDITOR`, or VS Code.
-fn edit(place: &str) {
+fn edit(file: &Path, line: u32) {
     let editor = std::env::var("SAGUI_EDITOR")
         .unwrap_or_else(|_| if cfg!(windows) { "code.cmd" } else { "code" }.into());
     let mut words = editor.split_whitespace();
@@ -985,7 +993,37 @@ fn edit(place: &str) {
     if program.starts_with("code") || program.starts_with("cursor") {
         command.arg("-g");
     }
+    let place = format!("{}:{line}", file.display());
     if command.arg(place).spawn().is_err() {
         eprintln!("sagui-inspect: cannot start {editor}. Set SAGUI_EDITOR.");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_file_that_is_there_reaches_the_editor() {
+        let here = env!("CARGO_MANIFEST_DIR");
+        let (file, line) = absolute(here, "src/window.rs:12").unwrap();
+        assert!(file.is_absolute() && file.is_file() && line == 12);
+        // Also from a folder above, as cargo says it in a workspace.
+        assert!(absolute(here, "crates/sagui-inspector/src/window.rs:1").is_some());
+        for bad in [
+            "src/window.rs",
+            "src/window.rs:x",
+            "src/window.rs:-1",
+            "src/nothing.rs:1",
+            "--install-extension=a:1",
+            "+1:1",
+            r"\\server\share\a.rs:1",
+            "//server/share/a.rs:1",
+            "src/window.rs --wait:1",
+        ] {
+            assert!(absolute(here, bad).is_none(), "{bad}");
+        }
+        assert!(absolute(r"\\server\share", "a.rs:1").is_none());
+        assert!(absolute("", "src/window.rs:1").is_none());
     }
 }

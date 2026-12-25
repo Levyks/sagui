@@ -10,6 +10,7 @@ pub mod client;
 #[cfg(feature = "engine")]
 pub mod engine;
 pub mod job;
+pub mod limits;
 #[cfg(all(feature = "listen", not(target_arch = "wasm32")))]
 pub mod listen;
 #[cfg(feature = "engine")]

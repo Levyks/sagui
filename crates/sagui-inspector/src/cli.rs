@@ -41,7 +41,8 @@ A WIDGET is its name (Save), its kind and name (\"button Save\"), an id from the
 (#12), or one inside another (\"dialog Delete > button Delete\").
 
 Every command takes --app NAME (or pid), --pid N, --window N and --json.
-mcp starts an MCP server on standard input and output with the same abilities.
+mcp starts an MCP server on standard input and output with the same abilities, and
+mcp --read-only one that looks and cannot act.
 ";
 
 /// Words and options of a command.
@@ -50,7 +51,8 @@ struct Words {
     options: Vec<(String, Option<String>)>,
 }
 
-const FLAGS: [&str; 7] = [
+const FLAGS: [&str; 8] = [
+    "read-only",
     "no-open",
     "full",
     "no-source",
@@ -247,8 +249,13 @@ fn execute(command: &str, args: Vec<String>) -> Result<String, String> {
             return crate::web::serve().map(|()| String::new());
         }
         "mcp" => {
+            let may = if words.flag("read-only") {
+                crate::mcp::May::Look
+            } else {
+                crate::mcp::May::Use
+            };
             words.done()?;
-            return crate::mcp::serve(pick).map(|()| String::new());
+            return crate::mcp::serve(pick, may).map(|()| String::new());
         }
         "apps" => {
             words.done()?;
@@ -486,7 +493,7 @@ fn execute(command: &str, args: Vec<String>) -> Result<String, String> {
                 other => return Err(format!("{other:?} is not light, dark or own")),
             };
             session(&words)?.ask(Op::Theme { dark, keep: true })?;
-            Ok("Done\n".into())
+            Ok("Done. It stays until `theme own` or the end of the application\n".into())
         }
         other => Err(format!(
             "There is no command {other:?}. See sagui-inspect --help."
