@@ -1,0 +1,389 @@
+//! One number that matters, on a card: [`metric_card`].
+
+use crate::chrome;
+use crate::label::{IntoTextSource, TextSource};
+use crate::rich_text::{TextTrimming, trim_line};
+use rustc_hash::FxHashSet;
+use sagui_core::color::Color;
+use sagui_core::event::{Event, Key, MouseButton, Propagation};
+use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::id::{NodeId, SignalId};
+use sagui_core::reactive;
+use sagui_core::render::{Icon, PaintCx};
+use sagui_core::style::{TextStyle, Theme};
+use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+use smallvec::SmallVec;
+
+type Build = Box<dyn FnOnce(&mut UiTree) -> NodeId>;
+type Click = Box<dyn FnMut(&mut Cx<'_>)>;
+
+/// The view made by [`metric_card`].
+pub struct MetricCard {
+    modifiers: sagui_core::tree::Modifiers,
+    name: TextSource,
+    value: TextSource,
+    icon: Option<Icon>,
+    lines: Vec<TextSource>,
+    chart: Option<Build>,
+    click: Option<Click>,
+}
+
+/// A card with an icon, a name, a large value and lines under it. The value and
+/// the lines can be closures, for live numbers. It fills the width it is given.
+///
+/// ```ignore
+/// metric_card("Devices online", move || online.get().to_string())
+///     .icon(icons::WIFI)
+///     .line(move || format!("of {}", total.get()))
+///     .on_click(open_devices)
+/// ```
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
+pub fn metric_card(name: impl IntoTextSource, value: impl IntoTextSource) -> MetricCard {
+    MetricCard {
+        modifiers: Default::default(),
+        name: name.into_text_source(),
+        value: value.into_text_source(),
+        icon: None,
+        lines: Vec::new(),
+        chart: None,
+        click: None,
+    }
+}
+
+impl MetricCard {
+    /// A picture before the name. It says nothing to assistive technology.
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// A muted line under the value. Call it once for each.
+    pub fn line(mut self, text: impl IntoTextSource) -> Self {
+        self.lines.push(text.into_text_source());
+        self
+    }
+
+    /// A small chart at the foot of the card, as wide as the card's content.
+    /// Give it a height.
+    pub fn chart(mut self, view: impl View + 'static) -> Self {
+        self.chart = Some(Box::new(move |tree| view.build(tree)));
+        self
+    }
+
+    /// Makes the card a button, for the pointer, the keyboard and screen readers.
+    pub fn on_click(self, mut on_click: impl FnMut() + 'static) -> Self {
+        self.on_click_with(move |_| on_click())
+    }
+
+    /// Like [`on_click`](Self::on_click), with the event context.
+    pub fn on_click_with(mut self, on_click: impl FnMut(&mut Cx<'_>) + 'static) -> Self {
+        self.click = Some(Box::new(on_click));
+        self
+    }
+
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
+
+impl View for MetricCard {
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let children: SmallVec<[NodeId; 8]> = self
+            .chart
+            .take()
+            .map(|chart| chart(tree))
+            .into_iter()
+            .collect();
+        let id = tree.insert_widget(
+            Card {
+                name_source: self.name,
+                value_source: self.value,
+                line_sources: self.lines,
+                icon: self.icon,
+                click: self.click,
+                name: String::new(),
+                value: String::new(),
+                lines: Vec::new(),
+                shown: Vec::new(),
+                chart: Size::ZERO,
+                pressed: false,
+            },
+            children,
+        );
+        modifiers.apply(tree, id)
+    }
+}
+
+struct Card {
+    name_source: TextSource,
+    value_source: TextSource,
+    line_sources: Vec<TextSource>,
+    icon: Option<Icon>,
+    click: Option<Click>,
+    name: String,
+    value: String,
+    lines: Vec<String>,
+    /// Name, value and lines, cut to the width of the card.
+    shown: Vec<String>,
+    chart: Size,
+    pressed: bool,
+}
+
+/// The text with every digit as wide as an eight, so that a number that
+/// changes does not change what the card asks for.
+// Tabular figures, once `FontSpec` has them, go in `value_style`'s font.
+fn steady(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '8' } else { c })
+        .collect()
+}
+
+fn line_height(style: TextStyle) -> f64 {
+    f64::from(style.line_height)
+}
+
+/// The icon's side and the room it takes with its gap.
+fn lead(theme: &Theme, icon: bool) -> (f64, f64) {
+    let side = f64::from(theme.metrics.icon_size);
+    let room = if icon {
+        side + f64::from(theme.metrics.gap_label)
+    } else {
+        0.0
+    };
+    (side, room)
+}
+
+impl Card {
+    fn text_height(&self, theme: &Theme) -> f64 {
+        line_height(theme.typography.label)
+            + line_height(theme.typography.title)
+            + line_height(theme.typography.caption) * self.lines.len() as f64
+    }
+
+    fn line(cx: &mut PaintCx<'_>, text: &str, at: Point, style: TextStyle, color: Color) {
+        let middle = at.y + line_height(style) * 0.5;
+        chrome::text(cx, text, at.x, middle, style, color);
+    }
+
+    fn run(&mut self, cx: &mut Cx<'_>) {
+        if let Some(click) = &mut self.click {
+            click(cx);
+        }
+    }
+
+    #[cfg(feature = "a11y")]
+    fn spoken(&self) -> String {
+        let mut said = format!("{}: {}", self.name, self.value);
+        for line in &self.lines {
+            said.push_str(", ");
+            said.push_str(line);
+        }
+        said
+    }
+}
+
+impl Widget for Card {
+    fn debug_name(&self) -> &'static str {
+        "metric_card"
+    }
+
+    fn initial_flags(&self) -> NodeFlags {
+        if self.click.is_some() {
+            NodeFlags::FOCUSABLE
+        } else {
+            NodeFlags::empty()
+        }
+    }
+
+    fn prefers_fill_width(&self) -> bool {
+        true
+    }
+
+    fn semantic_leaf(&self) -> bool {
+        self.click.is_some()
+    }
+
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        reactive::track_reads(|| {
+            let name = self.name_source.eval();
+            let value = self.value_source.eval();
+            let lines: Vec<String> = self.line_sources.iter().map(TextSource::eval).collect();
+            let changed = name != self.name || value != self.value || lines != self.lines;
+            (self.name, self.value, self.lines) = (name, value, lines);
+            changed
+        })
+    }
+
+    fn measure(
+        &mut self,
+        cx: &mut TreeLayoutCx<'_>,
+        children: &[NodeId],
+        constraints: BoxConstraints,
+    ) -> Size {
+        let theme = *cx.theme();
+        let pad = f64::from(theme.container.padding);
+        let t = theme.typography;
+        let lead = lead(&theme, self.icon.is_some()).1;
+        let mut widest = lead + chrome::measure(cx, &self.name, t.label).width;
+        widest = widest.max(chrome::measure(cx, &steady(&self.value), t.title).width);
+        for line in &self.lines {
+            widest = widest.max(chrome::measure(cx, &steady(line), t.caption).width);
+        }
+        self.chart = match children.first() {
+            Some(&chart) => cx.measure_child(
+                chart,
+                BoxConstraints::loose(Size::new(
+                    (constraints.max.width - pad * 2.0).max(0.0),
+                    f64::INFINITY,
+                )),
+            ),
+            None => Size::ZERO,
+        };
+        let width = (widest.max(self.chart.width) + pad * 2.0)
+            .min(constraints.max.width)
+            .max(constraints.min.width);
+        let mut height = self.text_height(&theme) + pad * 2.0;
+        if !children.is_empty() {
+            height += self.chart.height + f64::from(theme.metrics.gap_label);
+        }
+        constraints.constrain(Size::new(width, height))
+    }
+
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        let theme = *cx.theme();
+        let pad = f64::from(theme.container.padding);
+        let width = (bounds.width() - pad * 2.0).max(0.0);
+        let t = theme.typography;
+        let lead = lead(&theme, self.icon.is_some()).1;
+        let trim = |text: &str, width: f64, style: TextStyle| {
+            trim_line(text, width, TextTrimming::CharacterEllipsis, &|s| {
+                chrome::measure(cx, s, style).width
+            })
+        };
+        self.shown = [
+            trim(&self.name, width - lead, t.label),
+            trim(&self.value, width, t.title),
+        ]
+        .into_iter()
+        .chain(self.lines.iter().map(|line| trim(line, width, t.caption)))
+        .collect();
+        if let Some(&chart) = children.first() {
+            let y = bounds.y0 + pad + self.text_height(&theme) + f64::from(theme.metrics.gap_label);
+            let origin = Point::new(bounds.x0 + pad, y);
+            cx.arrange_child(
+                chart,
+                Rect::from_origin_size(origin, Size::new(width, self.chart.height)),
+            );
+        }
+    }
+
+    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
+        let theme = *cx.theme();
+        let c = theme.colors;
+        let t = theme.typography;
+        let shape = chrome::rounded(bounds, theme.container.radius);
+        cx.fill_rounded_rect(shape, c.surface);
+        if self.click.is_some() && !state.contains(NodeFlags::DISABLED) {
+            if self.pressed {
+                cx.fill_rounded_rect(shape, c.pressed);
+            } else if state.contains(NodeFlags::HOVERED) {
+                cx.fill_rounded_rect(shape, c.hover);
+            }
+        }
+        cx.stroke_rounded_rect(shape, c.hairline, 1.0);
+        if state.contains(NodeFlags::FOCUS_VISIBLE) {
+            chrome::focus_ring(cx, bounds, theme.container.radius);
+        }
+        let pad = f64::from(theme.container.padding);
+        let (ink, muted) = if state.contains(NodeFlags::DISABLED) {
+            (c.disabled_text, c.disabled_text)
+        } else {
+            (c.text, c.muted)
+        };
+        let x = bounds.x0 + pad;
+        let mut y = bounds.y0 + pad;
+        cx.with_clip(bounds.inset(-1.0), |cx| {
+            let (side, lead) = lead(&theme, self.icon.is_some());
+            if let Some(icon) = self.icon {
+                let top = y + (line_height(t.label) - side) * 0.5;
+                cx.draw_icon(icon, Rect::new(x, top, x + side, top + side), muted);
+            }
+            let mut shown = self.shown.iter();
+            let mut next = || shown.next().map_or("", String::as_str);
+            Self::line(cx, next(), Point::new(x + lead, y), t.label, muted);
+            y += line_height(t.label);
+            Self::line(cx, next(), Point::new(x, y), t.title, ink);
+            y += line_height(t.title);
+            for _ in &self.lines {
+                Self::line(cx, next(), Point::new(x, y), t.caption, muted);
+                y += line_height(t.caption);
+            }
+        });
+    }
+
+    fn event(
+        &mut self,
+        cx: &mut Cx<'_>,
+        event: &Event,
+        bounds: Rect,
+        state: NodeFlags,
+    ) -> Propagation {
+        if self.click.is_none() || state.contains(NodeFlags::DISABLED) {
+            return Propagation::Continue;
+        }
+        match *event {
+            Event::PointerDown {
+                button: MouseButton::Left,
+                ..
+            } => self.pressed = true,
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } if self.pressed => {
+                self.pressed = false;
+                if bounds.contains(pos) {
+                    self.run(cx);
+                }
+            }
+            Event::PointerCancel if self.pressed => self.pressed = false,
+            Event::KeyDown {
+                key: Key::Enter | Key::Space,
+                modifiers,
+            } if modifiers.is_empty() && state.contains(NodeFlags::FOCUSED) => self.run(cx),
+            _ => return Propagation::Continue,
+        }
+        cx.request_paint();
+        Propagation::Stop
+    }
+
+    #[cfg(feature = "a11y")]
+    fn accessibility(&self, _: Rect, _: NodeFlags) -> Option<sagui_core::accesskit::Node> {
+        use sagui_core::accesskit::{Action, Node, Role};
+        let button = self.click.is_some();
+        let mut node = Node::new(if button { Role::Button } else { Role::Group });
+        node.set_label(self.spoken());
+        if button {
+            node.add_action(Action::Click);
+        }
+        Some(node)
+    }
+
+    #[cfg(feature = "a11y")]
+    fn on_accessibility_action(
+        &mut self,
+        cx: &mut Cx<'_>,
+        request: &sagui_core::accesskit::ActionRequest,
+        _: Rect,
+        state: NodeFlags,
+    ) {
+        if request.action == sagui_core::accesskit::Action::Click
+            && !state.contains(NodeFlags::DISABLED)
+        {
+            self.run(cx);
+        }
+    }
+}

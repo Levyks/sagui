@@ -101,6 +101,10 @@ pub(crate) struct Area {
     pub read_only: Option<ReactiveProp<bool>>,
     pub link: Option<Box<dyn TextLink>>,
     pub restyle: InputRestyle,
+    /// The text is in the fixed-width family.
+    pub mono: bool,
+    /// Almost no room at the sides, for a box without a frame.
+    pub bare: bool,
 }
 
 impl Area {
@@ -120,6 +124,8 @@ impl Area {
             read_only: None,
             link: None,
             restyle: None,
+            mono: false,
+            bare: false,
         }
     }
 
@@ -155,6 +161,8 @@ impl Area {
             TextAreaWidget {
                 buf,
                 restyle: self.restyle,
+                mono: self.mono,
+                bare: self.bare,
                 shown: self.shown,
                 placeholder_source: self.placeholder,
                 placeholder: String::new(),
@@ -273,6 +281,8 @@ pub(crate) use area_methods;
 pub(crate) struct TextAreaWidget {
     buf: TextBuffer,
     restyle: InputRestyle,
+    mono: bool,
+    bare: bool,
     shown: bool,
     placeholder_source: TextSource,
     placeholder: String,
@@ -365,7 +375,7 @@ impl TextAreaWidget {
     }
 
     fn font(&self) -> FontSpec {
-        if self.code.is_some() {
+        if self.code.is_some() || self.mono {
             FontSpec::new(FontFamily::Monospace, FontWeight::Normal)
         } else {
             FontSpec::default()
@@ -1219,7 +1229,12 @@ impl Widget for TextAreaWidget {
         };
         let font_size = self.source_font_size.unwrap_or_else(|| style.size.into());
         self.code_leading = f64::from(code.line_height / code.size);
-        let (x, y) = (f64::from(input.padding_x), gap * 2.0);
+        let side = if self.bare {
+            2.0
+        } else {
+            f64::from(input.padding_x)
+        };
+        let (x, y) = (side, gap * 2.0);
         self.padding = Insets::new(x, y, x, y);
         self.gutter_space = x * 2.0;
         if self.code.is_some() {

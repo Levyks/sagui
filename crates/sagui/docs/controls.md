@@ -132,6 +132,41 @@ fn address(city: RwSignal<String>, street: RwSignal<String>) -> impl View {
 A card with a title, around one view. Put several controls in a `col!`. Use
 `card(..)` for one without a title.
 
+## Details
+
+```rust,ignore
+details()
+    .item(detail("Serial number", "HX-10421").copyable())
+    .item(detail_view("State", badge("Online").success()))
+    .section("Network")
+    .item(detail("Address", move || address.get()).monospace().copyable())
+    .lines()
+```
+
+Names on the left and values on the right. The names share the width of the
+longest, up to `name_width`. Below `stack_below` each name goes over its value.
+
+`detail` shows a text, which can be selected with the pointer or with Ctrl+A and
+Ctrl+C; long text wraps. `detail_view` shows any view. `copyable()` adds a button
+that shows while the pointer is over the row and is always a Tab stop;
+`copy_text(..)` copies another text than the one shown. Screen readers read each
+value with its name.
+
+## Metric card
+
+```rust,ignore
+metric_card("Devices online", move || online.get().to_string())
+    .icon(icons::WIFI)
+    .line(move || format!("of {}", total.get()))
+    .chart(sparkline)
+    .on_click(open_devices)
+```
+
+A name, a large value and lines under it, all of which can be closures. The
+value and the lines are one line each, cut short when the card is too narrow.
+The card fills the width it is given. `chart` puts a view of your own at its
+foot. With `on_click` the whole card is a button.
+
 ## Tool bar
 
 ```rust

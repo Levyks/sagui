@@ -21,7 +21,7 @@ use std::time::Duration;
 const DURATION: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Level {
+pub(crate) enum Level {
     Info,
     Success,
     Warning,
@@ -780,7 +780,7 @@ impl Widget for Card {
 }
 
 /// An outline shape per level, so that colour is not the only difference.
-fn level_mark(cx: &mut PaintCx<'_>, c: Point, unit: f64, level: Level, color: Color) {
+pub(crate) fn level_mark(cx: &mut PaintCx<'_>, c: Point, unit: f64, level: Level, color: Color) {
     let at = |x: f64, y: f64| Point::new(c.x + x * unit, c.y + y * unit);
     let width = 1.5 * unit;
     let line = |cx: &mut PaintCx<'_>, a: (f64, f64), b: (f64, f64)| {

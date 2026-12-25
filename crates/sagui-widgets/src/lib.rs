@@ -359,12 +359,18 @@ pub mod icon;
 // `field` and `floating` gain callers as widgets move to them.
 #[allow(dead_code)]
 mod chrome;
+mod details;
+mod icon_press;
 mod icons;
 pub mod image;
+mod info_bar;
 pub mod label;
 mod list;
 mod list_fold;
+mod master_detail;
+mod metric_card;
 mod status;
+mod status_dot;
 pub use list::{List, list};
 mod virtual_list;
 mod virtual_rows;
@@ -436,6 +442,7 @@ pub use date::{DateValue, SimpleTime};
 pub use datepicker::{DatePicker, SimpleDate, date_picker};
 pub use daterange::{DateRangePicker, date_range_picker};
 pub use decorators::{ControlTemplate, ShadowDecorator, shadow_decorator};
+pub use details::{Detail, Details, detail, detail_view, details};
 #[cfg(feature = "devtools")]
 pub use devtools::{DevToolsOverlay, dev_tools_overlay};
 pub use dialog::{Dialog, bottom_sheet, dialog};
@@ -458,10 +465,13 @@ pub use icon::{IconView, icon};
 pub use image::{
     Image, ImageFit, ImageOrientation, WriteableBitmap, decode_bmp, image_view, orient_image,
 };
+pub use info_bar::{InfoBar, info_bar};
 pub use label::{IntoTextSource, Label, label};
 pub use managed_dialogs::{MessageButton, MessageButtonRole, file_dialog_view, message_box_view};
+pub use master_detail::{MasterDetail, master_detail};
 pub use menu::{ContextMenu, MenuBar, MenuItem, PopupMenu, context_menu, menu_bar, popup_menu};
 pub use menu::{IntoItemIcon, ItemIcon};
+pub use metric_card::{MetricCard, metric_card};
 pub use misc::{
     GroupBox, ProgressRing, Segmented, Separator, ToastHost, ToggleButton, group_box, hseparator,
     progress_ring, segmented, toast_host, toggle_button, vseparator,
@@ -494,6 +504,7 @@ pub use slider::{Slider, slider};
 pub use split_button::{DropDownButton, SplitButton, drop_down_button, split_button};
 pub use splitter::{Splitter, hsplitter, hsplitter_lengths, vsplitter, vsplitter_lengths};
 pub use stack::{Orientation, StackPanel, hstack, layers, spacer, vstack};
+pub use status_dot::{StatusDot, status_dot};
 pub use swipe::{SwipeAction, SwipeActions, swipe_action, swipe_actions};
 pub use syntax::{Language, LineState, Token, TokenKind, token_color};
 pub use table::{CellEditor, Column, Table, TableSelection, TableState, table, table_state};

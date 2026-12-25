@@ -181,11 +181,13 @@ pub enum Message {
     /// The command palette's entry that lists the rest of a group; `{}` is the
     /// group.
     PaletteShowMore,
+    /// Said after a value is copied by its button.
+    Copied,
 }
 
 impl Message {
     /// Every message, for a locale pack or a test that has to cover them all.
-    pub const ALL: [Self; 95] = [
+    pub const ALL: [Self; 96] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -281,6 +283,7 @@ impl Message {
         Self::MarkHighlight,
         Self::PaletteResults,
         Self::PaletteShowMore,
+        Self::Copied,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -299,6 +302,7 @@ impl Message {
             Self::MarkHighlight => Some("Highlight"),
             Self::PaletteResults => Some("Results: {count}"),
             Self::PaletteShowMore => Some("Show more in {}"),
+            Self::Copied => Some("Copied"),
             Self::Delete => Some("Delete"),
             Self::SelectAll => Some("Select all"),
             Self::NoItems => Some("No items"),
@@ -795,6 +799,7 @@ pub mod packs {
                 (MarkHighlight, "Highlight"),
                 (PaletteResults, "Results: {count}"),
                 (PaletteShowMore, "Show more in {}"),
+                (Copied, "Copied"),
             ],
             None,
         )
@@ -950,6 +955,7 @@ pub mod packs {
                 (MarkHighlight, "Destaque"),
                 (PaletteResults, "Resultados: {count}"),
                 (PaletteShowMore, "Mostrar mais em {}"),
+                (Copied, "Copiado"),
             ],
             None,
         )
@@ -1109,6 +1115,7 @@ pub mod packs {
                 (MarkHighlight, "Resaltado"),
                 (PaletteResults, "Resultados: {count}"),
                 (PaletteShowMore, "Mostrar más en {}"),
+                (Copied, "Copiado"),
             ],
             None,
         )
@@ -1250,6 +1257,7 @@ pub mod packs {
                 (MarkHighlight, "高亮"),
                 (PaletteResults, "结果：{count}"),
                 (PaletteShowMore, "显示“{}”中的更多结果"),
+                (Copied, "已复制"),
             ],
             None,
         )
@@ -1422,6 +1430,7 @@ pub mod packs {
                 (MarkHighlight, "Markierung"),
                 (PaletteResults, "Ergebnisse: {count}"),
                 (PaletteShowMore, "Mehr in {} anzeigen"),
+                (Copied, "Kopiert"),
             ],
             None,
         )
@@ -1579,6 +1588,7 @@ pub mod packs {
                 (MarkHighlight, "Surlignage"),
                 (PaletteResults, "Résultats : {count}"),
                 (PaletteShowMore, "Afficher plus dans {}"),
+                (Copied, "Copié"),
             ],
             None,
         )
@@ -1726,6 +1736,7 @@ pub mod packs {
                 (MarkHighlight, "ハイライト"),
                 (PaletteResults, "結果：{count}"),
                 (PaletteShowMore, "{} の結果をさらに表示"),
+                (Copied, "コピーしました"),
             ],
             None,
         )
