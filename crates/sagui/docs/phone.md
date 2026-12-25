@@ -2,7 +2,7 @@
 
 These work on every platform. On a desktop they answer to the mouse and the keyboard as well.
 
-A window counts as a phone while it is narrower than 600 DIP and the theme has controls for fingers, as `Theme::sagui().density(Density::Touch)` does.
+A window counts as a phone while it is narrower than 600 DIP and the theme has controls for fingers, as `Theme::sagui().density(Density::Touch)` does. `.configure(|t| t.floating.sheets = false)` on the theme keeps dialogs, selects and pickers where they are on a desktop.
 
 | View | What it does on a phone | Without a finger |
 | --- | --- | --- |
@@ -68,12 +68,16 @@ Set `busy` back to false when the data is there. Swiping most of the way runs th
 
 `breakpoints` shows another view from a given width on, and `responsive` hands the size to your code. Neither is needed for the views above.
 
+## Text and menus under a finger
+
+Holding a word selects it, with handles and a bar for Cut, Copy and Paste, and holding anything else opens its context menu. Applications on Android and in the browser have this. On a desktop, `App::new().touch_screen()` adds it: most screens there have no touch, and it would make every program a little larger. Taps, scrolling and dragging with a finger work without it.
+
 ## Writing your own
 
 A widget gets these from the tree. The hosts send them where there is a touch screen.
 
 - `Event::LongPress`: a finger rests. Without a taker, it asks for the context menu.
-- `Event::Pinch`: two fingers. Return `Propagation::Stop` from the first one to get the rest.
+- `Event::Pinch`: two fingers. Call `UiTree::use_pinch` when the widget is built, and return `Propagation::Stop` from the first one to get the rest.
 - `Event::PointerPan`, with `Cx::capture_pan` to keep the finger, and `Event::PanEnd` when it lifts.
 - `Cx::haptic` vibrates. Only Android does it today.
 - `Cx::from_finger` and `Cx::is_fling` say where a movement comes from.

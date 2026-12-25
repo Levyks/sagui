@@ -11,8 +11,6 @@ crate-type = ["cdylib", "rlib"]
 [dependencies.sagui]
 # Outside the sagui repository: version = "0.5"
 path = "../../crates/sagui"
-default-features = false
-features = ["android", "winit", "sw", "a11y", "locale-en"]
 
 [profile.release]
 lto = "fat"

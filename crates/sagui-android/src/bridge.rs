@@ -110,6 +110,7 @@ impl Fonts for SystemFonts {
             (None, true) => "monospace",
             (None, false) => self.family.as_deref().unwrap_or("sans-serif"),
         };
+        // handles every FontWeight
         let weight = match font.weight {
             FontWeight::Normal => 400,
             FontWeight::Semibold => 600,

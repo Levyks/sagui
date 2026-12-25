@@ -48,6 +48,12 @@ $symbols = [ordered]@{
     'row alignment by controls' = 'stack', 'StackPanelWidget', 'measure_controls'
     'wrap alignment by controls' = 'wrap', 'WrapPanelWidget', 'measure_controls'
     'button name cutting' = 'button', 'ButtonWidget', 'shorten'
+    'handles on text'     = 'finger', 'UiTree', 'drag_text_handle_now'
+    'fingers in a line'   = 'text_edit', 'SingleLineEditor', 'finger_event'
+    'fingers in a text area' = 'text_area', 'TextAreaWidget', 'finger_event'
+    'bar of selected text' = 'text_tools', 'BarWidget'
+    'two fingers'         = 'touch', 'TouchGesture', 'go_on_pinching'
+    'system services'     = 'system', 'Desktop'
 }
 
 $flags = $env:RUSTFLAGS

@@ -42,7 +42,7 @@ pub fn run() {
 
 `android_main!` names the function that Android calls, once per process. `App::run` returns at once there, so do nothing after it that must wait for the window. On the desktop the macro does nothing, and `main` calls `run`.
 
-Enable the `android` feature of sagui next to `winit` and a desktop renderer. Each is ignored on the other's systems. Use `Density::Touch` in the theme for finger-sized controls. [Views for phones](phone.md) has pages, sheets, a bottom bar and gestures.
+The default features of sagui draw with the system's Canvas on Android and with the best renderer elsewhere. With `default-features = false`, name `android` next to `winit` and a desktop renderer: each is ignored on the other's systems. Use `Density::Touch` in the theme for finger-sized controls. [Views for phones](phone.md) has pages, sheets, a bottom bar and gestures.
 
 ## What the host does
 

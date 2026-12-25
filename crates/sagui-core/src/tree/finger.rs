@@ -109,9 +109,18 @@ pub(super) struct Finger {
     held: bool,
     back: Vec<Back>,
     pinch: Option<&'static crate::touch::Pinch>,
+    stretches: bool,
     over: Option<Over>,
     touch: Option<&'static Touch>,
     handles: Option<Handles>,
+}
+
+impl Finger {
+    /// A window opened from this one has the same screen.
+    pub(super) fn share(&self, other: &mut Finger) {
+        other.touch = self.touch;
+        other.stretches = self.stretches;
+    }
 }
 
 struct Over {
@@ -203,20 +212,29 @@ impl super::TreeLayoutCx<'_> {
 
 impl UiTree {
     /// Whether the window is narrow and its controls are of a size for touch: what
-    /// opens then comes from the bottom edge, where the thumb is.
+    /// opens then comes from the bottom edge, where the thumb is, unless
+    /// `floating.sheets` of the theme is off.
     pub fn is_phone(&self) -> bool {
-        self.theme.metrics.control_height >= 40.0 && self.viewport.width < PHONE
+        self.theme.floating.sheets
+            && self.theme.metrics.control_height >= 40.0
+            && self.viewport.width < PHONE
     }
 
     // --- What a touch screen adds ---
 
-    /// Turns on what a touch screen has: handles, a bar and a magnifier for text,
-    /// context menus by holding, and content that stretches past its end, see
-    /// [`overscroll`](Self::overscroll). For hosts. The bar also needs
+    /// Turns on what a touch screen has: handles, a bar and a magnifier for text, and
+    /// context menus by holding. For hosts. The bar also needs
     /// `sagui_widgets::use_text_tools`.
     pub fn use_touch_screen(&mut self) {
         self.finger.touch = Some(&TOUCH);
         self.use_drag_and_drop();
+    }
+
+    /// Lets content be pulled past its end, for a host that draws
+    /// [`overscroll`](Self::overscroll). Needs
+    /// [`use_touch_screen`](Self::use_touch_screen).
+    pub fn use_overscroll(&mut self) {
+        self.finger.stretches = true;
     }
 
     /// Lets widgets get [`Event::Pinch`]. One that handles it calls this when it is
@@ -462,7 +480,7 @@ impl UiTree {
     // --- The ends of scrolled content ---
 
     /// Content that a finger pulled past its end, to be drawn stretched. Only with
-    /// [`use_touch_screen`](Self::use_touch_screen).
+    /// [`use_overscroll`](Self::use_overscroll).
     pub fn overscroll(&self) -> Option<Overscroll> {
         self.finger.over.as_ref().map(|over| over.pull)
     }
@@ -494,7 +512,7 @@ impl UiTree {
 
     /// Nothing scrolled by this movement of a finger on `target`.
     fn pull_past_end_now(&mut self, target: NodeId, dx: f64, dy: f64) {
-        if self.reduced_motion || self.finger.pan_owner.is_some() {
+        if !self.finger.stretches || self.reduced_motion || self.finger.pan_owner.is_some() {
             return;
         }
         let Some(over) = self.over_for(target, dx, dy) else {
@@ -508,7 +526,7 @@ impl UiTree {
 
     /// Momentum of this many DIPs per second hit the end.
     fn hit_end_now(&mut self, target: NodeId, velocity: (f64, f64)) {
-        if self.reduced_motion {
+        if !self.finger.stretches || self.reduced_motion {
             return;
         }
         let now = self.now;

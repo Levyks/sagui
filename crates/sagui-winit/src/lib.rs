@@ -495,6 +495,9 @@ impl WinitAppHandler {
         tree.set_dispatcher(dispatcher.clone());
         // Before the root is built, so that views can use the system.
         SYSTEM.set(Some(dispatcher.clone()));
+        if let Some(prepare) = config.prepare_tree {
+            prepare(&mut tree);
+        }
         tree.set_reduced_motion(
             config
                 .reduced_motion

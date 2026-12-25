@@ -106,6 +106,18 @@ fn a_dialog_is_a_sheet_on_a_phone_and_is_pulled_down_to_close() {
 }
 
 #[test]
+fn a_theme_can_keep_dialogs_in_the_middle_of_a_phone() {
+    let open = signal(true);
+    let theme = Theme::sagui()
+        .density(Density::Touch)
+        .configure(|t| t.floating.sheets = false);
+    let mut ui = phone(dialog(open, || label("Inside"))).bind_theme(theme);
+    wait(&mut ui, 400);
+    let dialog = ui.by_role(Role::Dialog).bounds();
+    assert!(dialog.y0 > 200.0 && dialog.y1 < 520.0, "{dialog:?}");
+}
+
+#[test]
 fn a_press_beside_a_bottom_sheet_closes_it_on_any_screen() {
     let open = signal(true);
     let mut ui = TestHarness::new(bottom_sheet(open, || label("Inside"))).with_size(1000., 700.);

@@ -147,6 +147,7 @@ impl Host {
         tree.set_backend_name("android");
         tree.set_text_scale(system.text_scale);
         tree.use_touch_screen();
+        tree.use_overscroll();
         let text = SharedText::new(Boxed(system.fonts));
         tree.set_text_measurer(text.clone());
         tree.set_clipboard(SharedClipboard(system.clipboard));
@@ -155,6 +156,9 @@ impl Host {
             tree.set_theme_mode(mode);
         }
         tree.set_system_dark(Some(system.dark));
+        if let Some(prepare) = config.prepare_tree {
+            prepare(&mut tree);
+        }
         if let Some(ready) = config.on_dispatcher_ready {
             ready(system.dispatcher);
         }

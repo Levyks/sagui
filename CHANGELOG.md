@@ -49,6 +49,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - Applications run on Android: feature `android`, `sagui::android_main!` and a Gradle template in `templates/android`. The system's own Canvas draws them. See [Running sagui on Android](crates/sagui/docs/android.md).
 - `page_stack`, `bottom_sheet`, `pull_to_refresh`, `swipe_actions`, `zoomable` and `navigation_view(..).bottom_bar()`, on every platform. See [Views for phones](crates/sagui/docs/phone.md).
 - In a narrow window with touch density, dialogs, selects and pickers open from the bottom edge.
+- Holding a word on Android and in the browser selects it, with handles and a bar with Cut, Copy and Paste; holding anything else opens its context menu. `App::touch_screen` adds that to a desktop application.
 - `.on_back(..)` on a view handles the Back gesture. `Event::Pinch`, `Event::PanEnd`, `Cx::capture_pan` and `Cx::haptic` are for widgets of your own.
 - A finger moves a tab at once where all tabs fit. Before, it had to be held first. What it drags shows above the finger.
 - A scroll view whose content is not a whole number of pixels tall lets go at its end, so what is around it scrolls on.

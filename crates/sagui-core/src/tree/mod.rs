@@ -1172,6 +1172,7 @@ impl UiTree {
         tree.today = self.today.clone();
         tree.system_dark = self.system_dark;
         tree.system_scope = self.system_scope.clone();
+        self.finger.share(&mut tree.finger);
         tree
     }
 

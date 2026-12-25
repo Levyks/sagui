@@ -399,6 +399,7 @@ impl TestHarness {
     /// finger gets handles. Its bar with Copy needs `sagui_widgets::use_text_tools`.
     pub fn with_touch_screen(mut self) -> Self {
         self.tree.use_touch_screen();
+        self.tree.use_overscroll();
         self
     }
 

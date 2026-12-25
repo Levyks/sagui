@@ -28,10 +28,10 @@ locale-fr-fr = ["sagui-widgets/locale-fr-fr"]
 locale-ja-jp = ["sagui-widgets/locale-ja-jp"]
 locale-zh-cn = ["sagui-widgets/locale-zh-cn"]
 winit = ["dep:sagui-winit"]
-# The host on Android. Harmless elsewhere, as `winit` is on Android.
+# The host on Android, also part of `native`. Harmless elsewhere, as `winit` is there.
 android = ["dep:sagui-android"]
 # The best renderers for the target; see crates/sagui/docs/rendering.md.
-native = ["sagui-winit?/native"]
+native = ["sagui-winit?/native", "android"]
 wgpu = ["dep:sagui-wgpu", "sagui-winit?/wgpu"]
 sw = ["dep:sagui-sw", "sagui-winit?/sw"]
 canvas = ["sagui-winit?/canvas"]

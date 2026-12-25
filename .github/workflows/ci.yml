@@ -189,6 +189,39 @@ jobs:
           echo "XDG_RUNTIME_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - run: cargo test -p sagui-wgpu --lib
 
+  android:
+    name: Android host and template
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, x86_64-linux-android
+          components: clippy
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            templates/android
+      - run: cargo test -p sagui-android --features a11y --lib
+      # On this target Clippy does not see the `const` of a thread_local that has one.
+      - run: cargo clippy -p sagui-android --features a11y --target aarch64-linux-android -- -D warnings -A clippy::missing_const_for_thread_local
+      # What `cargo add sagui` gives there.
+      - run: cargo check -p sagui --target aarch64-linux-android
+      - name: The NDK that the template names
+        run: |
+          ndk=$(sed -n "s/.*ndkVersion *=* *['\"]\([0-9.]*\)['\"].*/\1/p" templates/android/android/app/build.gradle)
+          test -n "$ndk"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" > /dev/null || true
+          test -d "$ANDROID_HOME/ndk/$ndk"
+      - name: The template as a release application
+        working-directory: templates/android/android
+        run: ./gradlew :app:assembleRelease --console plain
+
   wasm:
     name: Browser catalog build
     runs-on: ubuntu-latest

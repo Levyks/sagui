@@ -183,12 +183,27 @@ pub trait AppRunExt {
         build_root: impl FnOnce() -> V + 'static,
     );
     fn run_windowless(self);
+    /// Adds what a finger needs on a touch screen: handles and a bar with Cut, Copy and
+    /// Paste for text, and context menus by holding. In the browser and on Android every
+    /// application has it. On the desktop it is asked for, since most screens there have
+    /// no touch and the code would only make the program larger. Taps, scrolling and
+    /// dragging with a finger work without it.
+    fn touch_screen(self) -> Self;
 }
 
 #[cfg(all(feature = "winit", not(target_os = "android")))]
 impl AppRunExt for App {
     fn run<V: sagui_core::tree::View + 'static>(self, build_root: impl FnOnce() -> V + 'static) {
-        self.run_with(sagui_winit::WinitPlatformHost::new(), build_root);
+        #[cfg(target_arch = "wasm32")]
+        let this = self.touch_screen();
+        #[cfg(not(target_arch = "wasm32"))]
+        let this = self;
+        this.run_with(sagui_winit::WinitPlatformHost::new(), build_root);
+    }
+
+    fn touch_screen(self) -> Self {
+        sagui_widgets::use_text_tools();
+        self.prepare_tree(sagui_core::tree::UiTree::use_touch_screen)
     }
 
     fn run_with_backend<V: sagui_core::tree::View + 'static>(
@@ -196,7 +211,11 @@ impl AppRunExt for App {
         backend: sagui_winit::RenderBackend,
         build_root: impl FnOnce() -> V + 'static,
     ) {
-        self.run_with(
+        #[cfg(target_arch = "wasm32")]
+        let this = self.touch_screen();
+        #[cfg(not(target_arch = "wasm32"))]
+        let this = self;
+        this.run_with(
             sagui_winit::WinitPlatformHost::with_backend(backend),
             build_root,
         );
@@ -237,6 +256,8 @@ macro_rules! android_main {
 #[cfg(all(feature = "android", target_os = "android"))]
 pub trait AppRunExt {
     fn run<V: sagui_core::tree::View + 'static>(self, build_root: impl FnOnce() -> V + 'static);
+    /// Every application has a touch screen here, so there is nothing to add.
+    fn touch_screen(self) -> Self;
 }
 
 #[cfg(all(feature = "android", target_os = "android"))]
@@ -244,6 +265,10 @@ impl AppRunExt for App {
     fn run<V: sagui_core::tree::View + 'static>(self, build_root: impl FnOnce() -> V + 'static) {
         sagui_widgets::use_text_tools();
         self.run_with(sagui_android::AndroidHost, build_root);
+    }
+
+    fn touch_screen(self) -> Self {
+        self
     }
 }
 
