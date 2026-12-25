@@ -509,8 +509,7 @@ impl TextAreaWidget {
             self.layout.line_first_row[li],
             self.layout.line_first_row[li + 1],
         );
-        for r in r0..r1 {
-            let row = self.layout.rows[r];
+        for (r, row) in self.layout.rows.iter().enumerate().take(r1).skip(r0) {
             if col < row.end || (col == row.end && (upstream || r + 1 == r1)) {
                 return r;
             }

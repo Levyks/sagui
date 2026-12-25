@@ -344,8 +344,7 @@ impl Model {
         }
         // A parent gesture supersedes old descendant exceptions, even under
         // collapsed branches. Disabled branches remain untouched.
-        for j in i..end {
-            let e = &mut self.entries[j];
+        for (j, e) in self.entries.iter_mut().enumerate().take(end).skip(i) {
             if !e.enabled {
                 continue;
             }
