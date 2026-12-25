@@ -239,7 +239,7 @@ fn shared_frames_survive_hover_move_removal_and_dpi_change() {
         }
         for step in 0..4 {
             let list = scene(step);
-            let damage = Some(Rect::new(0., 78., 120., 122.));
+            let damage = Some(Rect::new(0., 78., 120., 122.).into());
             let patch = Frame {
                 width: W,
                 height: H,

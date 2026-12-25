@@ -238,12 +238,8 @@ fn walk<S: Surface>(kind: &str, seed: u64, scale: f64, make: impl Fn(u32, u32) -
                     Key::Left,
                     Key::Right,
                     Key::Backspace,
-                ][random.below(10) as usize]
-                    .clone();
-                events.push(Event::KeyDown {
-                    key: key.clone(),
-                    modifiers,
-                });
+                ][random.below(10) as usize];
+                events.push(Event::KeyDown { key, modifiers });
                 events.push(Event::KeyUp { key, modifiers });
             }
             9 => events.push(Event::TextInput(
