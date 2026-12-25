@@ -5,6 +5,8 @@ mod a11y;
 mod drag;
 mod finger;
 mod input;
+#[cfg(feature = "inspect")]
+pub mod inspect;
 mod layout;
 mod native;
 mod overlay;
@@ -1027,6 +1029,8 @@ struct Node {
     // Ink emitted by the last paint, including unclipped descendants.
     subtree_ink: Option<Rect>,
     scopes: Vec<ReactiveScope>,
+    #[cfg(all(feature = "inspect", debug_assertions))]
+    source: Option<&'static std::panic::Location<'static>>,
 }
 
 /// The size of text the user wants, and how to get it: only a host that asks for it
@@ -1068,6 +1072,9 @@ pub struct UiTree {
     /// A key press is being routed, so focus moved now is keyboard focus.
     in_key_event: bool,
     viewport: Size,
+    /// The app's own theme mode, while the inspector shows another.
+    #[cfg(feature = "inspect")]
+    own_mode: Option<(Option<ReactiveProp<ThemeMode>>, Option<bool>)>,
     /// See [`UiTree::event_used`].
     event_used: bool,
     signal_subs: FxHashMap<SignalId, SmallVec<[SignalSubscriber; 4]>>,
@@ -1290,6 +1297,8 @@ impl UiTree {
             queued_popups: Vec::new(),
             in_key_event: false,
             viewport: Size::ZERO,
+            #[cfg(feature = "inspect")]
+            own_mode: None,
             event_used: false,
             signal_subs: FxHashMap::default(),
             hovered: None,
@@ -1731,6 +1740,8 @@ impl UiTree {
             move_children: None,
             subtree_ink: None,
             scopes: Vec::new(),
+            #[cfg(all(feature = "inspect", debug_assertions))]
+            source: None,
         });
 
         for child in children {

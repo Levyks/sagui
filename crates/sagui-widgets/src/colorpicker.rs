@@ -48,6 +48,7 @@ const PRESETS: [Color; 8] = [
 /// input and preset swatches, all usable with the keyboard. Opacity is only
 /// offered with [`alpha`](ColorPicker::alpha); without it the alpha of the value
 /// is kept.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn color_picker(color: impl Bind<Color>) -> ColorPicker {
     ColorPicker {
         modifiers: Default::default(),

@@ -79,6 +79,10 @@ pub use input::set_files_on;
 #[cfg(all(x11, feature = "gtk-loop"))]
 #[doc(hidden)]
 pub mod gtk_loop;
+#[cfg(all(feature = "inspect", debug_assertions))]
+mod inspect;
+#[cfg(all(feature = "inspect", debug_assertions, target_arch = "wasm32"))]
+mod inspect_page;
 #[cfg(any(target_arch = "wasm32", test))]
 mod mirror;
 mod motion;
@@ -383,6 +387,8 @@ pub(crate) struct WinitAppHandler {
     text_agent: Option<text_agent::TextAgent>,
     #[cfg(target_arch = "wasm32")]
     page_share: Option<page_share::PageShare>,
+    #[cfg(all(feature = "inspect", debug_assertions))]
+    inspector: Option<inspect::Inspector>,
 }
 
 #[cfg(feature = "a11y")]
@@ -481,6 +487,8 @@ impl WinitAppHandler {
         backend_chain: Vec<RenderBackend>,
         proxy: EventLoopProxy<TrayUserEvent>,
     ) -> Self {
+        #[cfg(all(feature = "inspect", debug_assertions))]
+        let inspector = inspect::start(proxy.clone(), &config.title);
         let mut tree = match config.localization_signal {
             Some(signal) => UiTree::with_localization_signal(signal),
             None => config
@@ -619,6 +627,8 @@ impl WinitAppHandler {
             text_agent: None,
             #[cfg(target_arch = "wasm32")]
             page_share: None,
+            #[cfg(all(feature = "inspect", debug_assertions))]
+            inspector,
         }
     }
 
@@ -772,6 +782,11 @@ impl WinitAppHandler {
 
         let phase_start = Instant::now();
         self.tree.paint(&mut self.render_list);
+        #[cfg(all(feature = "inspect", debug_assertions))]
+        if let Some(window) = &self.window {
+            let key = window.id().into();
+            Self::inspector_marks(&mut self.inspector, key, &self.tree, &mut self.render_list);
+        }
         if let Some(window) = &self.window {
             update_ime_area(window, &self.tree, &mut self.ime_area);
         }
@@ -1320,6 +1335,10 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         if let sagui_core::platform::WindowStartupLocation::Manual(pt) = self.startup_location {
             attrs = attrs.with_position(winit::dpi::LogicalPosition::new(pt.x, pt.y));
         }
+        #[cfg(all(feature = "inspect", debug_assertions))]
+        if inspect::in_background() {
+            attrs = attrs.with_active(false);
+        }
         // Before the window, so that it opens in the right theme.
         self.read_system_theme(event_loop);
         self.title_theme = self.native_theme(self.tree.theme().dark);
@@ -1421,6 +1440,8 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         if gtk_loop::turn() {
             self.request_reactive_redraws();
         }
+        #[cfg(all(feature = "inspect", debug_assertions))]
+        self.serve_inspector(event_loop);
         #[cfg(target_arch = "wasm32")]
         self.type_and_follow();
         #[cfg(x11)]
@@ -1618,6 +1639,10 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         window_id: WindowId,
         event: WindowEvent,
     ) {
+        #[cfg(all(feature = "inspect", debug_assertions))]
+        if self.inspector_takes(window_id, &event) {
+            return;
+        }
         // The setting is changed in another window, so coming back is when to look.
         if matches!(event, WindowEvent::Focused(true)) {
             // Not reported as an event while the title bars are told a theme.
@@ -2012,6 +2037,12 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     };
                     let dragging = self.tree.is_dragging();
                     self.tree.dispatch_event(&ev);
+                    #[cfg(all(
+                        feature = "inspect",
+                        debug_assertions,
+                        not(target_arch = "wasm32")
+                    ))]
+                    self.inspector_opens(&event, self.tree.event_used());
                     #[cfg(target_arch = "wasm32")]
                     if let Some(page) = &self.page_share {
                         page.used(self.tree.event_used());

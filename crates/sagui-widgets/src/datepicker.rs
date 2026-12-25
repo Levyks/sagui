@@ -100,6 +100,7 @@ pub struct DatePicker<T: DateValue = SimpleDate> {
 /// F4 opens the calendar. Text that is not a date stays in the field with an
 /// error, and a date outside [`min`](DatePicker::min) and
 /// [`max`](DatePicker::max), or disabled, is kept and shown as an error.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn date_picker<T: DateValue>(value: impl Bind<T>) -> DatePicker<T> {
     DatePicker {
         modifiers: Default::default(),

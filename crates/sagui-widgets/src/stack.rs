@@ -38,6 +38,7 @@ pub struct StackPanel<C> {
 }
 
 /// Creates a vertical `StackPanel` from a tuple or `Vec` of child views.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn vstack<C: ViewTuple>(children: C) -> StackPanel<C> {
     StackPanel {
         modifiers: Default::default(),
@@ -54,6 +55,7 @@ pub fn vstack<C: ViewTuple>(children: C) -> StackPanel<C> {
 }
 
 /// Creates a horizontal `StackPanel` from a tuple or `Vec` of child views.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn hstack<C: ViewTuple>(children: C) -> StackPanel<C> {
     StackPanel {
         modifiers: Default::default(),
@@ -462,6 +464,7 @@ pub struct Layers<C> {
     modifiers: sagui_core::tree::Modifiers,
     children: C,
 }
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn layers<C: ViewTuple>(children: C) -> Layers<C> {
     Layers {
         modifiers: Default::default(),
@@ -640,6 +643,7 @@ impl Widget for Inset {
 
 /// Flexible empty space along the stack's main axis.
 #[inline(never)]
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn spacer() -> Layers<sagui_core::tree::Children> {
     layers(sagui_core::tree::Children).flex(1)
 }

@@ -27,6 +27,7 @@ pub struct Show<V> {
     child: V,
 }
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn show<V: View>(cond: impl IntoReactive<bool>, child: V) -> Show<V> {
     Show {
         modifiers: Default::default(),
@@ -128,6 +129,7 @@ pub struct Either<A, B> {
     else_view: B,
 }
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn either<A: View, B: View>(
     cond: impl IntoReactive<bool>,
     then_view: A,
@@ -228,6 +230,7 @@ pub struct DynView<K, V> {
     builder: Box<dyn Fn(&K) -> V>,
 }
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn dyn_view<K: PartialEq + 'static, V: View + 'static>(
     key_fn: impl Fn() -> K + 'static,
     builder: impl Fn(&K) -> V + 'static,
@@ -350,6 +353,7 @@ pub struct TransitionContent<K, V> {
     duration: Duration,
 }
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn transition_content<K: PartialEq + 'static, V: View + 'static>(
     key_fn: impl Fn() -> K + 'static,
     kind: ContentTransitionKind,
@@ -560,6 +564,7 @@ pub struct ItemsControl<T: 'static, V> {
 }
 
 /// Builds a dynamic vertical list. Each collection update rebuilds all rows.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn for_each<T: Clone + 'static, V: View + 'static>(
     items: impl IntoReactive<Vec<T>>,
     template: impl Fn(usize, &T) -> V + 'static,
@@ -577,6 +582,7 @@ pub fn for_each<T: Clone + 'static, V: View + 'static>(
 /// The template receives a live index and item. Keys must be unique and stable
 /// across updates. Duplicate keys panic before reconciliation. Removing a key
 /// unmounts the row and releases its index and item signals.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn for_each_keyed<T, K, V>(
     items: impl IntoReactive<Vec<T>>,
     key: impl Fn(&T) -> K + 'static,
@@ -645,6 +651,7 @@ where
 }
 
 /// Alias for [`for_each`] matching MewUI's `ItemsControl` naming.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn items_control<T: Clone + 'static, V: View + 'static>(
     items: impl IntoReactive<Vec<T>>,
     template: impl Fn(usize, &T) -> V + 'static,
@@ -961,6 +968,7 @@ pub struct AdornerLayer<C> {
     adorner_paint: crate::custom_paint::PaintFn,
 }
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn adorner_layer<C: View>(
     content: C,
     adorner_paint: impl Fn(&mut PaintCx<'_>, Rect) + 'static,
@@ -1036,6 +1044,7 @@ pub struct BusyIndicator<C> {
     content: C,
 }
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn busy_indicator<C: View>(busy: impl IntoReactive<bool>, content: C) -> BusyIndicator<C> {
     BusyIndicator {
         modifiers: Default::default(),
@@ -1211,6 +1220,7 @@ impl Widget for BusyIndicatorWidget {
     }
 }
 /// Remount the child on each false-to-true transition.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn when<V: View + 'static>(
     condition: impl IntoReactive<bool>,
     build: impl Fn() -> V + 'static,
@@ -1224,6 +1234,7 @@ pub fn when<V: View + 'static>(
     .visible(visible)
 }
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn switch<K: Clone + PartialEq + 'static, V: View + 'static>(
     key: impl IntoReactive<K>,
     build: impl Fn(&K) -> V + 'static,

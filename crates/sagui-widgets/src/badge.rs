@@ -104,6 +104,7 @@ pub struct Badge {
 /// ```ignore
 /// badge("Active").success()
 /// ```
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn badge(text: impl IntoTextSource) -> Badge {
     Badge {
         modifiers: Default::default(),

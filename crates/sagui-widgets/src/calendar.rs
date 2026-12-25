@@ -130,6 +130,7 @@ pub struct Calendar {
 /// and Page Down, by year with Shift or Ctrl added, and to the ends of the week
 /// with Home and End. Enter or Space chooses. The title opens a grid of months,
 /// and there a grid of years.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn calendar(selected: impl Bind<SimpleDate>) -> Calendar {
     Calendar {
         modifiers: Default::default(),

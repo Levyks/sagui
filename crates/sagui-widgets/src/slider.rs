@@ -335,6 +335,7 @@ pub struct Slider {
 }
 
 /// Creates a Slider bound to value with live minimum and maximum bounds.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn slider(
     value: impl Bind<f64>,
     min: impl IntoReactive<f64>,
@@ -737,6 +738,7 @@ pub struct RangeSlider {
 /// ```ignore
 /// range_slider(price, 0.0, 500.0).show_value(|v| format!("${v:.0}"))
 /// ```
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn range_slider(
     value: impl Bind<(f64, f64)>,
     min: impl IntoReactive<f64>,

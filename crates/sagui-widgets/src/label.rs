@@ -119,6 +119,7 @@ pub struct Label {
 }
 
 /// A label with one of the built-in texts.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub(crate) fn localized_label(message: sagui_core::localization::Message) -> Label {
     let mut view = label("");
     view.message = Some(message);
@@ -126,6 +127,7 @@ pub(crate) fn localized_label(message: sagui_core::localization::Message) -> Lab
 }
 
 /// Creates a `Label` from static text or a reactive closure (`move || format!(...)`).
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn label(text: impl IntoTextSource) -> Label {
     Label {
         modifiers: Default::default(),

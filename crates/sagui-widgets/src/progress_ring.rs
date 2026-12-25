@@ -58,6 +58,7 @@ pub struct ProgressRing {
 
 /// An arc turning over a faint track, 24 DIP unless [`size`](ProgressRing::size)
 /// says otherwise.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn progress_ring() -> ProgressRing {
     ProgressRing {
         modifiers: Default::default(),

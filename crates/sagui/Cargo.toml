@@ -43,6 +43,9 @@ dialogs = ["sagui-winit?/dialogs"]
 headless = ["dep:sagui-headless", "sagui-headless/a11y", "sagui-widgets/a11y"]
 tray = ["winit", "sagui-winit/tray"]
 devtools = ["sagui-widgets/devtools"]
+# Lets `sagui-inspect` connect to the application. Only in builds with debug
+# assertions: a release build with this feature contains none of it.
+inspect = ["sagui-core/inspect", "sagui-widgets/inspect", "sagui-winit?/inspect", "sagui-android?/inspect"]
 chrono = ["sagui-widgets/chrono"]
 
 [dependencies]

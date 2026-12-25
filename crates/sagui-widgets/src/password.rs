@@ -14,6 +14,7 @@ pub struct PasswordBox {
 }
 
 /// Creates a masked single-line `PasswordBox` with a built-in Show/Hide toggle button.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn password_box(text: impl Bind<String>) -> PasswordBox {
     PasswordBox {
         modifiers: Default::default(),

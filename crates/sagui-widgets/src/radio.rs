@@ -160,6 +160,7 @@ type Change<T> = Box<dyn FnMut(T, &mut Cx<'_>)>;
 /// label, hint, validation or place in a form: those belong to [`radio_group`],
 /// which is also one Tab stop in which the arrow keys move the choice. Prefer it
 /// for a set of choices.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn radio_button<T: PartialEq + Clone + 'static>(
     text: impl IntoTextSource,
     value: T,
@@ -919,6 +920,7 @@ pub struct RadioGroup<T: 'static> {
 ///     .format_label(|p| p.to_string())
 ///     .field_label("Plan")
 /// ```
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn radio_group<T: Clone + PartialEq + Default + 'static, M>(
     options: impl IntoOptions<T, M>,
     selected: impl Bind<T>,

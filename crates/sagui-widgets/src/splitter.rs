@@ -42,6 +42,7 @@ pub struct Splitter<A, B> {
 }
 
 /// Creates a horizontally split container (`first` on left, `second` on right) with a draggable divider.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn hsplitter<A: View, B: View>(ratio: RwSignal<f64>, first: A, second: B) -> Splitter<A, B> {
     Splitter {
         modifiers: Default::default(),
@@ -62,6 +63,7 @@ pub fn hsplitter<A: View, B: View>(ratio: RwSignal<f64>, first: A, second: B) ->
 }
 
 /// Creates a vertically split container (`first` on top, `second` on bottom) with a draggable divider.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn vsplitter<A: View, B: View>(ratio: RwSignal<f64>, first: A, second: B) -> Splitter<A, B> {
     Splitter {
         modifiers: Default::default(),
@@ -88,6 +90,7 @@ pub fn vsplitter<A: View, B: View>(ratio: RwSignal<f64>, first: A, second: B) ->
 /// Dragging writes back into the signals: the first pane becomes `Px` at the drag
 /// position and an `Auto` second pane converts to `Star(1)` so the pair always fills
 /// the container (see the module-level contract notes in `SplitterWidget`).
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn hsplitter_lengths<A: View, B: View>(
     first_length: RwSignal<GridLength>,
     second_length: RwSignal<GridLength>,
@@ -117,6 +120,7 @@ pub fn hsplitter_lengths<A: View, B: View>(
 
 /// Creates a vertically split container with full [`GridLength`] pane sizing;
 /// see [`hsplitter_lengths`].
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn vsplitter_lengths<A: View, B: View>(
     first_length: RwSignal<GridLength>,
     second_length: RwSignal<GridLength>,

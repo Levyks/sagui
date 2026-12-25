@@ -41,6 +41,7 @@ pub struct Responsive {
 ///     either(move || size.get().width >= 600., label("two columns"), label("one column"))
 /// });
 /// ```
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn responsive<V: View + 'static>(build: impl FnOnce(Memo<Size>) -> V + 'static) -> Responsive {
     Responsive {
         modifiers: Default::default(),
@@ -205,6 +206,7 @@ pub struct Breakpoints {
 ///     .at(600., || label("tablet"))
 ///     .at(900., || label("desktop"));
 /// ```
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn breakpoints<V: View + 'static>(base: impl Fn() -> V + 'static) -> Breakpoints {
     Breakpoints {
         modifiers: Default::default(),

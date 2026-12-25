@@ -79,6 +79,7 @@ pub struct Breadcrumbs {
 ///     crumb("Meter 12"),
 /// ])
 /// ```
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn breadcrumbs(crumbs: impl IntoReactive<Vec<Crumb>>) -> Breadcrumbs {
     Breadcrumbs {
         modifiers: Default::default(),

@@ -20,6 +20,7 @@ pub struct WrapPanel<C> {
 }
 
 /// Flows children left-to-right and wraps onto new rows when available width is exceeded.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn wrap_panel<C: ViewTuple>(children: C) -> WrapPanel<C> {
     WrapPanel {
         modifiers: Default::default(),

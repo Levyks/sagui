@@ -30,6 +30,10 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - **Breaking:** a default Windows application moves from software drawing to Direct2D, so text looks different and it uses more memory. See [default renderers](crates/sagui/docs/migrating-to-0.5.md#default-renderers).
 - **Breaking:** `winit` without any renderer feature is now a compile error which names them.
 
+**Inspector**
+
+- `sagui-inspect`, an inspector like the developer tools of a browser: pick a widget in the running application, see the line of code that made it and why it has its size, and find text that is cut off, controls that are covered and other problems. It has a window (Ctrl+Shift+I), commands, and an MCP server for AI agents. It also looks into pages in a browser, with `sagui-inspect web`, and applications on Android, with `sagui-inspect android`. Turn it on with the feature `inspect`; release builds contain none of it. See [Inspector](crates/sagui/docs/inspector.md).
+
 **New controls**
 
 - `select`: search that ignores case and accents, several choices as chips, groups, disabled items, items made from typed text, your own rows, and remote sources with paging, loading, errors and retry. `select_of` takes any type that implements `Choice`.

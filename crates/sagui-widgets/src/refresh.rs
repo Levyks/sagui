@@ -30,6 +30,7 @@ const RADIUS: f64 = 18.0;
 /// let busy = signal(false);
 /// let view = pull_to_refresh(scroll_viewer(label("News")), busy, move || busy.set(true));
 /// ```
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn pull_to_refresh<V: View>(
     view: V,
     busy: impl IntoReactive<bool>,

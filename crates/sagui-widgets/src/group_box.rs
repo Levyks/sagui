@@ -20,6 +20,7 @@ pub struct GroupBox<V: View> {
 
 /// A card with a title: the surface colour, a hairline and the container radius and
 /// padding of the theme.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn group_box<V: View>(title: impl IntoTextSource, child: V) -> GroupBox<V> {
     GroupBox {
         modifiers: Default::default(),

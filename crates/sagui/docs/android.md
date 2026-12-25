@@ -64,6 +64,10 @@ The default features of sagui draw with the system's Canvas on Android and with 
 
 `SaguiView` can also be placed in a layout of your own. Load the library with `System.loadLibrary` first. There is one application per process, shown by the newest view; an older one takes it back when its window is seen or gets the focus again.
 
+## Look into the running application
+
+The [inspector](inspector.md#android) shows the widgets of the application on the device, why they have their size, and what is wrong with them. It also uses the application for tests and AI agents.
+
 ## Backups and secrets
 
 The template's manifest says `allowBackup="true"`. Android then copies the application's files, databases and preferences to the user's Google account and to a new phone. That is good for documents and settings, but passwords and login tokens go along if the application writes them to those files.

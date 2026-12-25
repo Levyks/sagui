@@ -20,6 +20,7 @@ use smallvec::smallvec;
 /// ```ignore
 /// zoomable(image_view(photo)).max_zoom(6.0)
 /// ```
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn zoomable<V: View>(view: V) -> Zoomable<V> {
     Zoomable {
         modifiers: Default::default(),

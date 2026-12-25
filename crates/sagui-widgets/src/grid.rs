@@ -183,6 +183,7 @@ pub struct Grid<C> {
 }
 
 /// Creates a WPF/MewUI-style `Grid` supporting `Px`, `Auto`, and `Star` rows/columns.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn grid<C: GridTuple>(children: C) -> Grid<C> {
     Grid {
         modifiers: Default::default(),

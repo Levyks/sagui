@@ -16,6 +16,7 @@ pub struct UniformGrid<C> {
 }
 
 /// Creates a `UniformGrid` with optional explicit `rows` / `columns` (0 = auto-compute square).
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn uniform_grid<C: ViewTuple>(children: C) -> UniformGrid<C> {
     UniformGrid {
         modifiers: Default::default(),

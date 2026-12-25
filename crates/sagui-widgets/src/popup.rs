@@ -95,6 +95,7 @@ pub struct Popup<A, C> {
 /// it) sets `is_open` to false. Opening it closes other popups, except those
 /// containing it. Defaults: below the anchor, a label gap away, focus stays where
 /// it is.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn popup<A: View, C: View + 'static>(
     is_open: RwSignal<bool>,
     anchor: A,

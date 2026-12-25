@@ -11,6 +11,7 @@ pub(crate) struct Copy {
 }
 
 /// Quoted when the value would break the table, as spreadsheets expect.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 fn field(value: &str) -> String {
     if value.contains(['\t', '\n', '\r', '"']) {
         format!("\"{}\"", value.replace('"', "\"\""))

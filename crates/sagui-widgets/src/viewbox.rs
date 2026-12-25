@@ -45,6 +45,7 @@ pub struct Viewbox<C> {
     direction: ReactiveProp<StretchDirection>,
 }
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn viewbox<C: View>(child: C) -> Viewbox<C> {
     Viewbox {
         modifiers: Default::default(),

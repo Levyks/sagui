@@ -20,6 +20,8 @@
 mod codes;
 mod encode;
 mod host;
+#[cfg(all(feature = "inspect", debug_assertions))]
+mod inspect;
 mod text;
 
 #[cfg(target_os = "android")]

@@ -52,6 +52,7 @@ pub struct IconView {
 /// ```ignore
 /// icon(icons::SAVE).size(20.0).accessible_label("Saved")
 /// ```
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn icon(icon: Icon) -> IconView {
     IconView {
         modifiers: Default::default(),

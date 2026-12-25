@@ -156,6 +156,7 @@ pub struct NavigationView {
 /// The pane is one Tab stop: Up, Down, Home and End move through it (Up from the
 /// first destination reaches the pane button), typing goes to a destination by
 /// name, and Enter or Space opens it.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn navigation_view(
     selected: RwSignal<usize>,
     items: impl IntoReactive<Vec<NavItem>>,

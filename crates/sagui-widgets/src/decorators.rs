@@ -19,6 +19,7 @@ pub struct ShadowDecorator<C> {
     color: Option<Color>,
 }
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn shadow_decorator<C: View>(child: C) -> ShadowDecorator<C> {
     ShadowDecorator {
         modifiers: Default::default(),
