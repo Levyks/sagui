@@ -10,7 +10,7 @@ use sagui_core::render::PaintCx;
 use sagui_core::style::Theme;
 use sagui_core::touch::TouchPhase;
 use sagui_core::tree::{Cx, NodeFlags, PopupOptions, TreeLayoutCx, UiTree, View, Widget};
-use sagui_widgets::{SimpleDate, calendar};
+use sagui_widgets::{SimpleDate, calendar, multi_line_text_box};
 use sagui_widgets::{
     button, dialog, dyn_view, for_each, label, scroll_handle, scroll_viewer, vstack,
 };
@@ -344,6 +344,18 @@ fn a_theme_that_computes_no_number_does_not_stop_the_program() {
     let mut theme = Theme::default();
     theme.metrics.control_height = f32::NAN;
     theme.metrics.row_height = f32::NAN;
+    ui.tree.set_theme(theme);
+    ui.pump_frame();
+}
+
+#[test]
+fn a_text_area_with_lines_of_no_height_does_not_stop_the_program() {
+    let text = signal(String::from("one\ntwo"));
+    let mut ui = TestHarness::new(vstack((multi_line_text_box(text),)));
+    let mut theme = Theme::default();
+    for style in [&mut theme.typography.body, &mut theme.typography.label] {
+        (style.size, style.line_height) = (0.0, 0.0);
+    }
     ui.tree.set_theme(theme);
     ui.pump_frame();
 }
