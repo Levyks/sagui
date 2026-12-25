@@ -60,6 +60,47 @@ impl Look {
     }
 }
 
+fn heading() -> impl View {
+    text("sagui gallery").heading()
+}
+
+/// Theme, accent, mode and density.
+fn switches(look: Look) -> (impl View, impl View, impl View, impl View) {
+    let theme = segmented([false, true], look.windows)
+        .label(|w| if *w { "Windows" } else { "Sagui" })
+        .accessible_label("Theme");
+    let accent = select(signal((0..ACCENTS.len()).collect()), |i| *i)
+        .format_label(|i| ACCENTS[*i].0.to_owned())
+        .selected(Binding::new(
+            move || Some(look.accent.get()),
+            move |i: Option<usize>| look.accent.set(i.unwrap_or(0)),
+        ))
+        .accessible_label("Accent")
+        .width(150.0);
+    let mode = segmented(
+        [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark],
+        look.mode,
+    )
+    .label(|m| match m {
+        ThemeMode::System => "System",
+        ThemeMode::Light => "Light",
+        ThemeMode::Dark => "Dark",
+    })
+    .accessible_label("Mode");
+    let density = segmented(
+        [Density::Compact, Density::Comfortable, Density::Touch],
+        look.density,
+    )
+    .label(|d| match d {
+        Density::Compact => "Compact",
+        Density::Comfortable => "Comfortable",
+        Density::Touch => "Touch",
+        _ => "?",
+    })
+    .accessible_label("Density");
+    (theme, accent, mode, density)
+}
+
 fn header(look: Look, search: RwSignal<bool>) -> impl View {
     let exit = MenuItem::action("Exit", |cx| cx.close_window());
     let menu = menu_bar(vec![
@@ -82,45 +123,21 @@ fn header(look: Look, search: RwSignal<bool>) -> impl View {
             ],
         ),
     ]);
-    let switches = row![
-        text("sagui gallery").heading(),
-        spacer(),
-        segmented([false, true], look.windows)
-            .label(|w| if *w { "Windows" } else { "Sagui" })
-            .accessible_label("Theme"),
-        select(signal((0..ACCENTS.len()).collect()), |i| *i)
-            .format_label(|i| ACCENTS[*i].0.to_owned())
-            .selected(Binding::new(
-                move || Some(look.accent.get()),
-                move |i: Option<usize>| look.accent.set(i.unwrap_or(0)),
-            ))
-            .accessible_label("Accent")
-            .width(130.0),
-        segmented(
-            [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark],
-            look.mode
-        )
-        .label(|m| match m {
-            ThemeMode::System => "System",
-            ThemeMode::Light => "Light",
-            ThemeMode::Dark => "Dark",
-        })
-        .accessible_label("Mode"),
-        segmented(
-            [Density::Compact, Density::Comfortable, Density::Touch],
-            look.density
-        )
-        .label(|d| match d {
-            Density::Compact => "Compact",
-            Density::Comfortable => "Comfortable",
-            Density::Touch => "Touch",
-            _ => "?",
-        })
-        .accessible_label("Density"),
-    ]
-    .gap(8)
-    .align(Alignment::Center)
-    .padding(Insets::new(12.0, 8.0, 12.0, 8.0));
+    // In a narrow window the switches wrap under one another.
+    let narrow = move || {
+        let (theme, accent, mode, density) = switches(look);
+        wrap_panel((heading(), theme, accent, mode, density))
+            .spacing(8.0)
+            .padding(Insets::new(12.0, 8.0, 12.0, 8.0))
+    };
+    let wide = move || {
+        let (theme, accent, mode, density) = switches(look);
+        row![heading(), spacer(), theme, accent, mode, density]
+            .gap(8)
+            .align(Alignment::Center)
+            .padding(Insets::new(12.0, 8.0, 12.0, 8.0))
+    };
+    let switches = breakpoints(narrow).at(960.0, wide);
     col![menu, switches].stretch()
 }
 

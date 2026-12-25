@@ -13,12 +13,12 @@ fn page(name: &str) -> NavItem {
 }
 
 /// Home, a section of two, a section of one, and Settings in the footer.
-fn meters(at: RwSignal<usize>) -> NavigationView {
+fn acme_nav(at: RwSignal<usize>) -> NavigationView {
     let mut items = vec![page("Home")];
     items.extend(nav_section("Data", [page("Meters"), page("Messages")]));
     items.extend(nav_section("System", [page("Lines")]));
     navigation_view(at, items)
-        .header(|folded| either(move || folded.get(), label("R"), label("Meters")))
+        .header(|folded| either(move || folded.get(), label("A"), label("Acme")))
         .footer_items(vec![page("Settings")])
         .footer(|folded| either(move || folded.get(), label("on"), button("Reconnect")))
 }
@@ -49,8 +49,8 @@ fn current(ui: &TestApp) -> String {
 #[test]
 fn the_parts_are_in_order_and_indices_count_items_only() {
     let at = signal(0);
-    let mut ui = app(1200.0, 700.0, meters(at));
-    for text in ["Meters", "Data", "System", "Home page"] {
+    let mut ui = app(1200.0, 700.0, acme_nav(at));
+    for text in ["Acme", "Data", "System", "Home page"] {
         assert!(shows(&ui, text), "{text}: {}", ui.dump());
     }
     let home = centre(&mut ui, "Home");
@@ -73,7 +73,7 @@ fn the_parts_are_in_order_and_indices_count_items_only() {
 
 #[test]
 fn sections_are_named_groups() {
-    let ui = app(1200.0, 700.0, meters(signal(0)));
+    let ui = app(1200.0, 700.0, acme_nav(signal(0)));
     let tree = ui.accessibility_tree();
     let named = |role: Role, name: &str| {
         let found = tree
@@ -92,7 +92,7 @@ fn sections_are_named_groups() {
 #[test]
 fn keys_go_through_sections_into_the_footer() {
     let at = signal(0);
-    let mut ui = app(1200.0, 700.0, meters(at));
+    let mut ui = app(1200.0, 700.0, acme_nav(at));
     ui.press_key(Key::Tab, NONE);
     assert_eq!(current(&ui), "Home");
     ui.press_key(Key::End, NONE);
@@ -109,11 +109,11 @@ fn keys_go_through_sections_into_the_footer() {
 
 #[test]
 fn folding_keeps_the_rows_in_place_and_names_them_on_hover() {
-    let mut ui = app(1200.0, 700.0, meters(signal(0)));
+    let mut ui = app(1200.0, 700.0, acme_nav(signal(0)));
     let meters = centre(&mut ui, "Meters");
     ui.button("Toggle navigation").click();
-    assert!(!shows(&ui, "Data") && !shows(&ui, "Meters"));
-    assert!(shows(&ui, "R") && shows(&ui, "on"), "{}", ui.dump());
+    assert!(!shows(&ui, "Data") && !shows(&ui, "Acme"));
+    assert!(shows(&ui, "A") && shows(&ui, "on"), "{}", ui.dump());
     let folded = centre(&mut ui, "Meters");
     assert_eq!(folded.y, meters.y, "the title became a gap");
 
@@ -261,20 +261,22 @@ fn an_open_pane_keeps_its_header_and_footer_in_use() {
 #[test]
 fn a_medium_pane_tells_the_header_when_it_opens() {
     let view = navigation_view(signal(0), vec![page("Home")])
-        .header(|folded| either(move || folded.get(), label("R"), label("Meters")))
+        .header(|folded| either(move || folded.get(), label("A"), label("Acme")))
         .display_mode(PaneDisplayMode::Auto);
     let mut ui = app(800.0, 500.0, view);
-    assert!(shows(&ui, "R") && !shows(&ui, "Meters"));
+    assert!(shows(&ui, "A") && !shows(&ui, "Acme"));
     ui.button("Toggle navigation").click();
-    assert!(shows(&ui, "Meters"), "{}", ui.dump());
+    assert!(shows(&ui, "Acme"), "{}", ui.dump());
 }
 
 #[test]
 fn the_bar_has_the_footer_items_and_no_parts() {
     let at = signal(0);
-    let view = meters(at).display_mode(PaneDisplayMode::Auto).bottom_bar();
+    let view = acme_nav(at)
+        .display_mode(PaneDisplayMode::Auto)
+        .bottom_bar();
     let mut ui = app(420.0, 700.0, view);
-    assert!(!shows(&ui, "Meters") && !shows(&ui, "Data"));
+    assert!(!shows(&ui, "Acme") && !shows(&ui, "Data"));
     // Five destinations: all of them are on the bar.
     let settings = centre(&mut ui, "Settings");
     assert!(settings.y > 640.0);
@@ -296,7 +298,7 @@ fn every_mode_fits_at_both_presets_of_size_and_scale() {
                 let ui = TestApp::builder()
                     .size(width as u32, 600)
                     .scale(scale)
-                    .mount(move || meters(signal(0)).display_mode(mode));
+                    .mount(move || acme_nav(signal(0)).display_mode(mode));
                 ui.expect_no_overflow();
                 ui.assert_accessible();
             }

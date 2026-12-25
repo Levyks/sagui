@@ -304,6 +304,7 @@ impl NavigationViewWidget {
         let look = self.look;
         let rows = self.footer_count() as f64 * (look.row + look.space);
         let mut h = look.margin * 3.0 + look.row + self.content_h + look.space + rows;
+        h += self.under_header();
         for part in [(self.header, self.header_h), (self.footer, self.footer_h)] {
             if part.0.is_some() {
                 h += part.1 + look.margin;
@@ -318,6 +319,15 @@ impl NavigationViewWidget {
             // A pane that is leaving keeps them as they were.
             Room::Narrow | Room::Bar => self.full_width(),
             _ => self.current_pane_w(),
+        }
+    }
+
+    /// Sets the first item off from the header as groups are set off from one
+    /// another. A first item in a section has its title for that.
+    fn under_header(&self) -> f64 {
+        match self.sections.first() {
+            Some(None) if self.header.is_some() => self.look.margin * 2.0,
+            _ => 0.0,
         }
     }
 
@@ -347,7 +357,7 @@ impl NavigationViewWidget {
         let look = self.look;
         let mut top = self.toggle_rect(bounds).y1 + look.margin;
         if self.header.is_some() {
-            top += self.header_h + look.margin;
+            top += self.header_h + look.margin + self.under_header();
         }
         let bottom = if self.footer_count() > 0 {
             self.footer_rows_top(bounds) - look.space
