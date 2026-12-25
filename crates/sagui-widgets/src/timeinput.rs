@@ -104,21 +104,10 @@ impl View for TimeInput {
         self.options.invalid = Some(invalid.clone());
         // A form reset drops a half filled time, even if the value stays.
         let written = signal(0u32);
-        let value = if self.value.error_signal().is_none() {
-            let (read, write) = (self.value.clone(), self.value.clone());
-            Binding::new(
-                move || read.get(),
-                move |next| {
-                    written.update(|n| *n = n.wrapping_add(1));
-                    write.set(next);
-                },
-            )
-        } else {
-            self.value.clone()
-        };
+        self.options.resets = Some(written);
         let widget = TimeWidget {
             locale: tree.localization().clone(),
-            value: self.value,
+            value: self.value.clone(),
             cached: None,
             shown: false,
             written,
@@ -136,7 +125,7 @@ impl View for TimeInput {
             widths: [0.0; 4],
             theme: tree.theme(),
         };
-        let id = self.options.insert(tree, value, widget);
+        let id = self.options.insert(tree, self.value, widget);
         modifiers.apply(tree, id)
     }
 }
@@ -440,9 +429,7 @@ impl Widget for TimeWidget {
             let written = std::mem::replace(&mut self.seen_written, written) != written;
             let width = self.width_prop.as_ref().map(ReactiveProp::eval);
             let resized = std::mem::replace(&mut self.width, width) != width;
-            // A reset writes the value it already had; its own writes match `cached`.
-            let reload =
-                !self.shown || value != self.cached || written && value != self.assembled();
+            let reload = !self.shown || value != self.cached || written;
             if reload {
                 self.cached = value;
                 self.load();

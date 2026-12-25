@@ -438,6 +438,9 @@ impl<T: NumberValue> View for NumericUpDown<T> {
         let invalid = Rc::new(Cell::new(false));
         self.options.invalid = Some(invalid.clone());
 
+        // A form reset drops text the value never took.
+        let resets = signal(0u32);
+        self.options.resets = Some(resets);
         let mut editor = SingleLineEditor::new(RwSignal::new(String::new()), 0.0, Insets::ZERO);
         editor.invalid = Some(invalid);
         editor.restyle = self.restyle;
@@ -448,6 +451,8 @@ impl<T: NumberValue> View for NumericUpDown<T> {
         let (children, slots) = self.around.build(tree, focused, None);
         let widget = NumericWidget {
             narrow: narrowed::<T>,
+            resets,
+            seen_resets: 0,
             before: None,
             locale: tree.localization().clone(),
             editor,
@@ -498,6 +503,8 @@ fn narrowed<T: NumberValue>(number: Number) -> Number {
 
 struct NumericWidget {
     narrow: fn(Number) -> Number,
+    resets: RwSignal<u32>,
+    seen_resets: u32,
     /// What the value was when typing began, to go back to if the text is
     /// more than the type holds.
     before: Option<Number>,
@@ -732,11 +739,13 @@ impl Widget for NumericWidget {
             let format_changed = self.decimals_prop.update(&mut self.decimals);
             let step_changed = self.step_prop.update(&mut self.step);
             let read_only = self.read_only_prop.update(&mut self.editor.read_only);
-            if value_changed || format_changed {
+            let resets = self.resets.get();
+            let reset = std::mem::replace(&mut self.seen_resets, resets) != resets;
+            if value_changed || format_changed || reset {
                 self.show_value();
             }
             self.layout_changed =
-                width || text_changed || value_changed || format_changed || read_only;
+                width || text_changed || value_changed || format_changed || read_only || reset;
             self.layout_changed || range_changed || step_changed
         });
         deps.extend(text_deps);

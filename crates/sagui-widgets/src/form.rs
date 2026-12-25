@@ -650,6 +650,9 @@ pub(crate) struct InputOptions<T: 'static> {
     focus: Option<NodeRef>,
     /// Set by single-line editors, which keep their own height when given more.
     natural_height: bool,
+    /// Counts the resets, for editors that hold text or segments which never
+    /// reached the value, and have to drop them.
+    pub resets: Option<RwSignal<u32>>,
 }
 
 impl<T: 'static> Default for InputOptions<T> {
@@ -671,6 +674,7 @@ impl<T: 'static> Default for InputOptions<T> {
             custom: false,
             focus: None,
             natural_height: false,
+            resets: None,
         }
     }
 }
@@ -957,6 +961,7 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
             custom: self.custom,
             focus: self.focus,
             natural_height: self.natural_height,
+            resets: self.resets,
         };
         let touched = self.touched.take().unwrap_or_else(|| signal(false));
         assemble(
@@ -1105,6 +1110,7 @@ struct Shown {
     custom: bool,
     focus: Option<NodeRef>,
     natural_height: bool,
+    resets: Option<RwSignal<u32>>,
 }
 
 /// Decorate the actual leaf. Its node ID, focus, hit testing and semantics
@@ -1169,6 +1175,13 @@ impl<I: Widget + ?Sized> InputControl<I> {
     fn join(&mut self, form: &FormState, late: bool) -> Rc<Registration> {
         let (dirty, reset) = self.value.baseline();
         let invalid = self.error.clone();
+        let reset: Box<dyn Fn()> = match self.options.resets {
+            None => reset,
+            Some(resets) => Box::new(move || {
+                reset();
+                resets.update(|n| *n = n.wrapping_add(1));
+            }),
+        };
         let registration = Rc::new(Registration {
             id: Cell::new(None),
             touched: self.touched,

@@ -215,22 +215,9 @@ impl FieldSpec {
         })));
         let invalid = Rc::new(Cell::new(false));
         options.invalid = Some(invalid.clone());
-        // Writes made by a form reset drop what was typed, even if the value
-        // stays the same. A validated signal keeps its own binding.
+        // A form reset drops what was typed, even if the value stays the same.
         let written = signal(0u32);
-        let value = if value.error_signal().is_none() {
-            let (read, write) = (value.clone(), value);
-            Binding::new(
-                move || read.get(),
-                move |next| {
-                    written.update(|n| *n = n.wrapping_add(1));
-                    write.set(next);
-                },
-            )
-        } else {
-            value
-        };
-
+        options.resets = Some(written);
         let mut editor = SingleLineEditor::new(RwSignal::new(String::new()), 0.0, Insets::ZERO);
         editor.invalid = Some(invalid);
         editor.read_only = self.range;

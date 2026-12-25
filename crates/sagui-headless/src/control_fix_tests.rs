@@ -3,10 +3,10 @@
 use super::*;
 use sagui_core::accesskit::Role;
 use sagui_core::event::{Key, Modifiers};
-use sagui_core::reactive::{Binding, RwSignal, signal};
+use sagui_core::reactive::{Binding, RwSignal, ValidatedSignal, signal};
 use sagui_widgets::{
-    NumberValue, NumericUpDown, SimpleDate, SimpleTime, date_picker, numeric_up_down, time_input,
-    vstack,
+    FormState, NumberValue, NumericUpDown, SimpleDate, SimpleTime, date_picker, form,
+    numeric_up_down, reset_button, time_input, vstack,
 };
 
 const NONE: Modifiers = Modifiers::empty();
@@ -67,11 +67,7 @@ fn a_typed_bound_of_an_f32_range_applies_while_typing() {
 fn integers_are_stored_exactly_or_refused() {
     let value = signal(0i64);
     let mut ui = field(numeric_up_down(value).grouping(false));
-    for typed in [
-        "9007199254740993",
-        "-9223372036854775808",
-        "9223372036854775807",
-    ] {
+    for typed in ["9007199254740993", "-9223372036854775808", "9223372036854775807"] {
         retype(&mut ui, typed);
         enter(&mut ui);
         assert_eq!(value.get().to_string(), typed);
@@ -79,11 +75,7 @@ fn integers_are_stored_exactly_or_refused() {
     retype(&mut ui, "9223372036854775808");
     enter(&mut ui);
     assert_eq!(value.get(), i64::MAX, "not a prefix of what was refused");
-    assert!(
-        shown(&ui).contains("9223372036854775808|"),
-        "{}",
-        shown(&ui)
-    );
+    assert!(shown(&ui).contains("9223372036854775808|"), "{}", shown(&ui));
 
     let value = signal(7u8);
     let mut ui = field(numeric_up_down(value));
@@ -128,11 +120,7 @@ fn lossy(kind: &str, stored: RwSignal<i32>) -> Binding<i32> {
 
 #[test]
 fn a_lossy_model_leaves_typing_alone_and_shows_what_it_kept_after_enter_or_blur() {
-    for (kind, typed, kept) in [
-        ("rounds", "123", 125),
-        ("clamps", "999", 100),
-        ("refuses", "25", 2),
-    ] {
+    for (kind, typed, kept) in [("rounds", "123", 125), ("clamps", "999", 100), ("refuses", "25", 2)] {
         for blur in [false, true] {
             let stored = signal(0);
             let mut ui = TestHarness::new(vstack((
@@ -141,11 +129,7 @@ fn a_lossy_model_leaves_typing_alone_and_shows_what_it_kept_after_enter_or_blur(
             )));
             ui.press_key(Key::Tab, NONE);
             retype(&mut ui, typed);
-            assert!(
-                shown(&ui).starts_with(typed),
-                "{kind} typing: {}",
-                shown(&ui)
-            );
+            assert!(shown(&ui).starts_with(typed), "{kind} typing: {}", shown(&ui));
             if blur {
                 ui.press_key(Key::Tab, NONE);
                 ui.pump_frame();
@@ -153,11 +137,7 @@ fn a_lossy_model_leaves_typing_alone_and_shows_what_it_kept_after_enter_or_blur(
                 enter(&mut ui);
             }
             assert_eq!(stored.get(), kept, "{kind}");
-            assert!(
-                shown(&ui).starts_with(&format!("{kept}|")),
-                "{kind}: {}",
-                shown(&ui)
-            );
+            assert!(shown(&ui).starts_with(&format!("{kept}|")), "{kind}: {}", shown(&ui));
         }
     }
 }
@@ -170,9 +150,7 @@ struct Order {
 #[test]
 fn a_projected_field_is_read_back_at_once() {
     let order = signal(Order::default());
-    let mut ui = field(numeric_up_down(
-        order.slice(|o| &o.quantity, |o| &mut o.quantity),
-    ));
+    let mut ui = field(numeric_up_down(order.slice(|o| &o.quantity, |o| &mut o.quantity)));
     retype(&mut ui, "123");
     assert_eq!(shown(&ui), "123");
     enter(&mut ui);
@@ -208,4 +186,48 @@ fn a_lossy_date_or_time_model_leaves_typing_alone() {
     assert!(shown(&ui).starts_with("09|45"), "{}", shown(&ui));
     enter(&mut ui);
     assert!(shown(&ui).starts_with("09|00"), "{}", shown(&ui));
+}
+
+/// Types `text` into the only field, leaves it and presses Reset.
+fn reject_then_reset<V: sagui_core::tree::View>(text: &str, view: V) -> (TestHarness, FormState) {
+    let state = FormState::new();
+    let mut ui = TestHarness::new(vstack((
+        form((view, reset_button("Reset"))).state(state.clone()),
+    )));
+    ui.press_key(Key::Tab, NONE);
+    ui.press_key(Key::Char('a'), CTRL);
+    ui.type_text(text);
+    ui.press_key(Key::Tab, NONE);
+    ui.pump_frame();
+    assert!(!state.is_valid(), "{text} was not rejected: {}", shown(&ui));
+    ui.button("Reset").click();
+    ui.pump_frame();
+    (ui, state)
+}
+
+#[test]
+fn reset_drops_rejected_text() {
+    let (ui, state) = reject_then_reset("-1", numeric_up_down(signal(5u32)));
+    assert!(state.is_valid());
+    assert_eq!(shown(&ui), "5|Reset");
+    let validated = ValidatedSignal::new(5u8, |_| Ok::<(), String>(()));
+    let (ui, state) = reject_then_reset("999", numeric_up_down(&validated));
+    assert!(state.is_valid());
+    assert_eq!(shown(&ui), "5|Reset");
+    let day = ValidatedSignal::new(None::<SimpleDate>, |_| Ok::<(), String>(()));
+    let (ui, state) = reject_then_reset("99/99", date_picker(&day));
+    assert!(state.is_valid());
+    assert!(!shown(&ui).contains("99/99"), "{}", shown(&ui));
+}
+
+#[test]
+fn reset_drops_a_half_typed_time() {
+    for validated in [false, true] {
+        let plain = signal(None::<SimpleTime>);
+        let checked = ValidatedSignal::new(None::<SimpleTime>, |_| Ok::<(), String>(()));
+        let input = if validated { time_input(&checked) } else { time_input(plain) };
+        let (ui, state) = reject_then_reset("12", input);
+        assert!(state.is_valid());
+        assert!(shown(&ui).starts_with("--|--"), "{}", shown(&ui));
+    }
 }
