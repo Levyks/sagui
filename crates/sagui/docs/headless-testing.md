@@ -46,9 +46,9 @@ Calendars and date fields mark today, which by default is the system date in UTC
 
 ## Find the control a user sees
 
-Use `button`, `input`, `checkbox`, `radio` (also a segment of `segmented`), `tab`, `tree_item`, `row`, `cell`, `option`, `dialog` or `menu_item` with an exact accessible name. Use `by_role(role).name("…")` for other roles. A locator resolves the current tree at each operation. A single-target operation fails on zero or multiple matches and includes a tree dump.
+Use `button`, `input`, `checkbox`, `radio` (also a segment of `segmented`), `tab`, `tree_item`, `row`, `cell`, `option`, `dialog` or `menu_item` with an exact accessible name. Use `by_role(role).name("…")` for other roles. A locator resolves the current tree at each operation. A single-target operation fails on zero or multiple matches, such as `expected one Button "Save", found 2`, and includes a tree dump.
 
-- Use `ui.tree_item("Odin F40").tree_item("Read").check()` for repeating names.
+- For repeating names, ask inside another: `ui.tree_item("Odin F40").tree_item("Read")` or `ui.row("Ada").checkbox("Ada")`. A locator has the same role shortcuts as `ui`.
 - Use `ui.by_test_id("account").button("Save").click()` with a matching `.test_id("account")` on a container. Keep the ID independent of translations.
 - Use `ui.expect_text("Saved")` for content. The accessible label can contain multiple wrapped lines. It fails for text that is painted but carried by no node of the semantic tree, since assistive technology does not get it.
 - `ui.by_text("Saved")` also finds such painted text, command by command, to look at it or click it.
@@ -56,7 +56,7 @@ Use `button`, `input`, `checkbox`, `radio` (also a segment of `segmented`), `tab
 
 `ui.clipboard_text()` reads the clipboard, and `ui.clipboard_files()` what `Cx::clipboard_set_files` last put there.
 
-A click targets a point inside the visible bounds and checks hit testing. A covered, disabled or offscreen target fails. Call `scroll_into_view()` explicitly to reveal a descendant or a uniquely named item in an expanded virtual tree, typed table or list. Expand collapsed ancestors first. For accessibility-specific tests, `perform(action)` routes an AccessKit request directly.
+A click targets a point inside the visible bounds and checks hit testing. A covered, disabled or offscreen target fails. Call `scroll_into_view()` explicitly to reveal a descendant, or a uniquely named item of an expanded tree, a table or a list, such as `ui.cell("Customer 400")` for a row that is not shown. Expand collapsed ancestors first. For accessibility-specific tests, `perform(action)` routes an AccessKit request directly.
 
 A row, cell or option often repeats the text of what is inside it. `by_text` counts them as one match and returns the most specific interactive one: the control inside a cell, else the cell, else the option or row. The same text in two rows or two columns is still two matches.
 
@@ -115,22 +115,24 @@ fn a_row_menu_and_a_form_error() {
     // A required field says so once it was visited.
     ui.input("Name").click();
     ui.button("Go").click();
-    ui.by_text("This field is required").expect_visible();
+    ui.input("Name").expect_error("required");
 
     // The check box of the row has its name too, so ask for the cell.
     ui.by_text("Ada").expect_count(2);
-    let at = ui.cell("Ada").bounds().center();
-    ui.right_click_at(at);
+    ui.row("Ada").checkbox("Ada").click();
+    ui.cell("Ada").right_click();
     ui.menu_item("Delete").click();
     assert!(rows.get_untracked().is_empty());
 }
 ```
 
-- **A row menu** opens with a right click on a cell: `right_click_at` at its centre.
-  Then choose with `menu_item`.
+- **A row menu** opens with `right_click()` on a cell. Then choose with
+  `menu_item`. A row that is not on screen is reached with
+  `ui.cell("..").scroll_into_view()` first.
 - **A field's error** is its description for assistive technology, not a label, so
-  `expect_text` does not find it. `by_text` finds it as painted text.
-- **`expect_text` needs one match.** With a `Column::check()` the check box of a
+  `expect_text` does not find it. `expect_error("..")` on the field checks that it
+  is marked invalid and that the description contains the text.
+- **`expect_text` needs one match**, and says `expected one .., found 2` otherwise. With a `Column::check()` the check box of a
   row is named like the row, so the text is there twice. Ask for the `cell`, the
   `row` or the `checkbox`, or count with `expect_count(2)`.
 

@@ -5,8 +5,8 @@ tooltip, a dialog. All of them use one layer, and so can an application.
 
 ## A declarative popup
 
-`popup(is_open, anchor, content)` shows `content` next to `anchor` while the signal is
-true. Any dismissal sets the signal back to false.
+`popup(is_open, anchor, content)` shows `content` next to `anchor` while the signal,
+or anything else that binds a `bool`, is true. Any dismissal sets the signal back to false.
 
 ```rust
 fn help() -> impl View {

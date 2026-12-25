@@ -41,7 +41,7 @@ fn contact_editor(contact: Signal<Contact>) -> impl View {
 
 The function `field("Start date", date_picker(date))` is a visible label and accessible name for an arbitrary input. The macro `field!(…)` connects a value. A text, password or numeric editor also accepts a reactive label directly, for example `.label(move || localized_name.get())`. The label, hint, required state and visible validation error travel with the same semantic control.
 
-A writable control accepts a value implementing `Bind<T>`. A signal takes the direct path. Passing a `ValidatedSignal<T>` or a reference to one automatically supplies its error. A read-only signal cannot be used as an editable binding. Wrap a tracked reader and a writer for an application-specific conversion.
+A writable control accepts a value implementing `Bind<T>`, and so do `popup`, `expander`, tabs, `navigation_view` and the splitters. A signal takes the direct path. Passing a `ValidatedSignal<T>` or a reference to one automatically supplies its error. A read-only signal cannot be used as an editable binding. Wrap a tracked reader and a writer for an application-specific conversion.
 
 ```rust
 let cents = signal(125);
