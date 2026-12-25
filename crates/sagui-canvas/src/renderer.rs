@@ -396,12 +396,14 @@ impl CanvasRenderer {
             c.move_to(0.0, 0.0);
         }
         for &op in &path.ops {
+            // handles every PathOp
             match op {
                 PathOp::MoveTo(p) => c.move_to(p.x, p.y),
                 PathOp::LineTo(p) => c.line_to(p.x, p.y),
                 PathOp::QuadTo(a, p) => c.quadratic_curve_to(a.x, a.y, p.x, p.y),
                 PathOp::CubicTo(a, b, p) => c.bezier_curve_to(a.x, a.y, b.x, b.y, p.x, p.y),
                 PathOp::Close => c.close_path(),
+                _ => debug_assert!(false, "a new PathOp is not handled here"),
             }
         }
     }

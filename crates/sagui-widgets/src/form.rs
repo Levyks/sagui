@@ -155,6 +155,21 @@ struct State {
 /// Cloneable access to the fields in a mounted form. Mount one form per state.
 #[derive(Default, Clone)]
 pub struct FormState(Rc<State>);
+/// How many fields are mounted. No labels and no values: one may be a password.
+impl std::fmt::Debug for FormState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let fields = self.0.fields.try_borrow().map_or(0, |fields| {
+            fields
+                .iter()
+                .filter(|field| field.strong_count() > 0)
+                .count()
+        });
+        f.debug_struct("FormState")
+            .field("fields", &fields)
+            .finish()
+    }
+}
+
 thread_local! {
     static FORMS:RefCell<Vec<FormState>>=const {RefCell::new(Vec::new())};
 }
@@ -447,14 +462,14 @@ impl View for FormButton {
 /// Use an input's .label(...) method for reactive labels.
 pub struct FormField<V> {
     modifiers: Modifiers,
-    title: String,
+    title: TextSource,
     control: V,
 }
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn field<V: View>(title: impl Into<String>, control: V) -> FormField<V> {
+pub fn field<V: View>(title: impl IntoTextSource, control: V) -> FormField<V> {
     FormField {
         modifiers: Default::default(),
-        title: title.into(),
+        title: title.into_text_source(),
         control,
     }
 }

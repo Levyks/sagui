@@ -77,6 +77,7 @@ impl ProgressBar {
     }
 
     /// Binds indeterminate mode to a reactive signal.
+    #[deprecated(since = "0.5.0", note = "use `indeterminate`")]
     pub fn indeterminate_signal(self, signal: RwSignal<bool>) -> Self {
         self.indeterminate(signal)
     }

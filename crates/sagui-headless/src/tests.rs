@@ -1667,21 +1667,20 @@ fn custom_localization_validates_and_aligns_calendar_days() {
     use sagui_core::localization::{DateOrder, LocaleFormats, MissingMessage, Weekday};
     use sagui_widgets::calendar;
 
-    let formats = LocaleFormats {
-        language_tag: "en-GB".into(),
-        months: std::array::from_fn(|index| format!("Month {}", index + 1)),
-        abbreviated_months: std::array::from_fn(|index| format!("M{}", index + 1)),
-        weekdays: ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map(str::to_owned),
-        first_weekday: Weekday::Monday,
-        date_order: DateOrder::DayMonthYear,
-        date_separator: '/',
-        month_year: "{year} {month}".into(),
-        decimal_separator: '.',
-        weekday_names: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(str::to_owned),
-        long_date: "{weekday} {day} {month} {year}".into(),
-        hour12: false,
-        day_periods: ["am", "pm"].map(str::to_owned),
-    };
+    let mut formats = LocaleFormats::default();
+    formats.language_tag = "en-GB".into();
+    formats.months = std::array::from_fn(|index| format!("Month {}", index + 1));
+    formats.abbreviated_months = std::array::from_fn(|index| format!("M{}", index + 1));
+    formats.weekdays = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map(str::to_owned);
+    formats.first_weekday = Weekday::Monday;
+    formats.date_order = DateOrder::DayMonthYear;
+    formats.date_separator = '/';
+    formats.month_year = "{year} {month}".into();
+    formats.decimal_separator = '.';
+    formats.weekday_names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(str::to_owned);
+    formats.long_date = "{weekday} {day} {month} {year}".into();
+    formats.hour12 = false;
+    formats.day_periods = ["am", "pm"].map(str::to_owned);
     assert_eq!(
         Localization::new(formats.clone(), [(Message::Cut, "Cut")], None).unwrap_err(),
         MissingMessage(Message::Copy),

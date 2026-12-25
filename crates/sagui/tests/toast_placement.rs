@@ -80,6 +80,7 @@ fn each_placement_grows_from_its_edge() {
             TopLeft | BottomLeft => assert!(new.x0 < 100.0, "{new:?}"),
             TopCenter | BottomCenter => assert!(new.x0 > 200.0 && new.x0 < 300.0, "{new:?}"),
             TopRight | BottomRight => assert!(new.x0 > 400.0, "{new:?}"),
+            _ => panic!("untested placement {placement:?}"),
         }
     }
 }

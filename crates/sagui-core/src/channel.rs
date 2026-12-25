@@ -20,6 +20,7 @@ thread_local! {
 static NEXT: AtomicUsize = AtomicUsize::new(1);
 
 #[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SendError<T> {
     Full(T),
     Closed(T),
@@ -79,6 +80,10 @@ impl<T: Send + 'static> UiSender<T> {
 
 impl UiDispatcher {
     /// Deliver messages in order on this UI dispatcher. Create inside a mounted component.
+    ///
+    /// # Panics
+    ///
+    /// When `capacity` is 0.
     pub fn channel<T: Send + 'static>(
         &self,
         capacity: usize,

@@ -16,6 +16,7 @@ pub trait IntoTextSource {
 }
 
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum TextSource {
     Static(String),
     Dynamic(std::rc::Rc<dyn Fn() -> String + 'static>),
@@ -35,6 +36,15 @@ impl TextSource {
         match self {
             Self::Static(s) => s.clone(),
             Self::Dynamic(f) => f(),
+        }
+    }
+}
+
+impl IntoReactive<String> for TextSource {
+    fn into_reactive(self) -> ReactiveProp<String> {
+        match self {
+            Self::Static(text) => ReactiveProp::Static(text),
+            Self::Dynamic(read) => ReactiveProp::Dynamic(std::rc::Rc::new(move || read())),
         }
     }
 }

@@ -20,7 +20,7 @@ For an application on 0.4.0 or 0.4.1 (on 0.4.0, also read [what 0.4.1 changed](#
 | 0.4.1 | 0.5 |
 | --- | --- |
 | `accent`, `text`, `border`, … on `Theme` | [theme fields](#theme) |
-| `AppConfig { … }` literal | add `..AppConfig::default()`; `theme` is a `ThemeSource` (`theme.into_theme_source()`), and the new `theme_mode` is an `Option` of a reactive `ThemeMode`: leave it to the default, or set it with `App::theme_mode` |
+| `AppConfig { … }` literal | add `..AppConfig::default()`; `theme` is a `ThemeSource` (`theme.into_theme_source()`), and the new `theme_mode` is an `Option` of a reactive `ThemeMode`: leave it to the default, or set it with `App::theme_mode`. `maximized_signal` holds a binding: `Some(signal.bind())`, or use `App::maximized_signal` |
 | `BuiltInAccent` | `Accent`; `Terracotta` is `Accent::Custom(color)` |
 | `Button::style(\|theme, flags\| …)` | `.style(\|style, theme, flags\| …)`; `style` is the finished one |
 | `combo_box`, `ComboBox` | [`select`](#combo_box-to-select) |
@@ -43,8 +43,8 @@ For an application on 0.4.0 or 0.4.1 (on 0.4.0, also read [what 0.4.1 changed](#
 | `list(…).row(…)` | [`.item(…)`](#table-list-and-select) |
 | `list(…).column…` | `table(…)`; `list` is no longer a table |
 | `list_box`, `ListBox` | [`list`](#list_box-to-list) |
-| `LocaleFormats { … }` literal | add `weekday_names`, `long_date`, `hour12`, `day_periods` |
-| `MenuItem::Action { … }` or `Submenu { … }` pattern | add `..`; new `danger` and submenu `icon`, and `icon` is an `ItemIcon` |
+| `LocaleFormats { … }` literal | it is `#[non_exhaustive]`: take `LocaleFormats::default()` (US English) and assign the fields, the new `weekday_names`, `long_date`, `hour12` and `day_periods` among them |
+| `MenuItem::Action { … }` or `Submenu { … }` pattern or literal | add `..` to a pattern. A literal no longer compiles: use `MenuItem::action` or `submenu` with `.shortcut`, `.icon`, `.checked`, `.enabled` and `.danger`. `icon` is an `ItemIcon` |
 | `number_input(…).on_change` | the closure takes the value's own type |
 | `PaneDisplayMode::Top` | removed, it did nothing; use `Auto` or `Left` |
 | `multi_line_text_box(…).language(…)`, `.line_numbers(…)` | [`code_box`](#code) |
@@ -67,12 +67,17 @@ For an application on 0.4.0 or 0.4.1 (on 0.4.0, also read [what 0.4.1 changed](#
 | `toast_host(signal(None::<String>), …)` | [`toast_host(toasts(), …)`](#toasts) |
 | `tree_view`, `TreeView`, `TreeNode`, `TreeLoadCompletion` | [`tree`](#tree_view-to-tree) |
 | `TreeLayoutCx::theme()` by value | returns `&Theme`; copy with `*cx.theme()` |
-| `TreeRow { … }` literal | new `checked_count`, `leaf_count` |
+| `TreeRow { … }` literal | it is `#[non_exhaustive]`: `TreeRow::new(key, label)`, then assign the fields, `checked_count` and `leaf_count` among them |
 | `ValidationError` pattern or literal | `#[non_exhaustive]`, no constant patterns |
 | `tiny_gdi` `draw_text_styled`, `measure_text_styled` | the weight is a `u16` (400, 700), not a `bool` |
 | default features on Windows draw with software | they draw with Direct2D; add `features = ["sw"]` and `run_with_backend(build, RenderBackend::Software)` for the old behaviour, see [renderers](#default-renderers) |
 | `default-features = false, features = ["winit"]` | a compile error: add `native`, or name a renderer |
 | exhaustive `match` on an enum of `sagui_core` that grows, such as `Event`, `Key`, `MouseButton` or `RenderCommand` | add a `_` arm; they are now `#[non_exhaustive]` |
+| exhaustive `match` on `SendError`, `TrayMenuMode`, `WindowStartupLocation`, `MenuItem`, `ButtonVariant`, `CalendarMode`, `ContentTransitionKind`, `GlyphKind`, `PromptIconKind`, `MessageButtonRole`, `PaneDisplayMode`, `TokenKind`, `TabStyle`, `TabPlacement`, `RenderBackend`, `ItemIcon`, `Density`, `TableSelection`, `InputMapMatch`, `ReactiveInvalidation`, `ImageFit`, `PathOp`, `TextSource`, `ThemeSource`, `DispatcherPriority` or `TextTrimming` | add a `_` arm; they are now `#[non_exhaustive]` |
+| `ProgressBar::indeterminate_signal`: a deprecation warning | `.indeterminate(signal)` |
+| `RenderPrimitiveStats { … }` literal | `RenderPrimitiveStats::default()`, then assign the fields |
+| `DispatcherMergeKey` or `TrayClickDisambiguator` not found | import it from `sagui::core::platform`; the prelude no longer has them |
+| `field(title.into(), …)` or `.accessible_label(name.into())`: E0283 | drop `.into()`: both take a `&str`, a `String`, or a signal or closure that follows the language. `.accessible_label` no longer takes a `char`, `Box<str>` or `Cow` outside the widgets: pass `.to_string()` |
 
 A widget of your own needs no new methods: every hook added to `Widget` has a default. For keyboard and assistive technology it can now use `blocks_children` (cover its children), `focus_to_scroll`, `decorates_content` with `decorate_content`, and `on_child_custom_action`. A text field of your own can say what it takes with `text_input_kind`, which the browser build uses to choose the on-screen keyboard. With `text_input_state` and `Event::ReplaceText` that keyboard can also suggest and correct in it. Drag events, `Event::LongPress` and file events reach it only after `tree.use_drag_and_drop()`, or once any view in the app uses drag and drop. A form field wrapper should forward the new hooks, such as `focus_left` and `child_paint_offset`, to the widget it wraps.
 

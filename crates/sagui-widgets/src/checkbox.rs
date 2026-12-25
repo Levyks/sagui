@@ -8,7 +8,7 @@ use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::RoundedRect;
 use sagui_core::geometry::{BoxConstraints, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp, RwSignal};
+use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{
     CursorType, Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget,
@@ -41,7 +41,7 @@ pub struct CheckBox {
     modifiers: sagui_core::tree::Modifiers,
     text: TextSource,
     checked: Binding<bool>,
-    indeterminate: Option<RwSignal<bool>>,
+    indeterminate: Option<Binding<bool>>,
     /// `None` follows the theme.
     font_size: Option<ReactiveProp<f64>>,
     options: crate::form::InputOptions<bool>,
@@ -93,8 +93,8 @@ impl CheckBox {
     }
 
     /// Enables tri-state indeterminate mode (displays a horizontal dash while `indeterminate` is `true`).
-    pub fn indeterminate(mut self, indeterminate: RwSignal<bool>) -> Self {
-        self.indeterminate = Some(indeterminate);
+    pub fn indeterminate(mut self, indeterminate: impl Bind<bool>) -> Self {
+        self.indeterminate = Some(indeterminate.bind());
         self
     }
 }
@@ -103,7 +103,7 @@ struct CheckBoxWidget {
     text_source: TextSource,
     text: String,
     checked: Binding<bool>,
-    indeterminate: Option<RwSignal<bool>>,
+    indeterminate: Option<Binding<bool>>,
     cached_checked: bool,
     cached_indeterminate: bool,
     font_size_prop: Option<ReactiveProp<f64>>,
@@ -158,7 +158,7 @@ impl CheckBoxWidget {
     }
 
     fn toggle(&mut self) {
-        if let Some(mixed) = self.indeterminate
+        if let Some(mixed) = &self.indeterminate
             && mixed.get()
         {
             mixed.set(false);
@@ -236,7 +236,7 @@ impl Widget for CheckBoxWidget {
             self.font_size = font;
             self.layout_changed = text_changed || font_changed;
             let next = self.checked.get();
-            let ind = self.indeterminate.map(|s| s.get()).unwrap_or(false);
+            let ind = self.indeterminate.as_ref().is_some_and(Binding::get);
             let state_changed = next != self.cached_checked || ind != self.cached_indeterminate;
             self.cached_checked = next;
             self.cached_indeterminate = ind;

@@ -192,9 +192,9 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::with_tooltip((), value));
             self
         }
-        pub fn accessible_label(mut self, label: impl Into<String>) -> Self {
+        pub fn accessible_label(mut self, label: impl crate::label::IntoTextSource) -> Self {
             self.modifiers
-                .push(sagui_core::tree::ViewExt::accessible_label((), label));
+                .push(sagui_core::tree::ViewExt::accessible_label((), label.into_text_source()));
             self
         }
         pub fn test_id(mut self, id: impl Into<String>) -> Self {

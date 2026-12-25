@@ -64,7 +64,7 @@ use sagui::prelude::*;
 fn inbox(busy: RwSignal<bool>) -> impl View {
     let row = swipe_actions(row![label("Message")].padding(16))
         .trailing([swipe_action("Delete", || println!("deleted")).danger()]);
-    pull_to_refresh(scroll_viewer(row), busy, move || busy.set(true))
+    pull_to_refresh(busy, move || busy.set(true), scroll_viewer(row))
 }
 ```
 

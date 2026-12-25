@@ -195,10 +195,11 @@ fn a_bar_with_too_many_places_opens_the_pane_and_back_closes_it() {
 fn pulling_a_list_down_loads_again() {
     let (busy, loads) = (signal(false), signal(0));
     let list = scroll_viewer(label("Rows").height(2000.0));
-    let mut ui = phone(pull_to_refresh(list, busy, move || {
+    let again = move || {
         loads.update(|n| *n += 1);
         busy.set(true);
-    }));
+    };
+    let mut ui = phone(pull_to_refresh(busy, again, list));
     let top = Point::new(180.0, 100.0);
     swipe(&mut ui, top, top + Vec2::new(0.0, 30.0));
     assert_eq!(loads.get(), 0, "too short");

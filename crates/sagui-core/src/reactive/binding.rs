@@ -86,6 +86,15 @@ impl<T: 'static> Binding<T> {
             }
         }
     }
+    /// Whether the signal behind it is still there. `None` for an adapter, which
+    /// cannot tell.
+    #[doc(hidden)]
+    pub fn signal_alive(&self) -> Option<bool> {
+        match &self.source {
+            Source::Signal(signal) => Some(signal.is_alive()),
+            Source::Adapter { .. } => None,
+        }
+    }
     pub fn error_signal(&self) -> Option<Memo<Option<ValidationError>>> {
         self.error
     }

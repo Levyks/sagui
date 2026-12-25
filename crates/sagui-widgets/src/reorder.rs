@@ -11,6 +11,7 @@ use std::hash::Hash;
 /// Handed to `on_reorder`. Nothing has changed yet: apply it to your data, or ignore
 /// it to refuse it.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Reorder<K> {
     /// The keys to move, in the order they are shown in.
     pub moved: Vec<K>,
@@ -18,6 +19,17 @@ pub struct Reorder<K> {
     pub target: K,
     /// Before or after `target`, or [`DropEdge::Into`] it, which only trees report.
     pub edge: DropEdge,
+}
+
+impl<K> Reorder<K> {
+    /// The move of `moved` to the `edge` of `target`.
+    pub fn new(moved: Vec<K>, target: K, edge: DropEdge) -> Self {
+        Self {
+            moved,
+            target,
+            edge,
+        }
+    }
 }
 
 impl<K: Eq + Hash> Reorder<K> {

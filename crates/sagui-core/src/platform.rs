@@ -1,7 +1,7 @@
 use crate::color::Color;
 use crate::geometry::Size;
 use crate::id::NodeId;
-use crate::reactive::RwSignal;
+use crate::reactive::{Binding, RwSignal};
 use crate::style::{Theme, ThemeMode, ThemeSource};
 use crate::tree::UiTree;
 use std::rc::Rc;
@@ -9,6 +9,7 @@ use std::time::Duration;
 
 /// Controls how a system tray icon presents its context menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum TrayMenuMode {
     /// Presents the menu using `sagui`'s own themed popup window.
     #[default]
@@ -277,6 +278,7 @@ impl TrayIconConfig {
 
 /// Priority level for work posted to [`UiDispatcher`] (equivalent to MewUI's `DispatcherPriority`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[non_exhaustive]
 pub enum DispatcherPriority {
     Background = 0,
     #[default]
@@ -290,6 +292,7 @@ pub struct DispatcherMergeKey(pub u64);
 
 /// Initial screen placement for a top-level window (equivalent to MewUI's `WindowStartupLocation`).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
 pub enum WindowStartupLocation {
     #[default]
     Default,
@@ -370,6 +373,10 @@ impl UiDispatcher {
 
     /// Post at most one outstanding timer callback. The mounting scope
     /// cancels the worker on disposal. Returning false stops the timer.
+    ///
+    /// # Panics
+    ///
+    /// When `interval` is zero.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn spawn_timer(
         &self,
@@ -508,7 +515,7 @@ pub struct AppConfig {
     pub reduced_motion: Option<bool>,
     pub localization: Option<crate::localization::Localization>,
     pub localization_signal: Option<crate::reactive::ReadSignal<crate::localization::Localization>>,
-    pub maximized_signal: Option<RwSignal<bool>>,
+    pub maximized_signal: Option<Binding<bool>>,
     pub tray: Option<TrayIconConfig>,
     /// Optional default OS font family name (e.g. `"Inter"`, `"Consolas"`).
     pub font_family: Option<String>,

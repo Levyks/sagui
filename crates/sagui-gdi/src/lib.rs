@@ -254,11 +254,16 @@ fn segments(path: &PathGeometry, dots: bool, dashed: Option<f32>) -> Vec<PathSeg
         segs.push(PathSeg::Line(at.x as f32 + 0.01, at.y as f32));
     };
     for &op in &path.ops {
+        // handles every PathOp
         let (a, b, to) = match op {
             PathOp::MoveTo(p) | PathOp::LineTo(p) => (p, p, p),
             PathOp::QuadTo(c, p) => (c, c, p),
             PathOp::CubicTo(c, d, p) => (c, d, p),
             PathOp::Close => (start, start, start),
+            _ => {
+                debug_assert!(false, "a new PathOp is not handled here");
+                continue;
+            }
         };
         if !(a.is_finite() && b.is_finite() && to.is_finite()) {
             continue;

@@ -19,6 +19,7 @@ use std::rc::{Rc, Weak};
 ///
 /// Nothing has changed yet: apply it to your data, or ignore it to refuse it.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TabMove<K, S = usize> {
     /// The tab to move.
     pub key: K,
@@ -29,6 +30,19 @@ pub struct TabMove<K, S = usize> {
     /// The tab of `to` it goes next to, and the side. `None` when that strip is empty.
     /// The neighbour may have the same key as the moved tab, if `to` already shows it.
     pub at: Option<(K, DropEdge)>,
+}
+
+impl<K, S> TabMove<K, S> {
+    /// The move of `key` to another strip, after its last tab; `at` says where
+    /// else.
+    pub fn new(key: K, from: S, to: S) -> Self {
+        Self {
+            key,
+            from,
+            to,
+            at: None,
+        }
+    }
 }
 
 impl<K: Eq, S> TabMove<K, S> {

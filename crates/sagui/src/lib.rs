@@ -481,8 +481,8 @@ pub mod prelude {
     pub use sagui_core::id::NodeId;
     pub use sagui_core::platform::SecondStart;
     pub use sagui_core::platform::{
-        DispatcherMergeKey, DispatcherPriority, PlatformHost, TrayClickDisambiguator,
-        TrayIconConfig, TrayMenuItem, TrayMenuMode, UiDispatcher, WindowStartupLocation,
+        DispatcherPriority, PlatformHost, TrayIconConfig, TrayMenuItem, TrayMenuMode, UiDispatcher,
+        WindowStartupLocation,
     };
     pub use sagui_core::reactive::{Bind, Binding, FormModel, Store, store};
     pub use sagui_core::reactive::{

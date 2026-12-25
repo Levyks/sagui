@@ -6,7 +6,7 @@ use sagui_core::{
     event::{ImeEvent, Propagation},
     geometry::BoxConstraints,
     id::NodeId,
-    reactive::IntoReactive,
+    reactive::{IntoReactive, RwSignal},
     render::PaintCx,
     style::{IntoThemeSource, Theme, ThemeMode},
     tree::{CursorType, Cx, NodeFlags, TreeLayoutCx, View, Widget},

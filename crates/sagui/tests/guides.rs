@@ -477,13 +477,11 @@ mod own_language {
 
     const INI: Language = Language::new("ini", ini);
 
-    static SQL_RULES: CLike = CLike {
-        keywords: &["from", "select", "where"],
-        line_comment: Some("--"),
-        block_comment: Some(("/*", "*/")),
-        quotes: &[Quote::new("'", "'").doubled()],
-        ..CLike::EMPTY
-    };
+    static SQL_RULES: CLike = CLike::EMPTY
+        .keywords(&["from", "select", "where"])
+        .line_comment("--")
+        .block_comment("/*", "*/")
+        .quotes(&[Quote::new("'", "'").doubled()]);
 
     const SQL: Language = Language::c_like("sql", &SQL_RULES).indent_after("(");
 
@@ -686,7 +684,7 @@ mod phone {
             || println!("deleted"),
         )
         .danger()]);
-        pull_to_refresh(scroll_viewer(row), busy, move || busy.set(true))
+        pull_to_refresh(busy, move || busy.set(true), scroll_viewer(row))
     }
 
     fn phone(view: impl View) -> TestHarness {

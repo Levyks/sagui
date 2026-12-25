@@ -10,6 +10,7 @@ use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum GlyphKind {
     ChevronDown,
     ChevronUp,
@@ -277,6 +278,7 @@ fn outline(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PromptIconKind {
     Info,
     Success,

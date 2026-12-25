@@ -370,6 +370,7 @@ pub enum Weekday {
 
 /// Formatting rules and calendar names for a built-in or custom locale.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct LocaleFormats {
     /// BCP 47 language tag, also used by backends that accept a text locale.
     pub language_tag: String,
@@ -392,6 +393,54 @@ pub struct LocaleFormats {
     pub hour12: bool,
     /// What a 12 hour clock shows before and after noon.
     pub day_periods: [String; 2],
+}
+
+/// The formats of US English: the start of a locale of your own, to be changed
+/// field by field. A built-in pack gives them too, as `packs::...().formats().clone()`.
+impl Default for LocaleFormats {
+    fn default() -> Self {
+        Self {
+            language_tag: "en-US".into(),
+            months: [
+                "January",
+                "February",
+                "March",
+                "April",
+                "May",
+                "June",
+                "July",
+                "August",
+                "September",
+                "October",
+                "November",
+                "December",
+            ]
+            .map(str::to_owned),
+            abbreviated_months: [
+                "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+            ]
+            .map(str::to_owned),
+            weekdays: ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map(str::to_owned),
+            first_weekday: Weekday::Sunday,
+            date_order: DateOrder::MonthDayYear,
+            date_separator: '/',
+            month_year: "{month} {year}".into(),
+            decimal_separator: '.',
+            weekday_names: [
+                "Sunday",
+                "Monday",
+                "Tuesday",
+                "Wednesday",
+                "Thursday",
+                "Friday",
+                "Saturday",
+            ]
+            .map(str::to_owned),
+            long_date: "{weekday}, {day} {month} {year}".into(),
+            hour12: true,
+            day_periods: ["AM", "PM"].map(str::to_owned),
+        }
+    }
 }
 
 impl LocaleFormats {
@@ -589,7 +638,16 @@ pub mod packs {
         feature = "locale-ja-jp",
         feature = "locale-zh-cn"
     ))]
-    use super::{DateOrder, LocaleFormats, Localization, Message, Weekday};
+    #[cfg(any(
+        feature = "locale-pt-br",
+        feature = "locale-de-de",
+        feature = "locale-es-es",
+        feature = "locale-fr-fr",
+        feature = "locale-ja-jp",
+        feature = "locale-zh-cn"
+    ))]
+    use super::{DateOrder, Weekday};
+    use super::{LocaleFormats, Localization, Message};
 
     #[cfg(feature = "locale-en")]
     #[doc(hidden)]
@@ -613,34 +671,7 @@ pub mod packs {
     pub fn english() -> Localization {
         use Message::*;
         Localization::new(
-            LocaleFormats {
-                language_tag: "en-US".into(),
-                months: ENGLISH_MONTHS.map(str::to_owned),
-                abbreviated_months: [
-                    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov",
-                    "Dec",
-                ]
-                .map(str::to_owned),
-                weekdays: ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map(str::to_owned),
-                first_weekday: Weekday::Sunday,
-                date_order: DateOrder::MonthDayYear,
-                date_separator: '/',
-                month_year: "{month} {year}".into(),
-                decimal_separator: '.',
-                weekday_names: [
-                    "Sunday",
-                    "Monday",
-                    "Tuesday",
-                    "Wednesday",
-                    "Thursday",
-                    "Friday",
-                    "Saturday",
-                ]
-                .map(str::to_owned),
-                long_date: "{weekday}, {day} {month} {year}".into(),
-                hour12: true,
-                day_periods: ["AM", "PM"].map(str::to_owned),
-            },
+            LocaleFormats::default(),
             [
                 (Cut, "Cut"),
                 (Copy, "Copy"),

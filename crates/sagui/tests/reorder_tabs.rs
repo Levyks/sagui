@@ -71,11 +71,7 @@ impl App {
 }
 
 fn moved(moved: &str, target: &str, edge: DropEdge) -> Reorder<String> {
-    Reorder {
-        moved: vec![moved.to_owned()],
-        target: target.to_owned(),
-        edge,
-    }
+    Reorder::new(vec![moved.to_owned()], target.to_owned(), edge)
 }
 
 const CTRL_SHIFT: Modifiers = Modifiers::CTRL.union(Modifiers::SHIFT);

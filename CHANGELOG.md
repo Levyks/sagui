@@ -101,6 +101,9 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - An application with only the `winit` and `canvas` features also compiles for desktop targets, so its tests and rust-analyzer work.
 - Moving over the rows of a table, tree or list redraws two rows instead of the window, and in the software renderer a small redraw no longer costs more than a full one. `Cx::request_paint_in` does the same for your own widgets. Full redraws can differ from 0.4 by one-pixel rows or columns at clip edges.
 - Sliders have `on_change`, called while the thumb is dragged.
+- Whatever writes what it shows takes anything that binds it, such as a field of a struct, not only a signal: popups, expanders, tabs, `navigation_view`, the splitters, `CheckBox::indeterminate`, `MenuItem::checkable` and `App::maximized_signal`. `MenuItem::checked` marks an action of its own.
+- The title of a `field` and `.accessible_label(..)` follow a language switch.
+- `FormState`, `Toasts`, `MenuItem`, `UiAction`, `Column` and `App` implement `Debug`, without anything typed into a field.
 - Sliders, switches, progress bars, badges, toasts and tooltips have theme tokens of their own: `theme.slider`, `toggle`, `progress`, `badge`, `toast` and `motion.tooltip_delay`.
 - So have tab strips, scroll bars, table headers, the bars of a phone and the corner of a sheet: `theme.tabs`, `scrollbar`, `table`, `bars` and `floating.sheet_radius`.
 - `.strip_style(…)` on tab controls, and `.style(…)` on text boxes, password boxes, multi line text boxes and number fields.
@@ -111,6 +114,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - A `selectable` text block can be copied from the keyboard with Ctrl+C and by a screen reader's Copy action.
 - `radio_button` has `on_change` and `on_change_with`.
 - In a browser the wheel scrolls what it is over, also when the pointer has not moved over the canvas since the page loaded or scrolled.
+- Expanders have `on_change` and `on_change_with`, called for what the user opens or closes.
 - `calendar` and the splitters have `on_change` and `on_change_with`: the day the user chooses, and the size of the first pane when a drag ends or a key or screen reader moves the divider.
 - Check boxes, switches and radio buttons with a label are as tall as buttons and inputs, so they line up and are easier to hit. Row highlights stop before the scroll bar.
 - Pressing empty space or plain text takes the focus from a field, as in a browser. Tab goes on from there.
@@ -143,10 +147,14 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - A splitter in a column or a scroll view is as tall as its panes; it took an endless height and hid what came after it.
 - Tooltips wait 500 ms, required fields say so in words, and buttons inside fields act on release.
 - `Run::on_click` is no longer a public field: make a link with `.link(..)`.
+- `TreeRow`, `RenderPrimitiveStats` and the other structs that the library hands out are `#[non_exhaustive]`, as are `Query`, `Sort`, `Token`, `CLike` and `Quote`, which have constructors and methods.
+- `ProgressBar::indeterminate_signal` is deprecated in favour of `indeterminate`.
+- `DispatcherMergeKey` and `TrayClickDisambiguator` left the prelude; they are in `sagui::core::platform`.
+- `MenuItem`, `LocaleFormats` and the enums that may grow are `#[non_exhaustive]`: match them with a `_` arm, and make them with their constructors or from `LocaleFormats::default()`.
 
 **Tests**
 
-- `ui.select(..)` drives a select by name. `ui.radio(..)` does it for radio groups and `segmented`. `expect_text` fails when text is only painted and no semantic node carries it. Reduced motion is on by default.
+- `ui.select(..)` drives a select by name. `ui.radio(..)` does it for radio groups and `segmented`. A locator has the role shortcuts of the application, such as `ui.row(..).checkbox(..)`, with `right_click` and `expect_error`, and `ui.cell(..).scroll_into_view()` finds a row that is not on screen. `expect_text` fails when text is only painted and no semantic node carries it. Reduced motion is on by default.
 
 ## 0.4.1
 

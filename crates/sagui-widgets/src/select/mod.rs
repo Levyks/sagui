@@ -677,6 +677,10 @@ pub struct Select<T: 'static, K: 'static, V: 'static = Option<K>, R = NoRules> {
 ///     .search()
 ///     .selected(country);
 /// ```
+///
+/// # Panics
+///
+/// When two items of a local source have the same key.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn select<T: 'static, K: Clone + Eq + Hash + 'static>(
     source: impl IntoSource<T> + 'static,
@@ -724,6 +728,10 @@ pub fn select<T: 'static, K: Clone + Eq + Hash + 'static>(
 /// let size = signal(None::<&'static str>);
 /// let view = select_of(signal(vec!["Small", "Large"])).selected(size);
 /// ```
+///
+/// # Panics
+///
+/// When two items of a local source have the same key.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn select_of<T: Choice>(source: impl IntoSource<T> + 'static) -> Select<T, T::Key> {
     let mut select = select(source, T::key).format_label(|item| item.label().into_owned());

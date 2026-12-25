@@ -817,8 +817,8 @@ impl<S: VirtualItems> VirtualGrid<S> {
         self
     }
 
-    pub fn accessible_label(mut self, label: impl Into<String>) -> Self {
-        self.list = self.list.accessible_label(label);
+    pub fn accessible_label(mut self, label: impl crate::label::IntoTextSource) -> Self {
+        self.list = self.list.accessible_label(label.into_text_source());
         self
     }
 

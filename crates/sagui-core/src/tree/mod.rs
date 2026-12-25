@@ -996,6 +996,12 @@ pub fn scoped_view<V: View>(build: impl FnOnce(&mut ReactiveScope) -> V) -> impl
 }
 
 /// Tuple helper so `.children((a, b, c))` or `vstack((a, b))` works without boxing.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a list of views",
+    label = "expected several views in a tuple, or a `Vec` of one kind",
+    note = "put a single view in a tuple of one, `(view,)`, with the comma",
+    note = "`form!`, `row!` and `col!` take views one after another; give them to the macro, not to each other"
+)]
 pub trait ViewTuple {
     fn build_all(self, tree: &mut UiTree) -> SmallVec<[NodeId; 8]>;
 }
@@ -1297,7 +1303,9 @@ impl UiTree {
 
     /// Returns the configured locale.
     ///
-    /// Panics if no built-in pack is enabled and no custom locale was supplied.
+    /// # Panics
+    ///
+    /// If no built-in pack is enabled and no custom locale was supplied.
     pub fn localization(&self) -> &Localization {
         self.localization
             .as_ref()
@@ -1691,6 +1699,9 @@ impl UiTree {
         node
     }
 
+    /// # Panics
+    ///
+    /// When `root` is not a mounted node without a parent.
     pub fn set_root(&mut self, root: NodeId) {
         assert!(
             self.nodes
@@ -1865,6 +1876,10 @@ impl UiTree {
     }
 
     /// Gives a mounted node ownership of a reactive scope.
+    ///
+    /// # Panics
+    ///
+    /// When `id` is not a mounted node.
     pub fn attach_reactive_scope(&mut self, id: NodeId, scope: ReactiveScope) {
         self.nodes
             .get_mut(id)
@@ -1876,6 +1891,11 @@ impl UiTree {
     /// Sets child order, retaining existing children that also appear in the new list.
     ///
     /// New children must be live, unattached nodes. Each child ID may appear once.
+    ///
+    /// # Panics
+    ///
+    /// When a child is listed twice, is not a live node, has another parent, is a
+    /// root or an overlay, or is `parent` or one of its ancestors.
     pub fn replace_children(&mut self, parent: NodeId, new_children: SmallVec<[NodeId; 8]>) {
         let Some(node) = self.nodes.get(parent) else {
             return;
@@ -2334,6 +2354,11 @@ impl UiTree {
     }
 
     /// Re-evaluates any widget whose subscribed signals changed since this tree's last seen epoch.
+    ///
+    /// # Panics
+    ///
+    /// When the updates still change things after 100 rounds, as when two of them
+    /// write what the other reads.
     pub fn process_reactive_updates(&mut self) {
         for _ in 0..100 {
             self.process_reactive_pass();
