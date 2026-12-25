@@ -118,19 +118,27 @@ fn look(theme: &Theme, state: NodeFlags, custom: &Restyle<Custom>) -> SliderStyl
         border,
         track_height: theme.slider.track.into(),
     };
-    let Some(custom) = custom else {
-        return style;
-    };
-    let custom = custom(style, theme, state);
-    if disabled {
-        let track_height = custom.track_height;
-        SliderStyle {
-            track_height,
-            ..style
-        }
-    } else {
-        custom
+    match custom {
+        Some(custom) => custom(style, theme, state),
+        None => style,
     }
+}
+
+/// `f` with what a slider asks of a style on top.
+fn restyle(f: impl Fn(SliderStyle, &Theme, NodeFlags) -> SliderStyle + 'static) -> Restyle<Custom> {
+    Some(Rc::new(Box::new(
+        move |style: SliderStyle, theme: &Theme, state: NodeFlags| {
+            let custom = f(style, theme, state);
+            if state.contains(NodeFlags::DISABLED) {
+                SliderStyle {
+                    track_height: custom.track_height,
+                    ..style
+                }
+            } else {
+                custom
+            }
+        },
+    )))
 }
 
 fn paint_thumb(
@@ -359,7 +367,7 @@ impl Slider {
         mut self,
         f: impl Fn(SliderStyle, &Theme, NodeFlags) -> SliderStyle + 'static,
     ) -> Self {
-        self.style = Some(Rc::new(Box::new(f)));
+        self.style = restyle(f);
         self
     }
 
@@ -761,7 +769,7 @@ impl RangeSlider {
         mut self,
         f: impl Fn(SliderStyle, &Theme, NodeFlags) -> SliderStyle + 'static,
     ) -> Self {
-        self.style = Some(Rc::new(Box::new(f)));
+        self.style = restyle(f);
         self
     }
 

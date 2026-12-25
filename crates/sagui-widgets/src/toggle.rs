@@ -25,7 +25,8 @@ pub struct ToggleStyle {
     pub knob: Color,
 }
 
-type Custom = dyn Fn(ToggleStyle, &Theme, NodeFlags, bool) -> ToggleStyle;
+/// Track and knob at `t` of the way from off to on.
+type Custom = dyn Fn(&Theme, NodeFlags, f64, f64) -> ToggleStyle;
 
 pub struct ToggleSwitch {
     modifiers: sagui_core::tree::Modifiers,
@@ -61,7 +62,19 @@ impl ToggleSwitch {
         mut self,
         f: impl Fn(ToggleStyle, &Theme, NodeFlags, bool) -> ToggleStyle + 'static,
     ) -> Self {
-        self.style = Some(Rc::new(Box::new(f)));
+        self.style = Some(Rc::new(Box::new(
+            move |theme: &Theme, state: NodeFlags, t, hover| {
+                let look = |on, state: NodeFlags| {
+                    let style = colors(theme, on, state);
+                    if state.contains(NodeFlags::DISABLED) {
+                        style
+                    } else {
+                        f(style, theme, state, on)
+                    }
+                };
+                blend(look, state, t, hover)
+            },
+        )));
         self
     }
 
@@ -138,17 +151,37 @@ fn track_size(theme: &Theme) -> Size {
 }
 
 /// Track and knob.
-fn colors(theme: &Theme, on: bool, state: NodeFlags) -> (Color, Color) {
+fn colors(theme: &Theme, on: bool, state: NodeFlags) -> ToggleStyle {
     let c = theme.colors;
     let disabled = state.contains(NodeFlags::DISABLED);
     // A light knob on the grey track, in both modes.
     let light = if theme.dark { c.text } else { c.surface };
-    match () {
+    let (track, knob) = match () {
         () if disabled && on => (c.field, c.surface),
         () if disabled => (c.disabled_fill, c.field),
         () if on => (c.accent, c.on_accent),
         () if state.contains(NodeFlags::HOVERED) => (c.muted, light),
         () => (c.control, light),
+    };
+    ToggleStyle { track, knob }
+}
+
+/// The colours at `t` of the way from off to on, the pointer `hover` of the way
+/// over it. The track under the pointer is stronger while the switch is off.
+fn blend(
+    look: impl Fn(bool, NodeFlags) -> ToggleStyle,
+    state: NodeFlags,
+    t: f64,
+    hover: f64,
+) -> ToggleStyle {
+    let idle = state - NodeFlags::HOVERED;
+    let (rest, over) = (look(false, idle), look(false, idle | NodeFlags::HOVERED));
+    let lit = look(true, state);
+    let off = crate::chrome::mix(rest.track, over.track, hover);
+    let knob = crate::chrome::mix(rest.knob, over.knob, hover);
+    ToggleStyle {
+        track: crate::chrome::mix(off, lit.track, t),
+        knob: crate::chrome::mix(knob, lit.knob, t),
     }
 }
 
@@ -222,25 +255,11 @@ impl Widget for ToggleSwitchWidget {
             f64::from(u8::from(on)),
             theme.motion.slide,
         );
-        // The track under the pointer is stronger while the switch is off.
-        let idle = state - NodeFlags::HOVERED;
         let hover = self.hover.highlight(cx, state.contains(NodeFlags::HOVERED));
-        let look = |on, state: NodeFlags| {
-            let (track, knob) = colors(&theme, on, state);
-            let style = ToggleStyle { track, knob };
-            match &self.style {
-                Some(custom) if !state.contains(NodeFlags::DISABLED) => {
-                    custom(style, &theme, state, on)
-                }
-                _ => style,
-            }
+        let ToggleStyle { track: fill, knob } = match &self.style {
+            Some(custom) => custom(&theme, state, t, hover),
+            None => blend(|on, state| colors(&theme, on, state), state, t, hover),
         };
-        let (rest, over) = (look(false, idle), look(false, idle | NodeFlags::HOVERED));
-        let lit = look(true, state);
-        let off = crate::chrome::mix(rest.track, over.track, hover);
-        let fill = crate::chrome::mix(off, lit.track, t);
-        let off = crate::chrome::mix(rest.knob, over.knob, hover);
-        let knob = crate::chrome::mix(off, lit.knob, t);
         cx.fill_rounded_rect(RoundedRect::from_rect(track, radius), fill);
         if self.invalid.get() && !state.contains(NodeFlags::DISABLED) {
             cx.stroke_rounded_rect(

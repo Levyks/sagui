@@ -15,13 +15,10 @@ pub(crate) fn rounded(rect: Rect, radius: f32) -> RoundedRect {
     RoundedRect::from_rect(rect, f64::from(radius))
 }
 
-/// The closure of a `.style(...)`: one thin pointer, set only by that method.
+/// What the `.style(...)` of a control left: one thin pointer. The method wraps
+/// the closure in all that only a styled control needs, so that the others do
+/// not carry it.
 pub(crate) type Restyle<F> = Option<std::rc::Rc<Box<F>>>;
-
-/// A corner radius no larger than `rect` can show.
-pub(crate) fn corner(radius: f64, rect: Rect) -> f64 {
-    radius.max(0.0).min(rect.width().min(rect.height()) * 0.5)
-}
 
 /// Keyboard focus around a button-like control: a ring outside, after a gap.
 /// `radius` is the control's own corner.
@@ -166,7 +163,7 @@ pub(crate) fn paint_check(
         center.x + half,
         center.y + half,
     );
-    let shape = RoundedRect::from_rect(square, corner(style.radius, square));
+    let shape = RoundedRect::from_rect(square, style.radius);
     cx.fill_rounded_rect(shape, style.background);
     if let Some(edge) = style.border {
         cx.stroke_rounded_rect(shape, edge, 1.0);

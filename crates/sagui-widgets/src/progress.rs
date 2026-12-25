@@ -1,4 +1,4 @@
-use crate::chrome::{Restyle, corner};
+use crate::chrome::Restyle;
 use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
@@ -27,7 +27,7 @@ pub struct ProgressStyle {
     pub radius: f64,
 }
 
-type Custom = dyn Fn(ProgressStyle, &Theme, NodeFlags) -> ProgressStyle;
+type Custom = dyn Fn(&mut ProgressStyle, &Theme, NodeFlags);
 
 pub struct ProgressBar {
     modifiers: sagui_core::tree::Modifiers,
@@ -99,7 +99,12 @@ impl ProgressBar {
         mut self,
         f: impl Fn(ProgressStyle, &Theme, NodeFlags) -> ProgressStyle + 'static,
     ) -> Self {
-        self.style = Some(Rc::new(Box::new(f)));
+        self.style = Some(Rc::new(Box::new(
+            move |style: &mut ProgressStyle, theme: &Theme, state: NodeFlags| {
+                *style = f(*style, theme, state);
+                style.radius = style.radius.max(0.0);
+            },
+        )));
         self
     }
     common_modifiers!();
@@ -186,9 +191,9 @@ impl Widget for ProgressBarWidget {
             radius: bounds.height() * 0.5,
         };
         if let Some(custom) = &self.source.style {
-            style = custom(style, &theme, state);
+            custom(&mut style, &theme, state);
         }
-        let radius = corner(style.radius, bounds);
+        let radius = style.radius;
         cx.fill_rounded_rect(RoundedRect::from_rect(bounds, radius), style.track);
 
         if self.cached_indeterminate {
