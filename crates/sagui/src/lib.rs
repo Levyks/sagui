@@ -382,7 +382,10 @@ pub mod prelude {
     pub use sagui_core::tree::{
         Align, Anchor, CloseReason, Dismiss, PopupFocus, PopupHandle, PopupOptions, Side,
     };
-    pub use sagui_core::tree::{AnyView, props::theme_scope};
+    pub use sagui_core::tree::{
+        AnyView,
+        props::{theme_scope, theme_scope_with},
+    };
     pub use sagui_core::tree::{
         CursorType, Cx, NodeRef, ReactiveInvalidation, View, ViewExt, WindowCommand, scoped_view,
     };

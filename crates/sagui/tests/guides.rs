@@ -726,6 +726,24 @@ mod look {
         ]
     }
 
+    fn toolbar(actions: impl View) -> impl View {
+        theme_scope_with(
+            |theme: Theme| theme.configure(|t| t.button.padding_x = 8.0),
+            actions,
+        )
+    }
+
+    #[test]
+    fn a_toolbar_has_narrow_buttons() {
+        let view = vstack((toolbar(hstack((button("A"),))), hstack((button("B"),))));
+        let mut ui = sagui::headless::TestApp::new(view);
+        let mut width = |name| {
+            let mut button = ui.by_role(sagui::headless::Role::Button).name(name);
+            button.bounds().width()
+        };
+        assert!(width("A") < width("B"));
+    }
+
     #[test]
     fn a_strip_and_a_field_take_a_style() {
         let view = strip_and_field(signal(0), signal(String::new()));

@@ -402,6 +402,7 @@ A rule may return any error that converts into `ValidationError`: a `&str`, a `S
 | Scroll bars | drawn over the content | while a bar is shown, `scroll_viewer`, `virtual_list` and `virtual_grid` give their content the width (or height) beside it, so it wraps and aligns there and a grid may show one column less; a view as large as its content grows by the bar. Remove room you left by hand. `.overlay_scrollbars(true)` keeps the old layout, for pictures and other content that runs to the edges. Lists, tables, trees and text boxes are unchanged. |
 | Closable tabs | | Delete closes the selected one, and a middle click the one whose header is under the pointer. The menu of the tabs that do not fit closes them too: a cross on each entry, Delete and a middle click |
 | Removing the selected tab | the first tab was selected | the tab that took its place is selected, or the last if it was at the end; a selection you set in the same update wins |
+| `theme_scope` | popups, menus, lists and tooltips opened from inside had the window's theme | they have the scope's; dialogs, sheets and toasts keep the window's. Of two `theme_scope` directly on one view the inner one counts. |
 | Popups | | Tab goes from the anchor into a popup that has something to focus; past its end the popup closes |
 | Tooltips on focus | pointer only | also shown when the control gets focus from the keyboard; Escape hides it |
 | Animation | | hover, switches, expanders and tree branches move. `App::reduced_motion(true)` stops it; Windows, macOS and the web follow the system. |

@@ -343,16 +343,22 @@ fn open_card(
     let options = PopupOptions::new().focus(PopupFocus::None).gap(gap);
     let bubble = Bubble(content);
     let side = match placement {
-        TooltipPlacement::FollowCursor => {
-            let at = Point::new(pointer.x + BESIDE_POINTER.0, pointer.y + BESIDE_POINTER.1);
-            return tree.show_popup(owner, at, options.gap(0.0), bubble);
-        }
-        TooltipPlacement::Top => Side::Top,
-        TooltipPlacement::Left => Side::Left,
-        TooltipPlacement::Right => Side::Right,
-        TooltipPlacement::Bottom => Side::Bottom,
+        TooltipPlacement::FollowCursor => None,
+        TooltipPlacement::Top => Some(Side::Top),
+        TooltipPlacement::Left => Some(Side::Left),
+        TooltipPlacement::Right => Some(Side::Right),
+        TooltipPlacement::Bottom => Some(Side::Bottom),
     };
-    tree.show_popup(owner, target, options.side(side), bubble)
+    let popup = match side {
+        Some(side) => tree.show_popup(owner, target, options.side(side), bubble),
+        None => {
+            let at = Point::new(pointer.x + BESIDE_POINTER.0, pointer.y + BESIDE_POINTER.1);
+            tree.show_popup(owner, at, options.gap(0.0), bubble)
+        }
+    };
+    // Of the widget it is about, also where a holder owns it.
+    tree.theme_popup_by(popup, target);
+    popup
 }
 
 struct Bubble(Content);
