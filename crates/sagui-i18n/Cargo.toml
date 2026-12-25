@@ -1,7 +1,6 @@
 [package]
 name = "sagui-i18n"
 description = "Typed translations for sagui applications"
-publish = false # a prototype
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

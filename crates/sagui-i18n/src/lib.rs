@@ -1,4 +1,4 @@
-//! Typed translations for [sagui](https://docs.rs/sagui) applications. A prototype.
+//! Typed translations for [sagui](https://docs.rs/sagui) applications.
 //!
 //! One TOML file for each language, all of them in the program. The first language is
 //! the default and gives the messages their shape:
