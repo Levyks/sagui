@@ -7,8 +7,10 @@ use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::NodeId;
 use sagui_core::reactive::{Effect, memo, signal};
 use sagui_core::render::PaintCx;
+use sagui_core::style::Theme;
 use sagui_core::touch::TouchPhase;
 use sagui_core::tree::{Cx, NodeFlags, PopupOptions, TreeLayoutCx, UiTree, View, Widget};
+use sagui_widgets::{SimpleDate, calendar};
 use sagui_widgets::{
     button, dialog, dyn_view, for_each, label, scroll_handle, scroll_viewer, vstack,
 };
@@ -333,4 +335,15 @@ fn a_captured_pan_is_cancelled_when_its_widget_cannot_be_used() {
         assert_eq!(heard.borrow().len(), told, "{how}: {:?}", heard.borrow());
         assert_eq!(scroll.offset().y, 0.0, "{how}: the page took the finger");
     }
+}
+
+#[test]
+fn a_theme_that_computes_no_number_does_not_stop_the_program() {
+    let day = signal(SimpleDate::new(2026, 1, 1));
+    let mut ui = TestHarness::new(vstack((calendar(day),)));
+    let mut theme = Theme::default();
+    theme.metrics.control_height = f32::NAN;
+    theme.metrics.row_height = f32::NAN;
+    ui.tree.set_theme(theme);
+    ui.pump_frame();
 }
