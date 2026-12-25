@@ -66,6 +66,8 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - `radio_button` has `on_change` and `on_change_with`.
 - In a browser the wheel scrolls what it is over, also when the pointer has not moved over the canvas since the page loaded or scrolled.
 - `calendar` and the splitters have `on_change` and `on_change_with`: the day the user chooses, and the size of the first pane when a drag ends or a key or screen reader moves the divider.
+- Sliders, switches, progress bars, badges, toasts and tooltips have theme tokens of their own: `theme.slider`, `toggle`, `progress`, `badge`, `toast` and `motion.tooltip_delay`.
+- `.style(…)` on check boxes, switches, sliders, range sliders, progress bars and badges changes the colours and shape of one control, as on buttons.
 - Check boxes, switches and radio buttons with a label are as tall as buttons and inputs, so they line up and are easier to hit. Row highlights stop before the scroll bar.
 - Pressing empty space or plain text takes the focus from a field, as in a browser. Tab goes on from there.
 - Outside a form, "required" shows only after the field was visited or changed.

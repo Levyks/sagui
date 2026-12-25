@@ -90,14 +90,46 @@ let dark = Theme::sagui().dark().configure(|t| t.colors.window = Color::from_hex
 App::new().theme((light, dark))
 ```
 
-For one button, `.style` receives the finished style:
+## Changing one control
+
+`.style` receives the finished style of the theme for the current state and
+returns the one to paint, so you change what you name and keep the rest:
 
 ```rust,ignore
-button("Flat").style(|style, _theme, _flags| ButtonStyle {
+button("Flat").style(|style, _theme, _state| ButtonStyle {
     radius: 0.0,
     ..style
-})
+});
+slider(volume, 0.0, 100.0).style(|style, theme, _state| SliderStyle {
+    fill: theme.colors.success,
+    track_height: 6.0,
+    ..style
+});
+toggle_switch("Wi-Fi", wifi).style(|style, theme, _state, on| ToggleStyle {
+    track: if on { theme.colors.success } else { style.track },
+    ..style
+});
 ```
+
+| Control | Style | Fields |
+| --- | --- | --- |
+| `button` | `ButtonStyle` | `background`, `foreground`, `border`, `radius` |
+| `checkbox` | `CheckStyle` | `background`, `border`, `mark`, `radius` |
+| `toggle_switch` | `ToggleStyle` | `track`, `knob` |
+| `slider`, `range_slider` | `SliderStyle` | `track`, `fill`, `thumb`, `border`, `track_height` |
+| `progress_bar` | `ProgressStyle` | `track`, `fill`, `radius` |
+| `badge`, `count_pill` | `BadgeStyle` | `background`, `foreground`, `border`, `radius` |
+
+- A check box also tells the closure its `CheckState`, which may be `Mixed`, and
+  a switch whether it is on. While a switch moves, or the pointer comes over a
+  control, the closure is called for both ends and the results are blended.
+- A disabled control keeps the disabled colours, the focus ring is painted by
+  the control, and a radius larger than the control is clamped.
+- A style changes paint only. Sizes that take room are tokens, below.
+- Later releases may add fields: write a style from the given one, with `..`.
+
+`card` needs no style: it has `.background`, `.border_color` and
+`.corner_radius`.
 
 ## Tokens
 
@@ -113,14 +145,31 @@ button("Flat").style(|style, _theme, _flags| ButtonStyle {
   and window padding.
 - `theme.typography`: `title`, `heading`, `body`, `label`, `caption`, `code`,
   each with size, line height and weight.
-- `theme.button`, `input`, `check`, `container`, `row`, `floating`: sizes that
-  belong to one kind of widget.
-- `theme.motion`: how long a hover or press look takes to fade (`fade`) and
-  how long a switch thumb, tab underline, segment or disclosure arrow takes to
-  move (`slide`).
+- `theme.motion`: how long a hover or press look takes to fade (`fade`), how
+  long a switch thumb, tab underline, segment or disclosure arrow takes to move
+  (`slide`), and how long the pointer rests before a tooltip appears
+  (`tooltip_delay`, 500 ms).
 
-`metrics` and the per-widget groups are filled together by the presets,
-`.radius` and `.density`. Editing one by hand does not change the other.
+The other groups hold the sizes of one kind of widget, in DIPs. Where two
+values are given, the second is that of `Theme::windows()`.
+
+| Group | Tokens and their defaults |
+| --- | --- |
+| `theme.button` | `height` 32, `radius` 7 / 4, `padding_x` 16, `padding_y` 6, `focus_width` 2, `focus_gap` 2 |
+| `theme.input` | `height` 32, `radius` 7 / 4, `padding_x` 10, `padding_y` 6, `ring_width` 2 |
+| `theme.check` | check box and radio button: `size` 16, `radius` 4 / 3, `gap` 8 |
+| `theme.toggle` | switch: `width` 32, `height` 18 |
+| `theme.slider` | `thumb` 16, `track` 4 |
+| `theme.progress` | `height` 6 |
+| `theme.badge` | `radius` `None` (round ends), `padding_x` 8, `padding_y` 2 |
+| `theme.toast` | `width` 364 |
+| `theme.container` | `radius` 9 / 6, `padding` 16 |
+| `theme.row` | `height` 32, `radius` 4 / 3, `padding_x` 8, `accent_bar` 0 / 3 |
+| `theme.floating` | menus and popups: `radius` 9 / 6, `padding` 4, `row_height` 28, `row_radius` 4 / 3 |
+
+`metrics` and these groups are filled together by the presets, `.radius` and
+`.density`. Editing one by hand does not change the other: a larger
+`check.size` leaves the switch and the slider as they were.
 
 The colours of highlighted code in `code_box` are not theme tokens. It has one
 fixed palette for light themes and one for dark themes.

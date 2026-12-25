@@ -29,6 +29,7 @@ For an application on 0.4.0 or 0.4.1 (on 0.4.0, also read [what 0.4.1 changed](#
 | `keyed_tabs` returned as `TabControl`, with a key that is not a `String` | `TabControl<K>`, from `sagui::widgets` |
 | your own trait on views with a method such as `width`, `max_width` or `centered`: E0034 | `ViewExt` has these now; rename yours or name the trait in the call |
 | `sagui::widgets::data`, `widgets::misc::segmented_control`, `widgets::syntax::tokenize` and the module of any removed control | the controls are at the root of `sagui::widgets` and in the prelude |
+| `Run { … }` as a literal, `run.on_click` | `Run::new(..)` with its methods; `.link(..)` makes a link |
 | `sagui::core::render::text_service`, `sagui::sw`, `RenderBackend::Software` | add the feature `sw` (`wgpu` also brings `text_service`), see [renderers](#default-renderers) |
 | `Cx::open_child_popup`, `popup_depth`, `trim_popups`; `UiTree::open_popup_for`, `trim_popups` | `Cx::popup(…)` and the returned `PopupHandle`; see [popups](popups.md) |
 | `DataObject` in `Event::DragOver`, `Drop` | `DragEvent`; see [drag and drop](drag-and-drop.md) |
@@ -405,6 +406,8 @@ A rule may return any error that converts into `ValidationError`: a `&str`, a `S
 | Tooltips on focus | pointer only | also shown when the control gets focus from the keyboard; Escape hides it |
 | Animation | | hover, switches, expanders and tree branches move. `App::reduced_motion(true)` stops it; Windows, macOS and the web follow the system. |
 | Where lines break | at spaces, or at any letter in a long word | also after a hyphen between letters; in a long path or address after `/ \ _ . : ? & = ,`; between Chinese characters and kana, keeping punctuation with its word; never at a no-break space. A long word in a wrapped table cell or field message is broken instead of cut. Pictures with such text change. |
+
+Each control has size tokens of its own. Setting one group does not resize another: `theme.check.size` sizes check boxes and radio buttons only. For a switch set `theme.toggle.width` and `height`; for a slider, `theme.slider.thumb` and `track`; for a progress bar, `theme.progress.height`. Badges take their padding from `theme.badge`, not from `theme.metrics.gap_label`, and toasts their width from `theme.toast.width`, not from the body text size. See [theming](theming.md#tokens).
 
 In tests:
 
