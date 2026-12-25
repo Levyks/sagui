@@ -409,6 +409,16 @@ async function share(page, phone, {press, check, wait, origin, active, value}) {
         else await page.wheel(left + x, above + y, dy);
     };
     if (phone && !chrome) return;
+    if (!phone) {
+        // The pointer was last seen over nothing that scrolls, and the wheel turns
+        // over the notes without the application hearing of a movement to them.
+        await page.move(left + BLANK[0], above + BLANK[1]);
+        await wait(100);
+        await page.wheelAt(left + NOTES[0], above + NOTES[1], 60);
+        await wait(700);
+        await check('the wheel scrolls what it is over, not where the pointer was last', 0, scrolled);
+        await top();
+    }
     await gesture(NOTES, 60);
     await wait(700);
     await check('the application scrolls what it can', 0, scrolled);
