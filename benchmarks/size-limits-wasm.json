@@ -1,0 +1,8 @@
+{
+  "package": "sagui-wasm-demo",
+  "target": "wasm32-unknown-unknown",
+  "features": "canvas",
+  "examples": {
+    "web_counter": { "limit": 2185216 }
+  }
+}
