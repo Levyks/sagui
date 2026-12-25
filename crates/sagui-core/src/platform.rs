@@ -78,6 +78,13 @@ pub trait Clipboard {
     fn get_text(&mut self) -> Option<String>;
     fn set_text(&mut self, text: &str);
 
+    /// The text for a paste into a text field. A host that can only get it later
+    /// returns `None` and has the field paste again when it has it.
+    #[doc(hidden)]
+    fn paste_text(&mut self) -> Option<String> {
+        self.get_text()
+    }
+
     /// The clipboard itself, for what only some can do, such as files: the
     /// caller asks for a type it knows, so that the code for it is linked only
     /// where it is called.
@@ -489,6 +496,8 @@ pub struct AppConfig {
     pub on_file_drop: Option<Box<dyn FnMut(std::path::PathBuf)>>,
     /// See [`App::on_backend`](crate::app::App::on_backend).
     pub on_backend: Option<BackendCallback>,
+    /// See [`App::prepare_tree`](crate::app::App::prepare_tree).
+    pub prepare_tree: Option<fn(&mut crate::tree::UiTree)>,
     /// Optional callback invoked once the event loop's thread-safe `UiDispatcher` is ready.
     pub on_dispatcher_ready: Option<Box<dyn FnOnce(UiDispatcher)>>,
     /// Optional minimum window size constraint in logical DIPs.
@@ -530,6 +539,7 @@ impl Default for AppConfig {
             backdrop: crate::style::WindowBackdrop::None,
             on_file_drop: None,
             on_backend: None,
+            prepare_tree: None,
             on_dispatcher_ready: None,
             min_size: None,
             max_size: None,

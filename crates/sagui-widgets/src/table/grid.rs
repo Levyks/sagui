@@ -1534,6 +1534,11 @@ impl Widget for TableWidget {
             )
     }
 
+    fn touch_info(&self, _: Rect) -> sagui_core::tree::TouchInfo {
+        let max = self.inner.core.max_offset();
+        sagui_core::tree::TouchInfo::scrolls(self.inner.core.body, max.x > 0.5, max.y > 0.5)
+    }
+
     fn claims_touch_drag(&self, p: Point, _: f64, _: f64, _: Rect) -> bool {
         let inner = &self.inner;
         let body = inner.core.body;

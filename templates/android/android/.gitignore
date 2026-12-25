@@ -1,0 +1,7 @@
+.gradle/
+build/
+local.properties
+# The key an application is signed with, and its passwords.
+*.jks
+*.keystore
+keystore.properties

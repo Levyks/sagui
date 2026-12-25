@@ -29,6 +29,8 @@ const THRESHOLD: f64 = 4.0;
 const LONG_PRESS: Duration = Duration::from_millis(500);
 /// Where the preview floats, from the pointer.
 const PREVIEW_OFFSET: Vec2 = Vec2::new(12.0, 16.0);
+/// The same for a finger, which hides what is under it.
+const FINGER_OFFSET: Vec2 = Vec2::new(-24.0, -64.0);
 
 pub(crate) type Builder = Rc<dyn Fn(&mut UiTree) -> NodeId>;
 pub(crate) type EndHandler = Rc<RefCell<dyn FnMut(Option<DragDropEffects>)>>;
@@ -232,6 +234,7 @@ struct Active {
     on_end: Option<EndHandler>,
     into_own_view: bool,
     preview: Option<(PopupHandle, NodeId)>,
+    offset: Vec2,
     target: Option<Target>,
     pos: Point,
     modifiers: Modifiers,
@@ -294,7 +297,7 @@ impl Session {
         active.pos = pos;
         active.modifiers = modifiers;
         if let Some((handle, _)) = active.preview {
-            tree.move_popup(handle, pos + PREVIEW_OFFSET);
+            tree.move_popup(handle, pos + active.offset);
         }
         tree.needs_paint = true;
         self.retarget(tree);
@@ -367,12 +370,18 @@ impl Gesture for Session {
             None => (!label.is_empty()).then(|| Chip { label }.boxed()),
         };
         let pos = tree.pointer;
+        let offset = if tree.finger.touching {
+            tree.finger.haptic = Some(super::Haptic::LongPress);
+            FINGER_OFFSET
+        } else {
+            PREVIEW_OFFSET
+        };
         let preview = view.map(|view| {
             let options = PopupOptions::new()
                 .gap(0.0)
                 .focus(PopupFocus::None)
                 .dismiss(Dismiss::Manual);
-            let handle = tree.show_popup(None, pos + PREVIEW_OFFSET, options, view);
+            let handle = tree.show_popup(None, pos + offset, options, view);
             let node = tree.overlays.iter().find(|o| o.handle == handle);
             (handle, node.map_or(self.source, |o| o.node))
         });
@@ -382,6 +391,7 @@ impl Gesture for Session {
             on_end: source.on_end,
             into_own_view: source.into_own_view,
             preview,
+            offset,
             target: None,
             pos,
             modifiers: Modifiers::empty(),
@@ -798,7 +808,15 @@ impl UiTree {
         if let Some((Some(hit), pos)) = self.pressed_point(start) {
             self.pointer = pos;
             self.keep_pointer = false;
-            self.bubble_event(hit, &Event::LongPress { pos });
+            self.set_touching(true);
+            let text = |id| {
+                let widget = self.nodes.get(id).and_then(|n| n.widget.as_ref());
+                widget.is_some_and(|w| w.cursor() == Some(super::CursorType::Text))
+            };
+            if text(hit) && self.focused != Some(hit) {
+                self.set_focus(Some(hit));
+            }
+            let taken = self.bubble_event(hit, &Event::LongPress { pos }) == Propagation::Stop;
             if !self.keep_pointer {
                 self.arm_at(pos);
             }
@@ -806,7 +824,14 @@ impl UiTree {
                 && drag.begin(self)
             {
                 self.drag = Some(drag);
+            } else if self.touch_menus() {
+                if taken {
+                    self.long_press_taken();
+                } else {
+                    self.long_pressed(pos);
+                }
             }
+            self.set_touching(false);
         }
         self.process_reactive_updates();
         None

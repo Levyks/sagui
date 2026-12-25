@@ -49,6 +49,7 @@ For an existing 0.3 application, start with the [migration guide](https://github
 | Linux | run on Debian 13 under WSLg, not on a real desktop, see [docs/rendering.md](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/rendering.md#linux); the tray and light/dark through the desktop's services | software (`winit` + `softbuffer`) | wgpu (`wgpu`) |
 | macOS | compiled, never run | software (`winit` + `softbuffer`) | wgpu (`wgpu`) |
 | Web (`wasm32`) | full widget, reactivity and layout stack, see [docs/wasm.md](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/wasm.md) | Canvas 2D | software (`sw`) |
+| Android | new; tried on an emulator and one phone, see [docs/android.md](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/android.md) | Android's own Canvas (`android`) | |
 | Headless | any platform, no window | none: `sagui-headless` records commands | software pixels (`pixels`) |
 
 - Smallest Windows build: `default-features = false, features = ["winit", "gdi", "locale-en"]`.
@@ -93,6 +94,9 @@ fn increments() {
 | [Reactivity matrix](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/reactivity.md) | binding API reference and invalidation contracts |
 | [Headless testing](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/headless-testing.md) | deterministic windowless UI tests with `TestHarness` + `VirtualClock` |
 | [WebAssembly](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/wasm.md) | build and run sagui in the browser |
+| [Android](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/android.md) | build and run sagui on a phone |
+| [Views for phones](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/phone.md) | pages, sheets, a bottom bar and gestures |
+| [System services](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/system.md) | links, sharing, files, permissions and notifications on each platform |
 | [Accessibility](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/accessibility.md) | UIA/screen-reader integration — what works, what doesn't yet |
 | [Localization](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/localization.md) | live locale switching, custom catalogs, formatting rules |
 | [Benchmarks](https://github.com/Levyks/sagui/blob/main/docs/benchmarks.md) | full tables + measurement methodology |

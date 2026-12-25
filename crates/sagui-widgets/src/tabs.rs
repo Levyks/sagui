@@ -677,6 +677,16 @@ impl TabControlWidget {
 }
 
 impl Widget for TabControlWidget {
+    // Where every tab fits, a finger that goes along the strip can only mean to move
+    // one. Tabs that run on, or down the side of a page that scrolls, are held first.
+    fn claims_touch_drag(&self, pos: Point, dx: f64, dy: f64, _bounds: Rect) -> bool {
+        self.reorder.is_some()
+            && !self.vertical()
+            && self.more.is_none()
+            && dx.abs() > dy.abs()
+            && TabReorder::draggable_at(self, pos).is_some()
+    }
+
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
     }

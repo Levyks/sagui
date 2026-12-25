@@ -771,6 +771,10 @@ impl Widget for NumericWidget {
         (!self.editor.read_only).then(|| self.editor.caret_rect(bounds))
     }
 
+    fn touch_info(&self, bounds: Rect) -> sagui_core::tree::TouchInfo {
+        sagui_core::tree::TouchInfo::selection(self.editor.selection_ends(bounds))
+    }
+
     fn text_input_state(&self) -> Option<TextInputState<'_>> {
         self.editor.input_state()
     }

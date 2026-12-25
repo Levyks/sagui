@@ -88,11 +88,17 @@ mod page_share;
 mod portal;
 mod recovery;
 mod secondary;
+#[cfg(not(target_arch = "wasm32"))]
+mod system;
 #[cfg(target_arch = "wasm32")]
 mod text_agent;
 mod today;
 #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
 pub mod tray;
+#[cfg(target_arch = "wasm32")]
+mod web_clipboard;
+#[cfg(target_arch = "wasm32")]
+mod web_system;
 #[cfg(windows)]
 mod win32;
 #[cfg(x11)]
@@ -168,6 +174,55 @@ impl From<accesskit_winit::Event> for TrayUserEvent {
     fn from(event: accesskit_winit::Event) -> Self {
         Self::AccessKit(event)
     }
+}
+
+// What `sagui::system` calls before a service, so that only the code of the
+// services an application calls is linked into it. A program that uses
+// `sagui_core::system` without `sagui` calls these itself.
+
+thread_local! {
+    /// What the services need, until the first of them is called. Never dropped if none
+    /// is, which saves every other application the code to do so when a thread ends.
+    static SYSTEM: std::cell::Cell<Option<std::mem::ManuallyDrop<UiDispatcher>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Makes the services answer at all, and `open_url` work. The others here do it too.
+#[doc(hidden)]
+pub fn link_system() {
+    if let Some(dispatcher) = SYSTEM.take().map(std::mem::ManuallyDrop::into_inner) {
+        #[cfg(not(target_arch = "wasm32"))]
+        system::install(dispatcher);
+        #[cfg(target_arch = "wasm32")]
+        web_system::install(dispatcher);
+    }
+}
+
+/// Makes `pick_files` and `save_file` work.
+#[doc(hidden)]
+pub fn link_files() {
+    link_system();
+    #[cfg(not(target_arch = "wasm32"))]
+    system::link_files();
+    #[cfg(target_arch = "wasm32")]
+    web_system::link_files();
+}
+
+/// Makes `share` work, where there is a share sheet: in a browser.
+#[doc(hidden)]
+pub fn link_share() {
+    link_system();
+    #[cfg(target_arch = "wasm32")]
+    web_system::link_share();
+}
+
+/// Makes notifications and their permission work, where there are any: in a
+/// browser.
+#[doc(hidden)]
+pub fn link_notifications() {
+    link_system();
+    #[cfg(target_arch = "wasm32")]
+    web_system::link_notifications();
 }
 
 /// `PlatformHost` backed by `winit` (Windows, macOS, Linux X11/Wayland, and WebAssembly).
@@ -456,6 +511,11 @@ impl WinitAppHandler {
             })
         };
         tree.set_dispatcher(dispatcher.clone());
+        // Before the root is built, so that views can use the system.
+        SYSTEM.set(Some(std::mem::ManuallyDrop::new(dispatcher.clone())));
+        if let Some(prepare) = config.prepare_tree {
+            prepare(&mut tree);
+        }
         tree.set_reduced_motion(
             config
                 .reduced_motion
@@ -473,6 +533,15 @@ impl WinitAppHandler {
         #[cfg(not(target_arch = "wasm32"))]
         if let Ok(clip) = arboard::Clipboard::new() {
             tree.set_clipboard(OsClipboard(clip));
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let proxy = proxy.clone();
+            tree.set_clipboard(web_clipboard::WebClipboard {
+                wake: Rc::new(move || {
+                    let _ = proxy.send_event(TrayUserEvent::ReactiveWake);
+                }),
+            });
         }
 
         WinitAppHandler {
@@ -1308,6 +1377,8 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             self.proxy.clone(),
         );
         window.set_ime_allowed(true);
+        #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
+        system::set_parent(&window);
         #[cfg(windows)]
         {
             if !self.decorations {
@@ -1554,6 +1625,16 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             if self.reduced_motion.is_none() {
                 self.tree
                     .set_reduced_motion(motion::system_reduced_motion());
+            }
+            // A file dialog belongs to the window the user works in. A menu from the
+            // tray is gone by the time one opens.
+            #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
+            {
+                let secondary = self.secondary_windows.iter().map(|w| &w.window);
+                let mut windows = self.window.iter().chain(secondary);
+                if let Some(window) = windows.find(|w| w.id() == window_id) {
+                    system::set_parent(window);
+                }
             }
         }
         if let WindowEvent::ModifiersChanged(mods) = &event {
@@ -2071,6 +2152,18 @@ impl WinitAppHandler {
         };
         for event in agent.take() {
             self.tree.dispatch_event(&event);
+        }
+        if web_clipboard::take_read(self.tree.focused()) {
+            let (key, modifiers) = (Key::Char('v'), Modifiers::CTRL);
+            self.tree.dispatch_event(&Event::KeyDown { key, modifiers });
+            self.tree.dispatch_event(&Event::KeyUp { key, modifiers });
+            web_clipboard::drop_given();
+        }
+        // A menu that opened over a field leaves it the one to paste into.
+        if self.tree.ime_cursor_area().is_some() {
+            web_clipboard::set_field(self.tree.focused());
+        } else if !self.tree.has_open_popups() {
+            web_clipboard::set_field(None);
         }
         agent.sync(&mut self.tree);
         if self.tree.needs_redraw()

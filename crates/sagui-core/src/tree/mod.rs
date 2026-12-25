@@ -3,6 +3,7 @@
 #[cfg(feature = "a11y")]
 mod a11y;
 mod drag;
+mod finger;
 mod input;
 mod layout;
 mod native;
@@ -12,6 +13,9 @@ mod press;
 mod tooltip;
 pub(crate) use drag::DragProps;
 pub use drag::DragSource;
+#[doc(hidden)]
+pub use finger::CapturedPan;
+pub use finger::{Haptic, OnBack, Overscroll, TouchInfo};
 pub use native::{
     NativeContent, NativeCover, NativeEvents, NativeFocus, NativeHole, NativePlacement, NativeSlot,
     NativeStatus, NativeView, native_view,
@@ -113,6 +117,10 @@ pub enum PendingAction {
     KeepPointer,
     /// [`Cx::announce`].
     Announce(String),
+    /// [`Cx::haptic`].
+    Haptic(Haptic),
+    /// [`Cx::capture_pan`].
+    CapturePan(&'static CapturedPan),
 }
 
 /// Context passed into widget `event` and user event callbacks.
@@ -251,6 +259,12 @@ impl<'a> Cx<'a> {
 
     pub fn clipboard_set(&mut self, text: &str) {
         self.clipboard.set_text(text);
+    }
+
+    /// See [`Clipboard::paste_text`].
+    #[doc(hidden)]
+    pub fn clipboard_paste(&mut self) -> Option<String> {
+        self.clipboard.paste_text()
     }
 
     /// See [`Clipboard::as_any`].
@@ -905,6 +919,11 @@ pub trait Widget: 'static {
         None
     }
 
+    /// What a finger can do in this widget besides pressing and panning.
+    fn touch_info(&self, _bounds: Rect) -> TouchInfo {
+        TouchInfo::default()
+    }
+
     /// Advances any widget-local animations to `now`.
     /// Returns `(visual_changed, still_active)`.
     fn tick(&mut self, _now: web_time::Duration) -> (bool, bool) {
@@ -1010,6 +1029,10 @@ struct Node {
     scopes: Vec<ReactiveScope>,
 }
 
+/// The size of text the user wants, and how to get it: only a host that asks for it
+/// links that.
+type ScaleText = (fn(Theme, f32) -> Theme, f32);
+
 /// [`UiTree::mark_layout_dirty`], as handed over by what needs it.
 type Relayout = fn(&mut UiTree, NodeId);
 
@@ -1076,6 +1099,7 @@ pub struct UiTree {
     dnd: Option<&'static drag::Driver>,
     files: Option<Box<drag::Files>>,
     drop_ink: Option<Rect>,
+    finger: finger::Finger,
     /// What screen readers were last told to say, and how many times they were told.
     #[cfg(feature = "a11y")]
     announcement: Option<(u32, String)>,
@@ -1105,6 +1129,8 @@ pub struct UiTree {
     /// What `theme_source` is made from: see `compose_theme`.
     theme_base: ThemeSource,
     theme_mode: Option<ReactiveProp<ThemeMode>>,
+    /// How large the user wants text, see `set_text_scale`.
+    text_scale: Option<ScaleText>,
     /// What `theme_source` last gave.
     source_theme: Theme,
     /// The system's appearance, `None` where the host was not told, and the
@@ -1161,6 +1187,7 @@ impl UiTree {
         tree.today = self.today.clone();
         tree.system_dark = self.system_dark;
         tree.system_scope = self.system_scope.clone();
+        self.finger.share(&mut tree.finger);
         tree
     }
 
@@ -1277,6 +1304,7 @@ impl UiTree {
             dnd: None,
             files: None,
             drop_ink: None,
+            finger: Default::default(),
             #[cfg(feature = "a11y")]
             announcement: None,
             focused: None,
@@ -1295,6 +1323,7 @@ impl UiTree {
             theme_source: None,
             theme_base: ThemeSource::Fixed(Theme::sagui()),
             theme_mode: None,
+            text_scale: None,
             source_theme: Theme::sagui(),
             system_dark,
             system_scope: Some(std::rc::Rc::new(system_scope)),
@@ -1397,21 +1426,35 @@ impl UiTree {
         }
     }
 
+    /// The size of text the user chose in the system, 1 being the usual one. The theme
+    /// follows it; a size given to a single view does not.
+    pub fn set_text_scale(&mut self, scale: f32) {
+        if self.text_scale.map_or(1.0, |(_, scale)| scale) != scale {
+            self.text_scale = Some((Theme::scale_text, scale));
+            self.compose_theme();
+        }
+    }
+
     fn compose_theme(&mut self) {
         let (base, mode, system) = (
             self.theme_base.clone(),
             self.theme_mode.clone(),
             self.system_dark,
         );
+        let scale = self.text_scale;
         let compose = move || {
             let chosen = mode.as_ref().map(ReactiveProp::eval);
-            match &base {
+            let theme = match &base {
                 // A live theme owns itself unless a mode was given as well.
                 ThemeSource::Live(source) => match chosen {
                     None => source.eval(),
                     Some(chosen) => ThemeSource::Fixed(source.eval()).resolve(chosen, system.get()),
                 },
                 other => other.resolve(chosen.unwrap_or_default(), system.get()),
+            };
+            match scale {
+                Some((scale_text, factor)) => scale_text(theme, factor),
+                None => theme,
             }
         };
         self.apply_theme_source(ReactiveProp::Dynamic(std::rc::Rc::new(compose)));
@@ -2439,6 +2482,7 @@ impl UiTree {
             relayout(self, id);
         }
         let mut any_active = self.gesture_tick(now);
+        any_active |= self.tick_overscroll(now);
         while let Some(id) = ids.pop() {
             let (changed, active) = {
                 let Some(node) = self.nodes.get_mut(id) else {

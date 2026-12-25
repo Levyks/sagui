@@ -275,6 +275,21 @@ pub trait ViewExt: View + Sized {
         }
     }
 
+    /// While this view is shown and `active` is true, the user's Back gesture runs `run`
+    /// instead of leaving the application. The innermost view comes first. Open popups
+    /// and dialogs, and the pages of a `page_stack`, handle it by themselves.
+    fn on_back(
+        self,
+        active: impl IntoReactive<bool>,
+        run: impl Fn() + 'static,
+    ) -> super::OnBack<Self> {
+        super::OnBack {
+            view: self,
+            active: active.into_reactive(),
+            run: std::rc::Rc::new(run),
+        }
+    }
+
     /// Reactively or statically controls whether this node's children are clipped to
     /// its bounds during painting and hit-testing (MewUI: `Panel.ClipToBounds` /
     /// `Border.ClipToBounds`, both default false). Widget-level semantic clips

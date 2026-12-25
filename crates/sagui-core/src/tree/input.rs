@@ -131,6 +131,7 @@ impl UiTree {
     pub fn dispatch_event(&mut self, event: &Event) {
         self.prepare_dispatch();
         self.event_used = false;
+        self.before_event(event);
         self.pointer_rested =
             matches!(*event, Event::PointerMove { pos, .. } if pos == self.pointer);
         if let Event::PointerMove { pos, .. }
@@ -314,7 +315,9 @@ impl UiTree {
                     self.bubble_event(target, event);
                 }
             }
-            Event::PointerWheel { pos, .. } | Event::PointerPan { pos, .. } => {
+            Event::PointerWheel { pos, .. }
+            | Event::PointerPan { pos, .. }
+            | Event::Pinch { pos, .. } => {
                 if let Some(target) = self.passive_hit(pos) {
                     self.event_used = self.bubble_event(target, event) == Propagation::Stop;
                 }
@@ -348,7 +351,10 @@ impl UiTree {
             | Event::Drop(_)
             | Event::DragEnd { .. }
             | Event::DragScroll { .. }
-            | Event::LongPress { .. } => {}
+            | Event::LongPress { .. }
+            | Event::PanEnd { .. }
+            | Event::MoveSelection { .. }
+            | Event::TextTools { .. } => {}
             Event::DragLeave => {
                 if let Some(driver) = self.dnd {
                     (driver.end_files)(self);
@@ -514,6 +520,11 @@ impl UiTree {
             delta_x,
             delta_y,
         };
+        if let Some((owner, pan)) = self.finger.pan_owner
+            && self.nodes.contains_key(owner)
+        {
+            return (pan.moved)(self, owner, &event);
+        }
         // Virtualized or dynamic content may have been replaced since the pan began.
         let target = Some(target)
             .filter(|&id| self.can_interact(id))
@@ -739,6 +750,8 @@ impl UiTree {
                 PendingAction::AllowDrop(effect) => self.drop_allowed = Some(effect),
                 PendingAction::KeepPointer => self.keep_pointer = true,
                 PendingAction::Announce(text) => self.announce(text),
+                PendingAction::Haptic(haptic) => self.finger.haptic = Some(haptic),
+                PendingAction::CapturePan(end) => self.finger.pan_owner = Some((id, end)),
                 popup => popups.push(popup),
             }
         }
@@ -762,6 +775,7 @@ impl UiTree {
 
         for id in path {
             if self.can_interact(id) && self.dispatch_direct(id, event) == Propagation::Stop {
+                self.finger.taken_by = Some(id);
                 return Propagation::Stop;
             }
         }

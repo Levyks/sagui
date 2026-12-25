@@ -410,7 +410,10 @@ impl DateWidget {
             content: panel,
             width: Box::new(move |theme, max| Geometry::new(theme, max, months).width()),
         };
-        cx.popup(surface).focus(PopupFocus::MoveInside).open();
+        cx.popup(surface)
+            .focus(PopupFocus::MoveInside)
+            .sheet_on_phone()
+            .open();
     }
 
     fn has_clear(&self) -> bool {
@@ -556,6 +559,10 @@ impl Widget for DateWidget {
 
     fn ime_cursor_area(&self, bounds: Rect) -> Option<Rect> {
         (!self.editor.read_only).then(|| self.editor.caret_rect(bounds))
+    }
+
+    fn touch_info(&self, bounds: Rect) -> sagui_core::tree::TouchInfo {
+        sagui_core::tree::TouchInfo::selection(self.editor.selection_ends(bounds))
     }
 
     fn text_input_state(&self) -> Option<TextInputState<'_>> {

@@ -38,6 +38,8 @@ async function chrome({deviceScaleFactor, width, height, preload, touch}) {
     return {
         name: 'chrome ' + browser.version(), errors, page,
         goto: url => page.goto(url),
+        // Permissions the user would be asked for, such as `clipboard-read`.
+        allow: permissions => page.context().grantPermissions(permissions),
         eval: expression => page.evaluate(expression),
         click: (x, y) => page.mouse.click(x, y),
         middleClick: (x, y) => page.mouse.click(x, y, {button: 'middle'}),

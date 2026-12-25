@@ -7,6 +7,7 @@
 use crate::edit_command::{EditCommand, Motion, command_for};
 use crate::mask::Mask;
 use crate::menu::{MenuItem, localized_popup_menu};
+use crate::text_area::TextAreaWidget;
 use crate::text_boundary::{self as boundary, char_to_byte};
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, ImeEvent, MouseButton, Propagation};
@@ -25,6 +26,44 @@ use std::time::Duration;
 use unicode_segmentation::UnicodeSegmentation;
 
 const MAX_UNDO: usize = 200;
+
+/// What a finger does in text.
+pub(crate) struct Fingers {
+    open: fn(&TextBuffer, &mut Cx<'_>, Rect, EditPolicy),
+    hold: fn(&mut TextBuffer, usize, usize, bool),
+    move_end: fn(&mut TextBuffer, bool, usize),
+    on_line: fn(&mut SingleLineEditor, &mut Cx<'_>, &Event, Rect) -> Propagation,
+    line_ends: fn(&SingleLineEditor, Rect) -> Option<[Option<Rect>; 2]>,
+    pub on_area: fn(&mut TextAreaWidget, &mut Cx<'_>, &Event, Rect) -> Propagation,
+    pub area_ends: fn(&TextAreaWidget, Rect) -> [Option<Rect>; 2],
+}
+
+pub(crate) fn fingers() -> Option<&'static Fingers> {
+    TOOLS.get()
+}
+
+static FINGERS: Fingers = Fingers {
+    open: TextBuffer::open_tools_now,
+    hold: TextBuffer::hold_now,
+    move_end: TextBuffer::move_end_now,
+    on_line: SingleLineEditor::finger_event,
+    line_ends: SingleLineEditor::selection_ends_now,
+    on_area: TextAreaWidget::finger_event,
+    area_ends: TextAreaWidget::selection_ends,
+};
+
+thread_local! {
+    static TOOLS: Cell<Option<&'static Fingers>> = const { Cell::new(None) };
+}
+
+/// Lets a finger select text, with a bar for Cut, Copy and Paste. For what starts
+/// an application on a touch screen, next to
+/// [`UiTree::use_touch_screen`](sagui_core::tree::UiTree::use_touch_screen). Other
+/// programs do not link it.
+pub fn use_text_tools() {
+    TOOLS.set(Some(&FINGERS));
+}
+
 /// How often a drag held outside the text scrolls it further.
 const DRAG_SCROLL_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -881,7 +920,7 @@ impl TextBuffer {
                 if !policy.editable {
                     return Outcome::Handled;
                 }
-                let text = policy.filter(&cx.clipboard_get().unwrap_or_default());
+                let text = policy.filter(&cx.clipboard_paste().unwrap_or_default());
                 if text.is_empty() {
                     return Outcome::Handled;
                 }
@@ -1039,6 +1078,109 @@ impl TextBuffer {
         self.drag.is_some()
     }
 
+    /// A finger rests on char `over`: selects the word there, or the nearest one when it
+    /// is on a space or past the end.
+    pub fn hold(&mut self, idx: usize, over: usize, concealed: bool) {
+        if let Some(fingers) = TOOLS.get() {
+            (fingers.hold)(self, idx, over, concealed);
+        }
+    }
+
+    fn hold_now(&mut self, idx: usize, over: usize, concealed: bool) {
+        let chars: Vec<char> = self.cached_text.chars().collect();
+        let is_word = |i: usize| chars.get(i).is_some_and(|c| !c.is_whitespace());
+        let near = [Some(over), over.checked_sub(1), Some(over + 1)];
+        let over = near
+            .into_iter()
+            .flatten()
+            .find(|&i| is_word(i))
+            .unwrap_or(over);
+        self.pointer_down(idx, over, 2, false, concealed);
+        // A double click takes the space after the word as well, a finger does not.
+        let (start, mut end) = self.selection_or_caret();
+        while !concealed && end > start + 1 && !is_word(end - 1) {
+            end -= 1;
+        }
+        if let Some(drag) = &mut self.drag {
+            drag.origin = (start, end);
+        }
+        self.select(start, end);
+    }
+
+    /// A finger moved the handle at the start or `end` of the selection to `idx`. The
+    /// ends do not cross. With nothing selected the caret goes there.
+    pub fn move_end(&mut self, end: bool, idx: usize) {
+        if let Some(fingers) = TOOLS.get() {
+            (fingers.move_end)(self, end, idx);
+        }
+    }
+
+    fn move_end_now(&mut self, end: bool, idx: usize) {
+        if self.preedit.is_some() {
+            return;
+        }
+        let idx = boundary::snap_to_grapheme(&self.cached_text, idx);
+        match (self.selection_chars(), end) {
+            (None, _) => self.select(idx, idx),
+            (Some((start, _)), true) => {
+                let least = boundary::next_grapheme(&self.cached_text, start);
+                self.select(start, idx.max(least));
+            }
+            (Some((_, last)), false) => {
+                let most = boundary::prev_grapheme(&self.cached_text, last);
+                self.select(last, idx.min(most));
+            }
+        }
+    }
+
+    /// The bar over text selected with a finger.
+    pub fn open_tools(&self, cx: &mut Cx<'_>, area: Rect, policy: EditPolicy) {
+        if let Some(fingers) = TOOLS.get() {
+            (fingers.open)(self, cx, area, policy);
+        }
+    }
+
+    fn open_tools_now(&self, cx: &mut Cx<'_>, area: Rect, policy: EditPolicy) {
+        let mut tools: Vec<crate::text_tools::Tool> = Vec::new();
+        if let Some(selected) = self.selected_text().filter(|_| !policy.concealed) {
+            if policy.editable {
+                let (text, menu) = (selected.clone(), self.menu.clone());
+                tools.push((
+                    Message::Cut,
+                    Box::new(move |cx| {
+                        cx.clipboard_set(&text);
+                        menu.push(MenuEdit::DeleteSelection);
+                    }),
+                ));
+            }
+            tools.push((
+                Message::Copy,
+                Box::new(move |cx| cx.clipboard_set(&selected)),
+            ));
+        }
+        if policy.editable {
+            let menu = self.menu.clone();
+            tools.push((
+                Message::Paste,
+                Box::new(move |cx| {
+                    let text = policy.filter(&cx.clipboard_paste().unwrap_or_default());
+                    if !text.is_empty() {
+                        menu.push(MenuEdit::Paste(text));
+                    }
+                }),
+            ));
+        }
+        let all = (0, self.char_len());
+        if all.1 > 0 && self.selection_or_caret() != all {
+            let menu = self.menu.clone();
+            tools.push((
+                Message::SelectAll,
+                Box::new(move |_| menu.push(MenuEdit::SelectAll)),
+            ));
+        }
+        crate::text_tools::open(cx, area, tools);
+    }
+
     pub fn end_drag(&mut self) {
         self.drag = None;
     }
@@ -1078,7 +1220,7 @@ impl TextBuffer {
         let copy = Box::new(move |cx: &mut Cx<'_>| cx.clipboard_set(&selected));
         let menu = self.menu.clone();
         let paste = Box::new(move |cx: &mut Cx<'_>| {
-            let text = policy.filter(&cx.clipboard_get().unwrap_or_default());
+            let text = policy.filter(&cx.clipboard_paste().unwrap_or_default());
             if !text.is_empty() {
                 menu.push(MenuEdit::Paste(text));
             }
@@ -1325,8 +1467,46 @@ impl SingleLineEditor {
         (nearest, over)
     }
 
+    fn finger_event(&mut self, cx: &mut Cx<'_>, event: &Event, bounds: Rect) -> Propagation {
+        let policy = self.policy();
+        match *event {
+            Event::LongPress { pos } => {
+                let (idx, over) = self.hit(pos.x, bounds);
+                self.buf.hold(idx, over, policy.concealed);
+            }
+            Event::MoveSelection { end, pos } => {
+                self.buf.move_end(end, self.hit(pos.x, bounds).0);
+                self.reveal_caret(bounds);
+            }
+            Event::TextTools { area } => self.buf.open_tools(cx, area, policy),
+            _ => return Propagation::Continue,
+        }
+        cx.request_paint();
+        Propagation::Stop
+    }
+
+    /// For `Widget::touch_info`.
+    pub fn selection_ends(&self, bounds: Rect) -> Option<[Option<Rect>; 2]> {
+        TOOLS
+            .get()
+            .and_then(|fingers| (fingers.line_ends)(self, bounds))
+    }
+
+    fn selection_ends_now(&self, bounds: Rect) -> Option<[Option<Rect>; 2]> {
+        let (x0, x1) = self.view(bounds);
+        let (start, end) = self.buf.selection_or_caret();
+        Some([start, end].map(|idx| {
+            let caret = self.caret_at(idx, bounds);
+            (caret.x0 >= x0 - 2.0 && caret.x0 <= x1 + 2.0).then_some(caret)
+        }))
+    }
+
     pub fn caret_rect(&self, bounds: Rect) -> Rect {
-        let x = self.view(bounds).0 - self.scroll_x + self.x_of(self.buf.caret);
+        self.caret_at(self.buf.caret, bounds)
+    }
+
+    fn caret_at(&self, idx: usize, bounds: Rect) -> Rect {
+        let x = self.view(bounds).0 - self.scroll_x + self.x_of(idx);
         let y = bounds.y0 + (bounds.height() - self.line_height) * 0.5;
         Rect::new(x, y + 1.0, x + 1.5, y + self.line_height - 1.0)
     }
@@ -1522,6 +1702,11 @@ impl SingleLineEditor {
                     .pointer_down(idx, over, *click_count, shift, policy.concealed);
                 cx.request_paint();
                 Propagation::Stop
+            }
+            Event::LongPress { .. } | Event::MoveSelection { .. } | Event::TextTools { .. } => {
+                TOOLS.get().map_or(Propagation::Continue, |fingers| {
+                    (fingers.on_line)(self, cx, event, bounds)
+                })
             }
             Event::PointerMove { pos, .. } if self.buf.is_dragging() => {
                 let before = (self.buf.caret, self.buf.anchor, self.scroll_x);

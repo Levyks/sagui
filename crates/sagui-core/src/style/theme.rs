@@ -238,6 +238,10 @@ pub struct FloatingTokens {
     pub row_height: f32,
     /// Corner radius of the fill under a menu row.
     pub row_radius: f32,
+    /// In a narrow window with controls of a size for touch, dialogs and the lists of
+    /// selects and pickers open from the bottom edge. Turn it off with
+    /// `.configure(|t| t.floating.sheets = false)`.
+    pub sheets: bool,
 }
 
 /// Sizes of [`slider`] and [`range_slider`].
@@ -525,6 +529,7 @@ impl Theme {
                 padding: 4.0,
                 row_height: 28.0,
                 row_radius: check_radius,
+                sheets: true,
             },
             slider: SliderTokens {
                 thumb: 16.0,
@@ -660,6 +665,38 @@ impl Theme {
         self.input.padding_y = padding_y;
         self.row.height = height;
         self.floating.row_height = menu_row;
+        self
+    }
+
+    /// Text `factor` times as large, with the controls and rows around it grown by as
+    /// much as a line of text did. For the text size a user chose in the system.
+    pub fn scale_text(mut self, factor: f32) -> Self {
+        if factor == 1.0 {
+            return self;
+        }
+        let room = self.typography.body.line_height * (factor - 1.0);
+        let t = &mut self.typography;
+        for style in [
+            &mut t.title,
+            &mut t.heading,
+            &mut t.body,
+            &mut t.label,
+            &mut t.caption,
+            &mut t.code,
+        ] {
+            style.size *= factor;
+            style.line_height *= factor;
+        }
+        for height in [
+            &mut self.metrics.control_height,
+            &mut self.metrics.row_height,
+            &mut self.button.height,
+            &mut self.input.height,
+            &mut self.row.height,
+            &mut self.floating.row_height,
+        ] {
+            *height += room;
+        }
         self
     }
 

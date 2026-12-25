@@ -57,7 +57,7 @@ pub use sagui_widgets as widgets;
 #[cfg(feature = "icons")]
 pub use sagui_icons as icons;
 
-#[cfg(feature = "winit")]
+#[cfg(all(feature = "winit", not(target_os = "android")))]
 pub use sagui_winit as winit;
 
 #[cfg(feature = "wgpu")]
@@ -77,10 +77,104 @@ pub use sagui_headless as headless;
 
 pub use sagui_core::app::App;
 pub use sagui_core::localization;
+/// Links, sharing, files, permissions and notifications, from
+/// [`sagui_core::system`]. See `docs/system.md`.
+pub mod system {
+    pub use sagui_core::system::*;
+
+    // Each function says which code it needs before it asks, so that an
+    // application carries the code of the services it calls and no other.
+    fn link_files() {
+        #[cfg(all(feature = "winit", not(target_os = "android")))]
+        sagui_winit::link_files();
+    }
+
+    fn link_share() {
+        #[cfg(all(feature = "winit", not(target_os = "android")))]
+        sagui_winit::link_share();
+    }
+
+    fn link_notifications() {
+        #[cfg(all(feature = "winit", not(target_os = "android")))]
+        sagui_winit::link_notifications();
+    }
+
+    fn link_system() {
+        #[cfg(all(feature = "winit", not(target_os = "android")))]
+        sagui_winit::link_system();
+    }
+
+    /// [`sagui_core::system::open_url`].
+    pub fn open_url(url: &str) -> Result<(), SystemError> {
+        link_system();
+        sagui_core::system::open_url(url)
+    }
+
+    /// [`sagui_core::system::on_notification`].
+    pub fn on_notification(tapped: impl FnMut(u32) + 'static) -> Result<(), SystemError> {
+        link_notifications();
+        sagui_core::system::on_notification(tapped)
+    }
+
+    /// [`sagui_core::system::share`].
+    pub fn share(share: Share) -> Result<(), SystemError> {
+        link_share();
+        sagui_core::system::share(share)
+    }
+
+    /// [`sagui_core::system::permission`].
+    pub fn permission(permission: Permission) -> PermissionState {
+        link_notifications();
+        sagui_core::system::permission(permission)
+    }
+
+    /// [`sagui_core::system::request_permission`].
+    pub fn request_permission(
+        permission: Permission,
+        done: impl FnOnce(PermissionState) + 'static,
+    ) -> Result<(), SystemError> {
+        link_notifications();
+        sagui_core::system::request_permission(permission, done)
+    }
+
+    /// [`sagui_core::system::notify`].
+    pub fn notify(notification: Notification) -> Result<(), SystemError> {
+        link_notifications();
+        sagui_core::system::notify(notification)
+    }
+
+    /// [`sagui_core::system::cancel_notification`].
+    pub fn cancel_notification(id: u32) -> Result<(), SystemError> {
+        link_notifications();
+        sagui_core::system::cancel_notification(id)
+    }
+
+    /// [`sagui_core::system::pick_files`].
+    pub fn pick_files(
+        picker: FilePicker,
+        done: impl FnOnce(Vec<PickedFile>) + 'static,
+    ) -> Result<(), SystemError> {
+        link_files();
+        sagui_core::system::pick_files(picker, done)
+    }
+
+    /// [`sagui_core::system::save_file`].
+    pub fn save_file(
+        name: &str,
+        mime: &str,
+        bytes: impl Into<Vec<u8>>,
+        done: impl FnOnce(Result<(), SystemError>) + 'static,
+    ) -> Result<(), SystemError> {
+        link_files();
+        sagui_core::system::save_file(name, mime, bytes, done)
+    }
+}
 pub use sagui_widgets::search;
+#[doc(hidden)]
+pub use sagui_widgets::use_text_tools;
 
 /// Convenience extension on `App` to run with the default enabled `PlatformHost`.
-#[cfg(feature = "winit")]
+#[cfg(all(feature = "winit", not(target_os = "android")))]
 pub trait AppRunExt {
     fn run<V: sagui_core::tree::View + 'static>(self, build_root: impl FnOnce() -> V + 'static);
     fn run_with_backend<V: sagui_core::tree::View + 'static>(
@@ -89,12 +183,27 @@ pub trait AppRunExt {
         build_root: impl FnOnce() -> V + 'static,
     );
     fn run_windowless(self);
+    /// Adds what a finger needs on a touch screen: handles and a bar with Cut, Copy and
+    /// Paste for text, and context menus by holding. In the browser and on Android every
+    /// application has it. On the desktop it is asked for, since most screens there have
+    /// no touch and the code would only make the program larger. Taps, scrolling and
+    /// dragging with a finger work without it.
+    fn touch_screen(self) -> Self;
 }
 
-#[cfg(feature = "winit")]
+#[cfg(all(feature = "winit", not(target_os = "android")))]
 impl AppRunExt for App {
     fn run<V: sagui_core::tree::View + 'static>(self, build_root: impl FnOnce() -> V + 'static) {
-        self.run_with(sagui_winit::WinitPlatformHost::new(), build_root);
+        #[cfg(target_arch = "wasm32")]
+        let this = self.touch_screen();
+        #[cfg(not(target_arch = "wasm32"))]
+        let this = self;
+        this.run_with(sagui_winit::WinitPlatformHost::new(), build_root);
+    }
+
+    fn touch_screen(self) -> Self {
+        sagui_widgets::use_text_tools();
+        self.prepare_tree(sagui_core::tree::UiTree::use_touch_screen)
     }
 
     fn run_with_backend<V: sagui_core::tree::View + 'static>(
@@ -102,7 +211,11 @@ impl AppRunExt for App {
         backend: sagui_winit::RenderBackend,
         build_root: impl FnOnce() -> V + 'static,
     ) {
-        self.run_with(
+        #[cfg(target_arch = "wasm32")]
+        let this = self.touch_screen();
+        #[cfg(not(target_arch = "wasm32"))]
+        let this = self;
+        this.run_with(
             sagui_winit::WinitPlatformHost::with_backend(backend),
             build_root,
         );
@@ -110,6 +223,64 @@ impl AppRunExt for App {
 
     fn run_windowless(self) {
         self.run_windowless_with(sagui_winit::WinitPlatformHost::new());
+    }
+}
+
+/// Names the function that starts the application on Android, for a library that
+/// also builds for the desktop. Does nothing on other systems.
+///
+/// ```
+/// use sagui::prelude::*;
+///
+/// sagui::android_main!(run);
+///
+/// pub fn run() {
+///     # let run = |app: App| drop(app);
+///     # if false {
+///     run(App::new().title("Hello"));
+///     # }
+/// }
+/// ```
+#[macro_export]
+macro_rules! android_main {
+    ($start:path) => {
+        #[cfg(target_os = "android")]
+        #[unsafe(no_mangle)]
+        extern "C" fn sagui_android_main() {
+            $crate::__android_start(|| {
+                $start();
+            });
+        }
+    };
+}
+
+/// What [`android_main!`] calls.
+#[cfg(target_os = "android")]
+#[doc(hidden)]
+pub fn __android_start(run: fn()) {
+    #[cfg(feature = "android")]
+    sagui_android::start(run);
+    #[cfg(not(feature = "android"))]
+    run();
+}
+
+/// `App::run` on Android, where it hands the application to the view and returns.
+#[cfg(all(feature = "android", target_os = "android"))]
+pub trait AppRunExt {
+    fn run<V: sagui_core::tree::View + 'static>(self, build_root: impl FnOnce() -> V + 'static);
+    /// Every application has a touch screen here, so there is nothing to add.
+    fn touch_screen(self) -> Self;
+}
+
+#[cfg(all(feature = "android", target_os = "android"))]
+impl AppRunExt for App {
+    fn run<V: sagui_core::tree::View + 'static>(self, build_root: impl FnOnce() -> V + 'static) {
+        sagui_widgets::use_text_tools();
+        self.run_with(sagui_android::AndroidHost, build_root);
+    }
+
+    fn touch_screen(self) -> Self {
+        self
     }
 }
 
@@ -134,7 +305,10 @@ impl ClipboardFiles for sagui_core::tree::Cx<'_> {
         if let Some(done) = sagui_headless::set_files_on(clipboard, paths) {
             return done;
         }
-        #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+        #[cfg(all(
+            feature = "winit",
+            not(any(target_arch = "wasm32", target_os = "android"))
+        ))]
         if let Some(done) = sagui_winit::set_files_on(clipboard, paths) {
             return done;
         }
@@ -246,7 +420,7 @@ pub mod prelude {
     pub use sagui_widgets::{CheckBehavior, CheckSet, CheckState, Tree, TreeLoad, TreeRow, tree};
     pub use sagui_widgets::{Choice, OptionState, Select, select, select_of};
     pub use sagui_widgets::{CodeBox, IntoCode, code_box, syntax};
-    pub use sagui_widgets::{Dialog, dialog};
+    pub use sagui_widgets::{Dialog, bottom_sheet, dialog};
     pub use sagui_widgets::{DialogButtons, dialog_buttons};
     pub use sagui_widgets::{DropEdge, drop_edge, paint_drop_mark};
     pub use sagui_widgets::{DropZone, drop_zone};
@@ -259,8 +433,10 @@ pub mod prelude {
     pub use sagui_widgets::{IntoItemIcon, ItemIcon};
     pub use sagui_widgets::{IntoSource, Query, Remote, Reply, Sort, remote};
     pub use sagui_widgets::{List, list};
+    pub use sagui_widgets::{Pages, page_stack};
     pub use sagui_widgets::{ScrollHandle, scroll_handle};
     pub use sagui_widgets::{Skeleton, skeleton, skeleton_text};
+    pub use sagui_widgets::{SwipeAction, swipe_action, swipe_actions};
     pub use sagui_widgets::{TabDrag, TabLink, TabMove, tab_link};
     pub use sagui_widgets::{TextHandle, text_handle};
     pub use sagui_widgets::{ToastId, ToastPlacement, ToastRef, Toasts, toasts};
@@ -283,12 +459,17 @@ pub mod prelude {
         tab_item as tab, text_block as text, text_box as text_input, vstack as column,
     };
     pub use sagui_widgets::{layers as stack, spacer};
+    pub use sagui_widgets::{pull_to_refresh, zoomable};
 
     #[cfg(feature = "devtools")]
     pub use sagui_widgets::{DevToolsOverlay, dev_tools_overlay};
 
-    #[cfg(feature = "winit")]
+    #[cfg(any(
+        all(feature = "winit", not(target_os = "android")),
+        all(feature = "android", target_os = "android")
+    ))]
     pub use crate::AppRunExt as _;
+    pub use crate::system;
     pub use sagui_core::platform::BackendCallback;
     #[cfg(feature = "chrono")]
     pub use sagui_widgets::InvalidDateTime;
@@ -298,9 +479,13 @@ pub mod prelude {
     pub use sagui_widgets::{DateRangePicker, date_range_picker};
     pub use sagui_widgets::{DateValue, SimpleTime};
     pub use sagui_widgets::{TimeInput, time_input};
-    #[cfg(feature = "winit")]
+    #[cfg(all(feature = "winit", not(target_os = "android")))]
     pub use sagui_winit::RenderBackend;
-    #[cfg(all(feature = "winit", feature = "dialogs", not(target_arch = "wasm32")))]
+    #[cfg(all(
+        feature = "winit",
+        feature = "dialogs",
+        not(any(target_arch = "wasm32", target_os = "android"))
+    ))]
     pub use sagui_winit::dialogs::{FileDialog, MessageBox};
 }
 

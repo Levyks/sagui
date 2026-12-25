@@ -1588,6 +1588,9 @@ impl<I: Widget + ?Sized> Widget for InputControl<I> {
     fn text_input_kind(&self) -> TextInputKind {
         self.inner.text_input_kind()
     }
+    fn touch_info(&self, b: Rect) -> sagui_core::tree::TouchInfo {
+        self.inner.touch_info(self.editor_rect(b))
+    }
     fn text_input_state(&self) -> Option<TextInputState<'_>> {
         self.inner.text_input_state()
     }
