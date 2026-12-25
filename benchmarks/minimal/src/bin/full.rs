@@ -100,7 +100,17 @@ fn main() {
                     |theme: Theme| theme.light(),
                     button_group((button("a"), button("b"))),
                 ),
-                zoomable(button("a").on_click(|| drop(system::open_url("https://example.com")))),
+                vstack((
+                    zoomable(
+                        button("a").on_click(|| drop(system::open_url("https://example.com"))),
+                    ),
+                    button("b").on_click(|| {
+                        let _ = system::share(system::Share::text("a"));
+                        let _ = system::notify(system::Notification::new(1, "a"));
+                        let _ = system::open_path("a.txt");
+                        let _ = system::reveal_path("a.txt");
+                    }),
+                )),
             )),
         ))
     });

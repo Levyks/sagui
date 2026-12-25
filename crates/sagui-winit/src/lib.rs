@@ -46,6 +46,8 @@ fn chosen_chain(backend: RenderBackend, _: Option<&str>) -> Vec<RenderBackend> {
 
 #[cfg(test)]
 mod chain_tests;
+#[cfg(x11)]
+mod dbus;
 /// The renderer crates of this build, each from its own feature or from `native`.
 mod renderers {
     #[cfg(all(has_canvas, feature = "canvas"))]
@@ -72,6 +74,7 @@ pub mod dialogs;
 mod files;
 #[cfg(all(test, windows, has_sw))]
 mod hidden_windows;
+mod identity;
 mod input;
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
@@ -212,21 +215,50 @@ pub fn link_files() {
     web_system::link_files();
 }
 
-/// Makes `share` work, where there is a share sheet: in a browser.
+/// Makes `share` work, where there is a share sheet: in a browser and on
+/// Windows.
 #[doc(hidden)]
 pub fn link_share() {
     link_system();
+    #[cfg(not(target_arch = "wasm32"))]
+    system::link_share();
     #[cfg(target_arch = "wasm32")]
     web_system::link_share();
 }
 
 /// Makes notifications and their permission work, where there are any: in a
-/// browser.
+/// browser, on Windows and on Linux.
 #[doc(hidden)]
 pub fn link_notifications() {
     link_system();
+    #[cfg(not(target_arch = "wasm32"))]
+    system::link_notifications();
     #[cfg(target_arch = "wasm32")]
     web_system::link_notifications();
+}
+
+/// Makes `pick_folder` work, on a desktop.
+#[doc(hidden)]
+pub fn link_folder() {
+    link_system();
+    #[cfg(not(target_arch = "wasm32"))]
+    system::link_folder();
+}
+
+/// Makes `open_path` work, on a desktop.
+#[doc(hidden)]
+pub fn link_open_path() {
+    link_system();
+    #[cfg(not(target_arch = "wasm32"))]
+    system::link_open_path();
+}
+
+/// Makes `reveal_path` work, on a desktop.
+#[doc(hidden)]
+pub fn link_reveal_path() {
+    link_system();
+    #[cfg(not(target_arch = "wasm32"))]
+    system::link_reveal_path();
 }
 
 /// `PlatformHost` backed by `winit` (Windows, macOS, Linux X11/Wayland, and WebAssembly).
@@ -255,6 +287,11 @@ impl WinitPlatformHost {
 
 impl PlatformHost for WinitPlatformHost {
     fn run(self, config: AppConfig, build_root: Option<RootBuilder>) {
+        if let Some(id) = &config.app_id {
+            identity::name_process(id);
+        }
+        #[cfg(x11)]
+        identity::keep_title(&config.title);
         let backend_chain = match self.backend {
             // Explicit selection is strict: exactly this backend, no fallback.
             Some(backend) => chosen_chain(backend, std::env::var("WGPU_BACKEND").ok().as_deref()),
@@ -327,6 +364,8 @@ pub(crate) struct WinitAppHandler {
     pub(crate) font_bytes: Option<Arc<[u8]>>,
     #[cfg(target_arch = "wasm32")]
     mount_id: Option<String>,
+    /// See `App::app_id`.
+    app_id: Option<String>,
     title: String,
     title_signal: Option<ReadSignal<String>>,
     initial_size: Size,
@@ -564,6 +603,7 @@ impl WinitAppHandler {
             font_bytes: config.font_bytes,
             #[cfg(target_arch = "wasm32")]
             mount_id: config.mount_id,
+            app_id: config.app_id,
             title: config.title,
             title_signal: config.title_signal,
             initial_size: config.size,
@@ -1335,6 +1375,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         if let sagui_core::platform::WindowStartupLocation::Manual(pt) = self.startup_location {
             attrs = attrs.with_position(winit::dpi::LogicalPosition::new(pt.x, pt.y));
         }
+        attrs = identity::name_window(attrs, self.app_id.as_deref());
         #[cfg(all(feature = "inspect", debug_assertions))]
         if inspect::in_background() {
             attrs = attrs.with_active(false);
@@ -1396,7 +1437,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             self.proxy.clone(),
         );
         window.set_ime_allowed(true);
-        #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
+        #[cfg(any(all(feature = "dialogs", not(target_arch = "wasm32")), x11))]
         system::set_parent(&window);
         #[cfg(windows)]
         {
@@ -1653,7 +1694,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             }
             // A file dialog belongs to the window the user works in. A menu from the
             // tray is gone by the time one opens.
-            #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
+            #[cfg(any(all(feature = "dialogs", not(target_arch = "wasm32")), x11))]
             {
                 let secondary = self.secondary_windows.iter().map(|w| &w.window);
                 let mut windows = self.window.iter().chain(secondary);

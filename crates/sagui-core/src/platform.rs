@@ -486,6 +486,8 @@ pub struct AppConfig {
     pub font_family: Option<String>,
     /// Optional custom TTF/OTF font bytes (works on desktop `sw`/`wgpu` and WebAssembly).
     pub font_bytes: Option<std::sync::Arc<[u8]>>,
+    /// See [`App::app_id`](crate::app::App::app_id).
+    pub app_id: Option<String>,
     /// See [`App::mount_id`](crate::app::App::mount_id).
     pub mount_id: Option<String>,
     /// Optional window icon (`rgba`, `width`, `height`).
@@ -534,6 +536,7 @@ impl Default for AppConfig {
             tray: None,
             font_family: None,
             font_bytes: None,
+            app_id: None,
             mount_id: None,
             icon_rgba: None,
             backdrop: crate::style::WindowBackdrop::None,

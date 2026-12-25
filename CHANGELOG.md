@@ -20,6 +20,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
   files dropped on X11 reach the view under the pointer.
 - Linux: the window follows the light or dark setting of the desktop, `sagui-webview` shows pages on X11, and the
   tray icon works, with a native menu. An application with a web view or a tray needs GTK 3 to start.
+- `App::app_id("dev.example.notes")` names the application to the system: windows are grouped by it, and what the system keeps for the application goes by it.
 - When the compositor or display server stops, `run` returns with a message instead of a panic on Wayland.
 - Following a press while layout moves, closing tabs from the overflow menu, lining up controls and moving
   between renderers are linked only where they can be used or cost much less than before.
@@ -69,6 +70,8 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 **System services**
 
 - `sagui::system` opens links, shares text and files, picks and saves files, asks for permissions and shows notifications, on Android, on the desktop and in the browser. What a platform cannot do it says. The headless harness records the calls. See [system services](crates/sagui/docs/system.md).
+- On the desktop, `system::pick_folder` chooses a folder, `system::open_path` opens a file or folder in its application, without starting programs, and `system::reveal_path` shows it in the file manager.
+- Desktop notifications on Windows (with `App::app_id`) and Linux, and the share window on Windows.
 
 **Look and behaviour**
 

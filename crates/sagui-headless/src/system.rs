@@ -7,6 +7,7 @@ use sagui_core::system::{
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 #[derive(Default)]
@@ -18,6 +19,9 @@ struct State {
     picks: VecDeque<Vec<PickedFile>>,
     saved: Vec<ShareFile>,
     save_result: Option<SystemError>,
+    folders: VecDeque<Option<PathBuf>>,
+    opened_paths: Vec<PathBuf>,
+    revealed: Vec<PathBuf>,
     permissions: HashMap<Permission, PermissionState>,
     /// What the user will say when asked.
     answers: HashMap<Permission, PermissionState>,
@@ -81,6 +85,23 @@ impl FakeSystem {
     /// Makes saving end in `error`, such as [`SystemError::Cancelled`].
     pub fn save_ends_in(&self, error: impl Into<Option<SystemError>>) {
         self.state.borrow_mut().save_result = error.into();
+    }
+
+    /// Sets the folder the next folder picker returns. A picker with nothing set
+    /// is cancelled.
+    pub fn pick_next_folder(&self, folder: impl Into<PathBuf>) {
+        let folders = &mut self.state.borrow_mut().folders;
+        folders.push_back(Some(folder.into()));
+    }
+
+    /// The files and folders opened, in order.
+    pub fn opened_paths(&self) -> Vec<PathBuf> {
+        self.state.borrow().opened_paths.clone()
+    }
+
+    /// The files and folders shown in the file manager, in order.
+    pub fn revealed_paths(&self) -> Vec<PathBuf> {
+        self.state.borrow().revealed.clone()
     }
 
     /// How a permission stands now. It starts as [`PermissionState::Prompt`].
@@ -161,6 +182,26 @@ impl SystemHost for FakeSystem {
             state.saved.push(ShareFile::new(name, mime, bytes));
         }
         self.answer(done, result);
+        Ok(())
+    }
+
+    fn pick_folder(&self, done: Reply<Option<PathBuf>>) -> Result<(), SystemError> {
+        self.check()?;
+        let folder = self.state.borrow_mut().folders.pop_front().flatten();
+        self.answer(done, folder);
+        Ok(())
+    }
+
+    // The test's paths need not exist, and nothing is started.
+    fn open_path(&self, path: &Path) -> Result<(), SystemError> {
+        self.check()?;
+        self.state.borrow_mut().opened_paths.push(path.to_owned());
+        Ok(())
+    }
+
+    fn reveal_path(&self, path: &Path) -> Result<(), SystemError> {
+        self.check()?;
+        self.state.borrow_mut().revealed.push(path.to_owned());
         Ok(())
     }
 

@@ -1,4 +1,4 @@
-//! What the system does for an application: links, sharing, files, permissions
+//! What the system does for an application: links, sharing, files and folders, permissions
 //! and notifications, the same calls on every platform.
 //!
 //! Call these on the UI thread. A function that takes a callback returns `Err`
@@ -474,6 +474,23 @@ pub trait SystemHost {
         Err(SystemError::Unsupported)
     }
 
+    /// `done` gets the folder, or `None` if the user cancels.
+    fn pick_folder(&self, done: Reply<Option<PathBuf>>) -> Result<(), SystemError> {
+        let _ = done;
+        Err(SystemError::Unsupported)
+    }
+
+    /// `path` is not empty. The host refuses programs.
+    fn open_path(&self, path: &Path) -> Result<(), SystemError> {
+        let _ = path;
+        Err(SystemError::Unsupported)
+    }
+
+    fn reveal_path(&self, path: &Path) -> Result<(), SystemError> {
+        let _ = path;
+        Err(SystemError::Unsupported)
+    }
+
     fn permission(&self, permission: Permission) -> PermissionState {
         let _ = permission;
         PermissionState::Unsupported
@@ -629,6 +646,35 @@ pub fn save_file(
 ) -> Result<(), SystemError> {
     let (name, mime, bytes) = (file_name(name), mime.to_owned(), bytes.into());
     request(done, |host, reply| host.save_file(name, mime, bytes, reply))
+}
+
+/// Lets the user choose a folder, for applications that work on the files in one.
+/// `done` gets `None` if the user cancels. Only desktops have folders to choose.
+pub fn pick_folder(done: impl FnOnce(Option<PathBuf>) + 'static) -> Result<(), SystemError> {
+    request(done, |host, reply| host.pick_folder(reply))
+}
+
+fn check_path(path: &Path) -> Result<(), SystemError> {
+    if path.as_os_str().is_empty() {
+        return Err(SystemError::Failed("the path is empty".to_owned()));
+    }
+    Ok(())
+}
+
+/// Opens a file, or a folder, in the application the system has for it. It does
+/// not start programs: what the system would run instead of show, such as an
+/// executable, a script or a shortcut, is refused, as is what does not exist.
+/// `Ok` means the system was asked to. Only on desktops.
+pub fn open_path(path: impl AsRef<Path>) -> Result<(), SystemError> {
+    check_path(path.as_ref())?;
+    host()?.open_path(path.as_ref())
+}
+
+/// Shows a file, or a folder, in the file manager, selected in the folder that
+/// holds it. `Ok` means the system was asked to. Only on desktops.
+pub fn reveal_path(path: impl AsRef<Path>) -> Result<(), SystemError> {
+    check_path(path.as_ref())?;
+    host()?.reveal_path(path.as_ref())
 }
 
 /// How things stand now, without asking the user.
