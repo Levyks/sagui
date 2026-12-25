@@ -343,7 +343,7 @@ impl NavLook {
             collapsed: icon + (pad_x + margin) * 2.0,
             pane: control * 5.5,
             inset: f64::from(theme.container.padding),
-            bar: icon + f64::from(theme.typography.caption.line_height) + margin * 2.0 + 10.0,
+            bar: f64::from(theme.bars.bottom_height),
         }
     }
 }

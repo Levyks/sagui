@@ -27,6 +27,7 @@ impl MultiLineTextBox {
     crate::form::field_methods!(String);
     crate::form::string_methods!();
     area_methods!();
+    crate::textbox::input_style_method!(area.restyle);
 
     /// Called for user edits, including accessibility writes. Application writes
     /// and transient input method composition are excluded.

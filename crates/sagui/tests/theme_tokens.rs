@@ -120,6 +120,16 @@ fn theme() -> Theme {
         t.badge.padding_x = 19.0;
         t.badge.padding_y = 3.0;
         t.toast.width = 900.0;
+        t.tabs.height = 53.0;
+        t.tabs.padding_x = 21.0;
+        t.tabs.radius = 32.0;
+        t.tabs.indicator = 5.0;
+        t.scrollbar.width = 7.0;
+        t.scrollbar.hover_width = 13.0;
+        t.table.header_height = 47.0;
+        t.bars.page_height = 57.0;
+        t.bars.bottom_height = 71.0;
+        t.floating.sheet_radius = 27.0;
     })
 }
 

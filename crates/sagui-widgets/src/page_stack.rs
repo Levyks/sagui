@@ -408,9 +408,9 @@ impl Widget for Page {
         children: &[NodeId],
         c: BoxConstraints,
     ) -> Size {
-        let metrics = cx.theme().metrics;
+        let bars = cx.theme().bars;
         self.bar = if self.title.is_some() {
-            f64::from(metrics.control_height + metrics.gap_label * 2.0)
+            f64::from(bars.page_height)
         } else {
             0.0
         };

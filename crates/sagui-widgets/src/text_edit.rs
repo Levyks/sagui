@@ -1308,6 +1308,8 @@ pub(crate) struct SingleLineEditor {
     pub left_reserve: f64,
     pub right_reserve: f64,
     /// Set when the field holds an error, for the frame.
+    /// Set by the `.style(...)` of a text box or number field.
+    pub restyle: crate::textbox::InputRestyle,
     pub invalid: Option<Rc<Cell<bool>>>,
     /// Set when a button inside the field can take the focus from it.
     pub refocus: Option<Rc<Refocus>>,
@@ -1332,6 +1334,7 @@ impl SingleLineEditor {
             plain: false,
             left_reserve: 0.0,
             right_reserve: 0.0,
+            restyle: None,
             invalid: None,
             refocus: None,
             line_height: font_size * 1.25,
@@ -1518,7 +1521,8 @@ impl SingleLineEditor {
         }
         let invalid = self.invalid.as_ref().is_some_and(|i| i.get());
         let quiet = self.read_only && !self.plain;
-        crate::chrome::field_with(cx, bounds, state, invalid, quiet, |_| {});
+        let restyle = &self.restyle;
+        crate::chrome::field_with(cx, bounds, state, invalid, quiet, restyle, |_| {});
         self.paint_text(cx, bounds, state, placeholder);
     }
 

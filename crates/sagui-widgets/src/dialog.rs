@@ -481,9 +481,9 @@ impl Widget for Surface {
         }
         // Its lower corners are below the window.
         let theme = *cx.theme();
-        let below = f64::from(theme.floating.radius) + 2.0;
+        let below = f64::from(theme.floating.sheet_radius) + 2.0;
         let rect = Rect::new(bounds.x0, bounds.y0, bounds.x1, bounds.y1 + below);
-        crate::chrome::floating(cx, rect);
+        cx.draw_floating_with(rect, theme.floating.sheet_radius);
         let grip = Point::new(bounds.center().x, bounds.y0 + GRIP * 0.6);
         let grip = Rect::from_center_size(grip, (36.0, 4.0));
         cx.fill_rounded_rect(

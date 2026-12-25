@@ -708,6 +708,31 @@ mod look {
         theme_scope(paper(), form)
     }
 
+    fn strip_and_field(page: Signal<usize>, query: Signal<String>) -> impl View {
+        let pages = vec![tab_item("One", label("1"))];
+        col![
+            tab_control(page, pages)
+                .style(TabStyle::Pill)
+                .strip_style(|style, theme, _state| TabsStyle {
+                    selected_fill: theme.colors.accent,
+                    selected_text: theme.colors.on_accent,
+                    ..style
+                }),
+            text_box(query).style(|style, theme, _state| InputStyle {
+                background: theme.colors.window,
+                radius: 16.0,
+                ..style
+            }),
+        ]
+    }
+
+    #[test]
+    fn a_strip_and_a_field_take_a_style() {
+        let view = strip_and_field(signal(0), signal(String::new()));
+        let mut ui = sagui::headless::TestApp::new(view);
+        ui.by_role(sagui::headless::Role::Tab).name("One").bounds();
+    }
+
     #[test]
     fn the_look_reaches_the_controls() {
         let mut ui = sagui::headless::TestApp::new(network(signal(40.0), signal(true)));

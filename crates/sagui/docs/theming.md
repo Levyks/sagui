@@ -119,6 +119,8 @@ toggle_switch("Wi-Fi", wifi).style(|style, theme, _state, on| ToggleStyle {
 | `slider`, `range_slider` | `SliderStyle` | `track`, `fill`, `thumb`, `border`, `track_height` |
 | `progress_bar` | `ProgressStyle` | `track`, `fill`, `radius` |
 | `badge`, `count_pill` | `BadgeStyle` | `background`, `foreground`, `border`, `radius` |
+| `tab_control`, with `.strip_style` | `TabsStyle` | `indicator`, `text`, `selected_text`, `selected_fill`, `hover`, `radius` |
+| `text_box`, `multi_line_text_box`, `numeric_up_down` | `InputStyle` | `background`, `border`, `radius` |
 
 - A check box also tells the closure its `CheckState`, which may be `Mixed`, and
   a switch or radio button whether it is on. A radio group calls it for each
@@ -126,8 +128,26 @@ toggle_switch("Wi-Fi", wifi).style(|style, theme, _state, on| ToggleStyle {
   control, the closure is called for both ends and the results are blended.
 - A disabled control keeps the disabled colours, the focus ring is painted by
   the control, and a radius larger than the control is clamped.
+- On a tab control `.style` picks underline, card or pill, so its colours are
+  `.strip_style`.
+- A field with a wrong value keeps the line that says so.
 - A style changes paint only. Sizes that take room are tokens, below.
 - Later releases may add fields: write a style from the given one, with `..`.
+
+```rust,ignore
+tab_control(page, pages)
+    .style(TabStyle::Pill)
+    .strip_style(|style, theme, _state| TabsStyle {
+        selected_fill: theme.colors.accent,
+        selected_text: theme.colors.on_accent,
+        ..style
+    });
+text_box(query).style(|style, theme, _state| InputStyle {
+    background: theme.colors.window,
+    radius: 16.0,
+    ..style
+});
+```
 
 `card` needs no style: it has `.background`, `.border_color` and
 `.corner_radius`.
@@ -206,7 +226,11 @@ values are given, the second is that of `Theme::windows()`.
 | `theme.toast` | `width` 364 |
 | `theme.container` | `radius` 9 / 6, `padding` 16 |
 | `theme.row` | `height` 32, `radius` 4 / 3, `padding_x` 8, `accent_bar` 0 / 3 |
-| `theme.floating` | menus and popups: `radius` 9 / 6, `padding` 4, `row_height` 28, `row_radius` 4 / 3 |
+| `theme.floating` | menus and popups: `radius` 9 / 6, `padding` 4, `row_height` 28, `row_radius` 4 / 3; a dialog on a phone: `sheet_radius` 9 / 6 |
+| `theme.tabs` | tab strips: `height` 36, `padding_x` 12, `radius` 7 / 4, `indicator` 2 |
+| `theme.scrollbar` | `width` 4, `hover_width` 8 |
+| `theme.table` | `header_height` 32 |
+| `theme.bars` | on a phone: `page_height` 40 (the bar of a `page_stack`), `bottom_height` 50 (the bar of a `navigation_view`) |
 
 `metrics` and these groups are filled together by the presets, `.radius` and
 `.density`. Editing one by hand does not change the other: a larger

@@ -1,16 +1,19 @@
 use crate::adornment::{Adornments, ButtonFace, FieldButton, Slots, adornment_methods};
+use crate::chrome::Restyle;
 use crate::label::{IntoTextSource, TextSource};
 use crate::mask::Mask;
 use crate::text_edit::Refocus;
 use crate::text_edit::{SingleLineEditor, TextEffect, TextLink};
 use crate::text_handle::TextHandle;
 use rustc_hash::FxHashSet;
+use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp, RwSignal, signal};
 use sagui_core::render::PaintCx;
+use sagui_core::style::Theme;
 use sagui_core::tree::TextInputState;
 use sagui_core::tree::{
     CursorType, Cx, NodeFlags, ReactiveInvalidation, TextInputKind, TreeLayoutCx, UiTree, View,
@@ -51,7 +54,73 @@ pub(crate) struct FieldSetup {
     pub accept: Option<Rc<dyn Fn(char) -> bool>>,
     pub suggestions: Option<SuggestFactory>,
     pub link: Option<Box<dyn TextLink>>,
+    pub style: InputRestyle,
 }
+
+/// What a text box, a text area or a number field paints behind its text, for
+/// their `.style(...)`.
+///
+/// Each call gets the style that the theme gives for the state and returns the
+/// one to paint. Later releases may add fields, so write a style from the given
+/// one, with `..s`:
+/// `InputStyle { radius: 0.0, ..s }`.
+#[derive(Clone, Copy, Debug)]
+pub struct InputStyle {
+    /// Fill of the field.
+    pub background: Color,
+    /// The line around it.
+    pub border: Color,
+    pub radius: f64,
+}
+
+type Custom = dyn Fn(InputStyle, &Theme, NodeFlags, bool) -> InputStyle;
+pub(crate) type InputRestyle = Restyle<Custom>;
+
+pub(crate) fn restyle(
+    f: impl Fn(InputStyle, &Theme, NodeFlags) -> InputStyle + 'static,
+) -> InputRestyle {
+    Some(Rc::new(Box::new(
+        move |style: InputStyle, theme: &Theme, state: NodeFlags, invalid: bool| {
+            let mut own = f(style, theme, state);
+            own.radius = own.radius.max(0.0);
+            if state.contains(NodeFlags::DISABLED) {
+                InputStyle {
+                    radius: own.radius,
+                    ..style
+                }
+            } else {
+                // A field that is wrong keeps the line that says so.
+                if invalid {
+                    own.border = style.border;
+                }
+                own
+            }
+        },
+    )))
+}
+
+/// `.style(...)`, on a type whose `$field` is an [`InputRestyle`].
+macro_rules! input_style_method {
+    ($($field:ident).+) => {
+        /// Adjusts the colours and corner of the field. `f` receives the style
+        /// the theme gives for the state and returns the one to paint. The focus
+        /// ring stays, a disabled field keeps the disabled colours, and a wrong
+        /// value keeps the line that says so.
+        pub fn style(
+            mut self,
+            f: impl Fn(
+                crate::textbox::InputStyle,
+                &sagui_core::style::Theme,
+                sagui_core::tree::NodeFlags,
+            ) -> crate::textbox::InputStyle
+            + 'static,
+        ) -> Self {
+            self.$($field).+ = crate::textbox::restyle(f);
+            self
+        }
+    };
+}
+pub(crate) use input_style_method;
 
 /// The default width of a text field; `.width(..)` overrides it.
 const WIDTH: f64 = 240.0;
@@ -71,6 +140,7 @@ impl FieldSetup {
             accept: None,
             suggestions: None,
             link: None,
+            style: None,
         }
     }
 
@@ -88,6 +158,7 @@ impl FieldSetup {
         editor.buf.rules.max_length = self.max_length;
         editor.buf.rules.mask = mask;
         editor.buf.link = self.link.take();
+        editor.restyle = self.style.take();
         let invalid = Rc::new(Cell::new(false));
         editor.invalid = Some(invalid.clone());
         options.invalid = Some(invalid);
@@ -242,6 +313,7 @@ impl TextBox {
     common_height!();
     common_size!();
     text_field_methods!();
+    input_style_method!(field.style);
 
     /// Sets placeholder text that follows the tree's active locale.
     pub fn localized_placeholder(mut self, message: Message) -> Self {
