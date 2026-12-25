@@ -19,6 +19,7 @@ use std::time::Duration;
 pub(crate) type ClickHandler = Box<dyn FnMut(&mut Cx<'_>)>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum ButtonVariant {
     #[default]
     Secondary,

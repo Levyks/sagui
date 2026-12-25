@@ -17,6 +17,7 @@ use sagui_core::reactive::{Bind, Binding, Effect, Memo, RwSignal};
 use sagui_core::tree::{Cx, UiTree, View};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MessageButtonRole {
     Accept,
     Cancel,

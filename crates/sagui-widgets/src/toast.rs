@@ -182,6 +182,7 @@ impl ToastRef {
 /// Where a [`toast_host`] stacks its cards. A new one appears at the edge named
 /// and pushes the older ones away from it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ToastPlacement {
     /// The top left corner.
     TopLeft,

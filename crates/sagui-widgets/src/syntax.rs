@@ -34,6 +34,7 @@ use std::ops::Range;
 
 /// Classification of a highlighted run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum TokenKind {
     Plain,
     Keyword,

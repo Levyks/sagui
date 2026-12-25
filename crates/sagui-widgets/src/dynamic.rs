@@ -334,6 +334,7 @@ impl<K: PartialEq + 'static, V: View + 'static> Widget for DynViewWidget<K, V> {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum ContentTransitionKind {
     None,
     #[default]

@@ -114,6 +114,7 @@ impl TabItem {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum TabPlacement {
     #[default]
     Top,
@@ -123,6 +124,7 @@ pub enum TabPlacement {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TabStyle {
     #[default]
     Underline,

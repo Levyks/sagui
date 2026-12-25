@@ -110,6 +110,7 @@ impl NavItem {
 
 /// How a `NavigationView` shows its pane. `Left` is the default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum PaneDisplayMode {
     /// Beside the page, with names. The pane button folds it to icons.
     #[default]

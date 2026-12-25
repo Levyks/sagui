@@ -189,7 +189,9 @@ pub(crate) fn chord_text(chord: sagui_core::command::KeyChord) -> String {
 
 /// Recursive menu entry model used by `MenuBar`, `ContextMenu`, `PopupMenu`, and `TrayIcon`.
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum MenuItem {
+    #[non_exhaustive]
     Action {
         label: TextSource,
         shortcut: Option<TextSource>,
@@ -201,6 +203,7 @@ pub enum MenuItem {
         danger: bool,
         on_click: Rc<dyn Fn(&mut Cx<'_>)>,
     },
+    #[non_exhaustive]
     Submenu {
         label: TextSource,
         /// Drawn before the label, if any.

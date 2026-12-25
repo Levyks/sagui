@@ -20,6 +20,7 @@ thread_local! {
 static NEXT: AtomicUsize = AtomicUsize::new(1);
 
 #[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SendError<T> {
     Full(T),
     Closed(T),

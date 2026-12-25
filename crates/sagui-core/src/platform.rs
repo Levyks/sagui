@@ -9,6 +9,7 @@ use std::time::Duration;
 
 /// Controls how a system tray icon presents its context menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum TrayMenuMode {
     /// Presents the menu using `sagui`'s own themed popup window.
     #[default]
@@ -290,6 +291,7 @@ pub struct DispatcherMergeKey(pub u64);
 
 /// Initial screen placement for a top-level window (equivalent to MewUI's `WindowStartupLocation`).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
 pub enum WindowStartupLocation {
     #[default]
     Default,
