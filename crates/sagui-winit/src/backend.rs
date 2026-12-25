@@ -1,8 +1,7 @@
 //! Multi-backend window renderer abstraction (`Software`, `Gdi`, `Direct2D`, `Wgpu`).
 
 use sagui_core::color::Color;
-use sagui_core::geometry::Rect;
-use sagui_core::render::{RenderList, TextMeasurer};
+use sagui_core::render::{Damage, RenderList, TextMeasurer};
 use std::sync::Arc;
 #[cfg(has_sw)]
 use web_time::Instant;
@@ -352,7 +351,7 @@ impl WindowRenderer {
         height: u32,
         scale: f64,
         clear: Color,
-        dirty: Option<Rect>,
+        dirty: Option<Damage>,
         list: &RenderList,
         timings: Option<&mut RenderFrameTimings>,
     ) -> Result<(), FrameError> {
@@ -390,10 +389,7 @@ impl WindowRenderer {
                         surface.resize(width, height);
                         *last_size = (width, height);
                     }
-                    surface.present(
-                        renderer.pixmap(),
-                        dirty.map(|rect| rect.scale_from_origin(scale)),
-                    )?;
+                    surface.present(renderer.pixmap(), dirty.map(|d| d.snapped(scale)), scale)?;
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 if let (Some(w), Some(h)) = (
@@ -412,35 +408,42 @@ impl WindowRenderer {
                             .map_err(|_| FrameError::Retry("software buffer acquisition"))?;
                         // Only age 1 definitely contains the last presentation.
                         // Older or newly allocated buffers must receive all pixels.
-                        let damage = dirty.filter(|_| buffer.age() == 1).and_then(|rect| {
-                            let x0 = (rect.x0 * scale).floor().clamp(0.0, width as f64) as u32;
-                            let y0 = (rect.y0 * scale).floor().clamp(0.0, height as f64) as u32;
-                            let x1 = (rect.x1 * scale).ceil().clamp(0.0, width as f64) as u32;
-                            let y1 = (rect.y1 * scale).ceil().clamp(0.0, height as f64) as u32;
-                            let w = x1.saturating_sub(x0);
-                            let h = y1.saturating_sub(y0);
-                            Some((
-                                crate::renderers::sw::softbuffer::Rect {
-                                    x: x0,
-                                    y: y0,
-                                    width: std::num::NonZeroU32::new(w)?,
-                                    height: std::num::NonZeroU32::new(h)?,
-                                },
-                                w as usize,
-                                h as usize,
-                            ))
+                        let parts = dirty.filter(|_| buffer.age() == 1).map(|damage| {
+                            let parts = damage.snapped(scale);
+                            let px = |v: f64, most: u32| {
+                                (v * scale).round().clamp(0.0, most as f64) as u32
+                            };
+                            let mut out = Vec::with_capacity(parts.rects().len());
+                            for r in parts.rects() {
+                                let (x, y) = (px(r.x0, width), px(r.y0, height));
+                                let w = px(r.x1, width).saturating_sub(x);
+                                let h = px(r.y1, height).saturating_sub(y);
+                                if let (Some(width), Some(height)) =
+                                    (std::num::NonZeroU32::new(w), std::num::NonZeroU32::new(h))
+                                {
+                                    out.push(crate::renderers::sw::softbuffer::Rect {
+                                        x,
+                                        y,
+                                        width,
+                                        height,
+                                    });
+                                }
+                            }
+                            out
                         });
-                        if let Some((damage, copy_w, copy_h)) = damage {
-                            renderer.copy_rect_to_softbuffer(
-                                &mut buffer,
-                                damage.x as usize,
-                                damage.y as usize,
-                                copy_w,
-                                copy_h,
-                                width as usize,
-                            );
+                        if let Some(parts) = parts.filter(|parts| !parts.is_empty()) {
+                            for part in &parts {
+                                renderer.copy_rect_to_softbuffer(
+                                    &mut buffer,
+                                    part.x as usize,
+                                    part.y as usize,
+                                    part.width.get() as usize,
+                                    part.height.get() as usize,
+                                    width as usize,
+                                );
+                            }
                             buffer
-                                .present_with_damage(&[damage])
+                                .present_with_damage(&parts)
                                 .map_err(|_| FrameError::Retry("software damaged present"))?;
                         } else {
                             renderer.copy_to_softbuffer(&mut buffer);

@@ -4,7 +4,7 @@ use crate::{css, text};
 use sagui_core::color::{Brush, Color, GradientStop, StrokeLineCap, StrokeLineJoin};
 use sagui_core::geometry::{Rect, RoundedRect};
 use sagui_core::render::{
-    FillRule, ImageData, PathGeometry, PathOp, RenderCommand, RenderList, Renderer,
+    Damage, FillRule, ImageData, PathGeometry, PathOp, RenderCommand, RenderList, Renderer,
 };
 use sagui_core::style::FontSpec;
 use std::cell::{Cell, RefCell};
@@ -242,6 +242,21 @@ impl CanvasRenderer {
             self.state = state;
             self.clip = clip;
         }
+    }
+
+    /// Clips to all the parts at once, so that everything is drawn once.
+    fn push_damage(&mut self, damage: Damage) {
+        self.save();
+        self.context.begin_path();
+        let mut bounds = Rect::ZERO;
+        for (i, &part) in damage.rects().iter().enumerate() {
+            let rect = css::pixel_aligned(part, self.scale);
+            bounds = if i == 0 { rect } else { bounds.union(rect) };
+            self.context
+                .rect(rect.x0, rect.y0, rect.width(), rect.height());
+        }
+        self.clip = self.clip.intersect(bounds);
+        self.context.clip();
     }
 
     fn push_clip(&mut self, rect: Rect) {
@@ -592,7 +607,7 @@ impl Renderer for CanvasRenderer {
         height: u32,
         dpi_scale: f64,
         clear: Color,
-        dirty: Option<Rect>,
+        dirty: Option<Damage>,
     ) {
         let resized = self.size != (width, height);
         let rescaled = self.scale != dpi_scale;
@@ -622,7 +637,7 @@ impl Renderer for CanvasRenderer {
             f64::from(height) / dpi_scale,
         );
         if let Some(dirty) = dirty.filter(|_| !resized && !rescaled) {
-            self.push_clip(dirty);
+            self.push_damage(dirty);
         }
         let area = self.clip;
         if clear.a < 255 {

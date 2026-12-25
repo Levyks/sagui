@@ -123,6 +123,7 @@ A new look, new data controls, Android and an inspector, with breaking changes. 
 - `sagui-icons` has every icon of Lucide 1.96.0, under their current names; the earlier constants remain. `icon_svg!` (feature `derive`) makes an `Icon` of your own SVG file, checked while compiling, and `Icon` data can change the stroke width and fill shapes.
 - Ending a text in an ellipsis no longer splits an emoji or an accented letter.
 - GDI draws text as wide as it measures it. It kerned what it drew but not what it measured, so carets and selections drifted from the letters in long texts.
+- A window with only a pulsing status dot uses almost no processor: slow movements ask for few frames, only what changed is drawn, and a minimised window or a hidden page asks for no frames.
 - Searching lists, tables, trees and selects allocates less, and tabular digits cost less in GDI.
 
 **Look and behaviour**

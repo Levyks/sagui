@@ -106,3 +106,27 @@ fn scrolled_away_they_ask_for_none_and_start_again_when_back() {
     ui.advance_time(SCREEN);
     assert!(frames(&mut ui) > 0);
 }
+
+#[test]
+fn a_minimised_window_and_a_page_left_behind_ask_for_none() {
+    let cell = std::rc::Rc::new(std::cell::Cell::new(None));
+    let out = cell.clone();
+    let mut ui = open(move || {
+        let router = router(0);
+        out.set(Some(router));
+        router.view(|page| match page {
+            0 => col![status_dot("Busy").pulse(true), progress_ring()].boxed(),
+            _ => label("Still").boxed(),
+        })
+    });
+    assert!(frames(&mut ui) > 0);
+    ui.set_window_hidden(true);
+    assert_eq!(frames(&mut ui), 0);
+    ui.set_window_hidden(false);
+    ui.advance_time(SCREEN);
+    assert!(frames(&mut ui) > 0);
+    cell.get().unwrap().go(1);
+    ui.advance_time(Duration::from_secs(1));
+    ui.advance_time(SCREEN);
+    assert_eq!(frames(&mut ui), 0);
+}

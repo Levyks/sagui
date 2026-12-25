@@ -7,7 +7,7 @@
 use sagui_core::color::{Brush, Color, GradientStop, StrokeLineCap, StrokeLineJoin};
 use sagui_core::geometry::{Point, Rect, Size};
 use sagui_core::render::{
-    FillRule, PathGeometry, PathOp, RenderCommand, RenderList, Renderer, TextMeasurer,
+    Damage, FillRule, PathGeometry, PathOp, RenderCommand, RenderList, Renderer, TextMeasurer,
 };
 use sagui_core::style::{FontFamily, FontSpec, FontWeight};
 use std::sync::Arc;
@@ -164,9 +164,9 @@ pub struct GdiRenderer {
     frame_ready: bool,
     dpi_scale: f32,
     default_family: String,
-    last_dirty_px: Option<(i32, i32, i32, i32)>,
-    /// The part being redrawn, outside which commands are skipped.
-    part: Option<Rect>,
+    /// The parts of a frame that redraws no more, what they are cleared to,
+    /// and whether something was drawn into them.
+    parts: Option<(Damage, Rgba, bool)>,
 }
 
 impl Default for GdiRenderer {
@@ -186,8 +186,7 @@ impl GdiRenderer {
             frame_ready: false,
             dpi_scale: 1.0,
             default_family: family.unwrap_or_else(|| "Segoe UI".to_owned()),
-            last_dirty_px: None,
-            part: None,
+            parts: None,
         }
     }
 
@@ -200,11 +199,17 @@ impl GdiRenderer {
         if !self.frame_ready {
             return false;
         }
-        if let Some(canvas) = &mut self.canvas {
-            canvas.present_to_hwnd(hwnd, self.last_dirty_px)
-        } else {
-            false
-        }
+        let Some(canvas) = &mut self.canvas else {
+            return false;
+        };
+        let Some((parts, ..)) = self.parts else {
+            return canvas.present_to_hwnd(hwnd, None);
+        };
+        let px = |v: f64| (v * f64::from(self.dpi_scale)).round() as i32;
+        parts.rects().iter().all(|r| {
+            let (x, y) = (px(r.x0), px(r.y0));
+            canvas.present_to_hwnd(hwnd, Some((x, y, px(r.x1) - x, px(r.y1) - y)))
+        })
     }
 
     /// Raw 32bpp BGRA pixel slice of the backing DIBSection (useful for tests/snapshots).
@@ -382,7 +387,7 @@ impl Renderer for GdiRenderer {
         height: u32,
         dpi_scale: f64,
         clear: Color,
-        dirty: Option<Rect>,
+        dirty: Option<Damage>,
     ) {
         let w = width.max(1);
         let h = height.max(1);
@@ -406,42 +411,72 @@ impl Renderer for GdiRenderer {
         let dpi_changed = self.dpi_scale != scale;
         self.frame_ready = true;
         self.dpi_scale = scale;
-        self.part = None;
         canvas.reset_clip();
+        self.parts = dirty
+            .filter(|_| !reallocated && !dpi_changed)
+            .map(|d| (d.snapped(f64::from(scale)), to_rgba(clear), false));
 
-        if !reallocated
-            && !dpi_changed
-            && let Some(dirty_rect) = dirty
-        {
-            let x0 = (dirty_rect.x0 as f32 * scale).floor() as i32;
-            let y0 = (dirty_rect.y0 as f32 * scale).floor() as i32;
-            let x1 = (dirty_rect.x1 as f32 * scale).ceil() as i32;
-            let y1 = (dirty_rect.y1 as f32 * scale).ceil() as i32;
-            self.last_dirty_px = Some((
-                x0,
-                y0,
-                x1.saturating_sub(x0).max(0),
-                y1.saturating_sub(y0).max(0),
-            ));
-            canvas.push_clip(to_rect_f(dirty_rect));
+        let Some((parts, ..)) = self.parts else {
             canvas.clear(to_rgba(clear));
-            self.part = Some(dirty_rect);
             return;
+        };
+        for &part in parts.rects() {
+            canvas.push_clip(to_rect_f(part));
+            canvas.clear(to_rgba(clear));
+            canvas.reset_clip();
         }
-
-        self.last_dirty_px = None;
-        canvas.clear(to_rgba(clear));
     }
 
     fn replay(&mut self, list: &RenderList) {
         if !self.frame_ready {
             return;
         }
+        let Some((parts, clear, drawn)) = self.parts else {
+            return self.draw(list, None);
+        };
+        for &part in parts.rects() {
+            let Some(canvas) = &mut self.canvas else {
+                return;
+            };
+            canvas.push_clip(to_rect_f(part));
+            // Parts which share a pixel do not draw over each other.
+            if !drawn {
+                canvas.clear(clear);
+            }
+            self.draw(list, Some(part));
+            if let Some(canvas) = &mut self.canvas {
+                canvas.reset_clip();
+            }
+        }
+        self.parts = Some((parts, clear, true));
+    }
+
+    fn end_frame(&mut self) {
+        if let Some(canvas) = &mut self.canvas {
+            canvas.reset_clip();
+            canvas.flush();
+        }
+    }
+
+    fn frame_status(&self) -> Result<(), sagui_core::render::FrameError> {
+        if self.frame_ready {
+            Ok(())
+        } else {
+            Err(sagui_core::render::FrameError::Retry(
+                "GDI canvas resize or allocation",
+            ))
+        }
+    }
+}
+
+impl GdiRenderer {
+    /// Draws the list inside the clip, or with `part` what can touch it.
+    fn draw(&mut self, list: &RenderList, part: Option<Rect>) {
         let Some(canvas) = &mut self.canvas else {
             return;
         };
         for cmd in list.commands() {
-            if let Some(part) = self.part
+            if let Some(part) = part
                 && let Some(reach) = cmd.reach()
                 && !(part.x0 < reach.x1
                     && part.x1 > reach.x0
@@ -612,23 +647,6 @@ impl Renderer for GdiRenderer {
             }
         }
     }
-
-    fn frame_status(&self) -> Result<(), sagui_core::render::FrameError> {
-        if self.frame_ready {
-            Ok(())
-        } else {
-            Err(sagui_core::render::FrameError::Retry(
-                "GDI canvas resize or allocation",
-            ))
-        }
-    }
-
-    fn end_frame(&mut self) {
-        if let Some(canvas) = &mut self.canvas {
-            canvas.reset_clip();
-            canvas.flush();
-        }
-    }
 }
 
 #[cfg(all(test, windows))]
@@ -731,11 +749,12 @@ mod tests {
             60,
             1.0,
             Color::WHITE,
-            Some(Rect::new(0.0, 0.0, 50.0, 50.0)),
+            Some(Rect::new(0.0, 0.0, 50.0, 50.0).into()),
         );
         renderer.replay(&list);
         renderer.end_frame();
-        assert_eq!(renderer.last_dirty_px, Some((0, 0, 50, 50)));
+        let (parts, ..) = renderer.parts.unwrap();
+        assert_eq!(parts.rects(), [Rect::new(0.0, 0.0, 50.0, 50.0)]);
     }
 }
 

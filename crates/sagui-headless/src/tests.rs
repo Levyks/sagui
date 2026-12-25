@@ -1148,7 +1148,8 @@ fn dirty_region_tracks_only_invalidated_widget() {
     let dirty = app
         .tree
         .take_dirty_region()
-        .expect("hovering button A should produce a bounded dirty rect, not full repaint");
+        .expect("hovering button A should produce a bounded dirty rect, not full repaint")
+        .bounds();
 
     assert!(
         dirty.x0 <= bounds_a.x0

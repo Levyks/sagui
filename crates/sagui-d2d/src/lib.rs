@@ -18,7 +18,7 @@ mod win32 {
     use sagui_core::color::{Brush, Color, StrokeLineCap, StrokeLineJoin, StrokeStyle};
     use sagui_core::geometry::{Point, Rect, Size};
     use sagui_core::render::{
-        FillRule, FrameError, PathGeometry, PathOp, RenderCommand, RenderList, Renderer,
+        Damage, FillRule, FrameError, PathGeometry, PathOp, RenderCommand, RenderList, Renderer,
         TextMeasurer,
     };
     use sagui_core::style::{FontFamily, FontSpec, FontWeight};
@@ -956,14 +956,14 @@ mod win32 {
             height: u32,
             dpi_scale: f64,
             clear: Color,
-            dirty: Option<Rect>,
+            dirty: Option<Damage>,
         ) {
             let (w, h) = (width.max(1), height.max(1));
             // The target holds the last frame only as long as nothing about it
             // changed.
             let same = (self.width, self.height) == (w, h)
                 && self.dpi_scale == dpi_scale.max(0.5)
-                && self.kept.clear == Some(clear);
+                && self.kept.held == Some(clear);
             self.dpi_scale = dpi_scale.max(0.5);
             self.failure = None;
             if (self.width, self.height) != (w, h) {
@@ -995,12 +995,13 @@ mod win32 {
                 rt.SetDpi(dpi, dpi);
                 rt.BeginDraw();
             }
-            // A part of the frame is cleared once the changes are known.
-            self.kept.damage = dirty.filter(|_| same && self.kept.complete);
-            self.kept.complete = false;
-            self.kept.replays = 0;
-            self.kept.clear = Some(clear);
-            if self.kept.damage.is_none() {
+            let parts = dirty.filter(|_| same && self.kept.held.is_some());
+            self.kept = Kept {
+                held: None,
+                clear,
+                parts: parts.map(|d| d.snapped(self.dpi_scale)),
+            };
+            if parts.is_none() {
                 unsafe { rt.Clear(Some(&to_d2d_color(clear))) };
             }
         }
@@ -1009,30 +1010,18 @@ mod win32 {
             let Some(rt) = self.rt.clone() else {
                 return;
             };
-            self.kept.replays += 1;
-            let Some(damage) = self.kept.damage.take() else {
-                self.draw(list.commands(), None);
-                self.kept.remember(list.commands());
-                return;
+            let Some(parts) = self.kept.parts else {
+                return self.draw(list.commands(), None);
             };
-            let clear = self.kept.clear.unwrap_or(Color::WHITE);
-            let scale = self.dpi_scale;
-            for part in self.kept.changes(list.commands(), damage) {
-                // Outwards to whole pixels, which an aliased clip cuts exactly.
-                let part = Rect::new(
-                    (part.x0 * scale).floor() / scale,
-                    (part.y0 * scale).floor() / scale,
-                    (part.x1 * scale).ceil() / scale,
-                    (part.y1 * scale).ceil() / scale,
-                );
+            for &part in parts.rects() {
                 unsafe {
                     rt.PushAxisAlignedClip(&to_d2d_rect(part), D2D1_ANTIALIAS_MODE_ALIASED);
-                    rt.Clear(Some(&to_d2d_color(clear)));
+                    // Parts which share a pixel do not draw over each other.
+                    rt.Clear(Some(&to_d2d_color(self.kept.clear)));
                 }
                 self.draw(list.commands(), Some(part));
                 unsafe { rt.PopAxisAlignedClip() };
             }
-            self.kept.remember(list.commands());
         }
 
         fn frame_status(&self) -> Result<(), FrameError> {
@@ -1049,8 +1038,8 @@ mod win32 {
                 self.brush = None;
                 return;
             }
-            // A list drawn over another, or one that failed, is no record.
-            self.kept.complete = self.failure.is_none() && self.kept.replays == 1;
+            // Only a frame which arrived whole can be drawn over.
+            self.kept.held = self.failure.is_none().then_some(self.kept.clear);
         }
     }
 
@@ -1381,65 +1370,16 @@ mod win32 {
     /// What the target holds from the last frame, to redraw only what changed.
     #[derive(Default)]
     struct Kept {
-        commands: Vec<RenderCommand>,
-        clear: Option<Color>,
-        /// The last frame reached the target whole.
-        complete: bool,
-        /// The damage of the frame being drawn, if only that is redrawn.
-        damage: Option<Rect>,
-        replays: u32,
+        /// What the last frame was cleared to, if it reached the target whole.
+        held: Option<Color>,
+        /// What the frame being drawn is cleared to.
+        clear: Color,
+        /// The parts of the frame being drawn, if only they are redrawn.
+        parts: Option<Damage>,
     }
-
-    /// More changes than this are redrawn as the one damaged rectangle.
-    const PARTS: usize = 8;
 
     fn overlaps(a: Rect, b: Rect) -> bool {
         a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0
-    }
-
-    impl Kept {
-        /// What to redraw. The damage is one rectangle, which for two small
-        /// changes far apart is most of the window. Where the lists differ only
-        /// in a few drawings, those alone are it.
-        fn changes(&self, next: &[RenderCommand], damage: Rect) -> Vec<Rect> {
-            let whole = vec![damage];
-            if self.commands.len() != next.len() {
-                return whole;
-            }
-            let mut parts: Vec<Rect> = Vec::new();
-            for (old, new) in self.commands.iter().zip(next) {
-                if old == new {
-                    continue;
-                }
-                let (Some(old), Some(new)) = (old.reach(), new.reach()) else {
-                    return whole;
-                };
-                let mut part = old.union(new);
-                // Parts that touch are one, so that nothing is drawn twice.
-                while let Some(i) = parts.iter().position(|&other| overlaps(part, other)) {
-                    part = part.union(parts.swap_remove(i));
-                }
-                parts.push(part);
-                if parts.len() > PARTS {
-                    return whole;
-                }
-            }
-            // Nothing to see in the lists: trust the damage.
-            if parts.is_empty() { whole } else { parts }
-        }
-
-        fn remember(&mut self, next: &[RenderCommand]) {
-            if self.commands.len() != next.len() {
-                self.commands.clear();
-                self.commands.extend_from_slice(next);
-                return;
-            }
-            for (old, new) in self.commands.iter_mut().zip(next) {
-                if old != new {
-                    old.clone_from(new);
-                }
-            }
-        }
     }
 }
 
@@ -1600,7 +1540,7 @@ fn hidden_target_resizes_and_recovers_after_release() {
             width: w,
             height: h,
             scale,
-            damage: Some(Rect::new(0., 0., 8., 8.)),
+            damage: Some(Rect::new(0., 0., 8., 8.).into()),
             clear: Color::WHITE,
             list: &scene,
         };
