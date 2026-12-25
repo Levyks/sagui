@@ -87,7 +87,7 @@ matters to you:
 Sizes in bytes. "fat LTO" is the profile of this repository (`lto = "fat"`,
 `codegen-units = 1`, `strip`); "abort" is stock release with `panic = "abort"`.
 `scripts/check-size.ps1` fails when an example is over its limit in
-`benchmarks/size-limits.json`, about 1% above these sizes.
+`benchmarks/size-limits.json`, which holds the fat LTO sizes of 0.5.0 below.
 
 | Example | Version | fat LTO | stock | abort |
 |---|---|---:|---:|---:|
