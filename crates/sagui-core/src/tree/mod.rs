@@ -2821,7 +2821,7 @@ impl UiTree {
     /// for longer, by
     /// [`PaintCx::repaint_after`](crate::render::PaintCx::repaint_after).
     pub fn next_frame_in(&self) -> Option<web_time::Duration> {
-        if self.window_hidden.1.get_untracked() {
+        if self.window_hidden.with(|hidden| *hidden) {
             return None;
         }
         let ticking = self.active_animations.iter();
