@@ -3,7 +3,8 @@ plugins {
 }
 
 ext.rustProject = file('../..')
-ext.rustLibrary = 'my_app'
+// `[lib] name` in Cargo.toml.
+ext.rustLibrary = 'app'
 // Devices of the last years, and the emulator on a PC. Add 'armeabi-v7a' for old phones.
 ext.rustAbis = ['arm64-v8a', 'x86_64']
 

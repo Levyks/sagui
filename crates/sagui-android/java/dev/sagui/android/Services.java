@@ -8,11 +8,11 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
+import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -35,6 +35,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.ref.WeakReference;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
@@ -74,7 +76,11 @@ public final class Services {
     // Static, so that requests outlive an activity that is made anew.
     private static final SparseArray<Pending> pending = new SparseArray<>();
     private static final Handler main = new Handler(Looper.getMainLooper());
-    private static WeakReference<Context> context = new WeakReference<>(null);
+    // What a background thread may still use after the activity is gone.
+    private static volatile Context app;
+    /** The activity of the newest view, its name kept for notifications. */
+    private static volatile WeakReference<Activity> shownBy = new WeakReference<>(null);
+    private static volatile ComponentName component;
     private static int codes;
 
     private Services() {}
@@ -92,8 +98,15 @@ public final class Services {
     private static native void tapped(int id);
 
     static void attach(Context shown) {
-        boolean first = context.get() == null;
-        context = new WeakReference<>(shown);
+        boolean first = app == null;
+        app = shown.getApplicationContext();
+        Context at = shown;
+        while (at instanceof ContextWrapper && !(at instanceof Activity)) {
+            at = ((ContextWrapper) at).getBaseContext();
+        }
+        Activity found = at instanceof Activity ? (Activity) at : null;
+        shownBy = new WeakReference<>(found);
+        if (found != null) component = found.getComponentName();
         if (!first) return;
         File root = shareRoot();
         new Thread(() -> forget(root)).start();
@@ -124,30 +137,42 @@ public final class Services {
         return provider == null || !context().getPackageName().equals(provider.packageName);
     }
 
+    /**
+     * A file that no backup takes to another device, where the system would not know
+     * what was asked here.
+     */
+    private static File kept(String name) {
+        File folder = new File(context().getNoBackupFilesDir(), "sagui");
+        folder.mkdirs();
+        return new File(folder, name);
+    }
+
     /** Known only to this application, so that no other can say a notification was tapped. */
-    private static String secret() {
-        SharedPreferences kept = asked();
-        String secret = kept.getString("secret", null);
-        if (secret == null) {
-            secret = java.util.UUID.randomUUID().toString();
-            kept.edit().putString("secret", secret).apply();
+    private static synchronized String secret() {
+        File file = kept("secret");
+        try {
+            if (file.length() > 0) {
+                return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+            }
+            String secret = java.util.UUID.randomUUID().toString();
+            Files.write(file.toPath(), secret.getBytes(StandardCharsets.UTF_8));
+            return secret;
+        } catch (IOException error) {
+            throw new IllegalStateException(error);
         }
-        return secret;
     }
 
     private static Context context() {
-        Context shown = context.get();
-        if (shown == null) throw new IllegalStateException("there is no view");
-        return shown;
+        Context at = app;
+        if (at == null) throw new IllegalStateException("there is no view");
+        return at;
     }
 
+    /** For what only an activity can do. */
     private static Activity activity() {
-        Context at = context();
-        while (at instanceof ContextWrapper) {
-            if (at instanceof Activity) return (Activity) at;
-            at = ((ContextWrapper) at).getBaseContext();
-        }
-        throw new IllegalStateException("there is no activity");
+        Activity at = shownBy.get();
+        if (at == null || at.isDestroyed()) throw new IllegalStateException("there is no activity");
+        return at;
     }
 
     private static int remember(long ticket, byte[] bytes, int permission) {
@@ -243,7 +268,13 @@ public final class Services {
                 send.setClipData(clip);
                 send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             }
-            activity().startActivity(Intent.createChooser(send, title));
+            Intent chooser = Intent.createChooser(send, title);
+            Activity at = shownBy.get();
+            if (at != null && !at.isDestroyed()) {
+                at.startActivity(chooser);
+            } else {
+                context().startActivity(chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            }
             return null;
         } catch (Exception error) {
             return why(error);
@@ -333,6 +364,18 @@ public final class Services {
             byte[] part = new byte[64 * 1024];
             for (int n = in.read(part); n >= 0; n = in.read(part)) all.write(part, 0, n);
             return all.toByteArray();
+        }
+    }
+
+    /**
+     * A new intent closed whatever was over the activity, such as when the icon is
+     * tapped while a file picker is open. Those never answer, so this does.
+     */
+    static void closedPickers() {
+        for (int i = pending.size() - 1; i >= 0; i--) {
+            if (pending.valueAt(i).permission < 0) {
+                onActivityResult(pending.keyAt(i), Activity.RESULT_CANCELED, null);
+            }
         }
     }
 
@@ -442,10 +485,6 @@ public final class Services {
         }
     }
 
-    private static SharedPreferences asked() {
-        return context().getSharedPreferences("dev.sagui.asked", Context.MODE_PRIVATE);
-    }
-
     static int permission(int permission) {
         NotificationManager notifications =
                 (NotificationManager) context().getSystemService(Context.NOTIFICATION_SERVICE);
@@ -457,14 +496,22 @@ public final class Services {
         if (names.length == 0) return UNDECLARED;
         for (String name : names) {
             if (context().checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED) {
+                // Taken back later, the system asks again.
+                for (String each : names) kept("refused." + each).delete();
                 return permission != NOTIFICATIONS || notifications.areNotificationsEnabled()
                         ? GRANTED : DENIED;
             }
         }
-        // The system does not say "for good"; asked before and no reason to explain means it.
-        boolean rationale = false;
-        for (String name : names) rationale |= activity().shouldShowRequestPermissionRationale(name);
-        return !rationale && asked().getBoolean(names[0], false) ? DENIED : PROMPT;
+        // The system does not say "for good"; refused before and now no reason to
+        // explain means it. Without an activity there is no telling.
+        Activity at = shownBy.get();
+        if (at == null) return PROMPT;
+        boolean refused = false;
+        for (String name : names) {
+            if (at.shouldShowRequestPermissionRationale(name)) return PROMPT;
+            refused |= kept("refused." + name).exists();
+        }
+        return refused ? DENIED : PROMPT;
     }
 
     static String requestPermission(long ticket, int permission) {
@@ -495,11 +542,17 @@ public final class Services {
         Pending request = pending.get(code);
         if (request == null || request.permission < 0) return false;
         pending.remove(code);
-        // Empty when the system dropped the request.
-        if (permissions.length > 0) {
-            SharedPreferences.Editor editor = asked().edit();
-            for (String name : permissions) editor.putBoolean(name, true);
-            editor.apply();
+        // A dialog that was only dismissed gives no reason to explain, as before it
+        // was shown. A real refusal does, the first time.
+        Activity at = shownBy.get();
+        for (String name : permissions) {
+            if (at != null && at.shouldShowRequestPermissionRationale(name)) {
+                try {
+                    kept("refused." + name).createNewFile();
+                } catch (IOException error) {
+                    android.util.Log.w("sagui", "could not note a refusal", error);
+                }
+            }
         }
         int state = permission(request.permission);
         main.post(() -> permitted(request.ticket, state));
@@ -517,7 +570,8 @@ public final class Services {
             CharSequence app = at.getApplicationInfo().loadLabel(at.getPackageManager());
             manager.createNotificationChannel(
                     new NotificationChannel(CHANNEL, app, NotificationManager.IMPORTANCE_DEFAULT));
-            Intent open = new Intent(at, activity().getClass());
+            if (component == null) return "there is no activity";
+            Intent open = new Intent().setComponent(component);
             open.putExtra(TAPPED, id);
             open.putExtra(SECRET, secret());
             open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -545,7 +599,7 @@ public final class Services {
     private static int icon() {
         try {
             ActivityInfo info = context().getPackageManager()
-                    .getActivityInfo(activity().getComponentName(), PackageManager.GET_META_DATA);
+                    .getActivityInfo(component, PackageManager.GET_META_DATA);
             int named = info.metaData == null ? 0 : info.metaData.getInt("dev.sagui.notificationIcon");
             if (named != 0) return named;
         } catch (PackageManager.NameNotFoundException ignored) {

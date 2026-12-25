@@ -3,9 +3,10 @@ name = "my-app"
 version = "0.1.0"
 edition = "2024"
 
-# Android loads the library; the desktop program calls it.
+# Android loads the library; the desktop program calls it. Its own name stays
+# `app`, so that renaming the package changes no code.
 [lib]
-name = "my_app"
+name = "app"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies.sagui]

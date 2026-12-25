@@ -247,9 +247,21 @@ macro_rules! android_main {
         #[cfg(target_os = "android")]
         #[unsafe(no_mangle)]
         extern "C" fn sagui_android_main() {
-            $start();
+            $crate::__android_start(|| {
+                $start();
+            });
         }
     };
+}
+
+/// What [`android_main!`] calls.
+#[cfg(target_os = "android")]
+#[doc(hidden)]
+pub fn __android_start(run: fn()) {
+    #[cfg(feature = "android")]
+    sagui_android::start(run);
+    #[cfg(not(feature = "android"))]
+    run();
 }
 
 /// `App::run` on Android, where it hands the application to the view and returns.
