@@ -1,7 +1,7 @@
 //! Every public widget takes its colours, corners, text sizes and control
 //! heights from the theme. The theme here gives each token a value no default
 //! has, so that whatever a widget paints on its own account stands out.
-#![cfg(feature = "headless")]
+#![cfg(all(feature = "headless", feature = "devtools"))]
 
 use sagui::core::command::KeyChord;
 use sagui::core::render::{Icon, PathGeometry, RenderCommand};

@@ -1,5 +1,5 @@
 //! Calendar, date, range and time fields and the colour picker.
-#![cfg(feature = "headless")]
+#![cfg(all(feature = "headless", feature = "locale-en"))]
 
 use sagui::headless::TestApp;
 use sagui::prelude::*;

@@ -769,8 +769,10 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "locale-en")]
     struct Missing;
 
+    #[cfg(feature = "locale-en")]
     impl NativeContent for Missing {
         fn attach(
             &self,
@@ -1024,6 +1026,8 @@ mod tests {
         assert_eq!(ui.tree.focused(), Some(ui.slot));
     }
 
+    // A cover is given the locale, so it needs one.
+    #[cfg(feature = "locale-en")]
     #[test]
     fn a_failed_view_is_dropped_and_shows_the_cover_with_a_retry() {
         type Retry = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
@@ -1119,6 +1123,8 @@ mod tests {
         assert_eq!(ui.focus_log(), ["release"]);
     }
 
+    // A cover is given the locale, so it needs one.
+    #[cfg(feature = "locale-en")]
     #[test]
     fn content_that_cannot_attach_fails_once_and_does_not_panic() {
         let mut tree = UiTree::new();

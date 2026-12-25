@@ -1063,6 +1063,7 @@ fn deliveries() -> RwSignal<Vec<Delivery>> {
     )
 }
 
+#[cfg(feature = "locale-en")]
 fn due_texts(ui: &TestApp) -> Vec<String> {
     let mut runs: Vec<_> = ui
         .text_runs()
@@ -1073,6 +1074,7 @@ fn due_texts(ui: &TestApp) -> Vec<String> {
     runs.into_iter().map(|run| run.text).collect()
 }
 
+#[cfg(feature = "locale-en")]
 #[test]
 fn a_date_column_follows_the_language_and_sorts_by_the_calendar() {
     let locale = |day_first: bool| {
