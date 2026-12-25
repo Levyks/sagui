@@ -69,5 +69,6 @@ demos! {
     tabs_linked
     rich_text
     custom_look
+    tokens
     aligned
 }

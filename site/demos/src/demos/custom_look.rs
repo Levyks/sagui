@@ -2,7 +2,8 @@ use sagui::prelude::*;
 
 /// Corners and sizes for every control inside, and two with colours of their own.
 fn paper() -> Theme {
-    Theme::sagui().radius(2.0).configure(|t| {
+    let base = if crate::is_dark() { Theme::sagui().dark() } else { Theme::sagui() };
+    base.radius(2.0).configure(|t| {
         t.slider.thumb = 20.0;
         t.slider.track = 6.0;
         t.toggle.width = 44.0;
@@ -32,5 +33,5 @@ fn controls() -> impl View {
 }
 
 pub fn view() -> impl View {
-    col![theme_scope(paper(), card(controls()).padding(20))].padding(24)
+    col![theme_scope(paper, card(controls()).padding(20))].padding(24)
 }

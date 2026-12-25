@@ -57,4 +57,5 @@ phone_bar 390 400
 tabs_linked 720 170
 rich_text 720 150 190
 custom_look 720 270
+tokens 720 660 1130
 aligned 720 150 330
