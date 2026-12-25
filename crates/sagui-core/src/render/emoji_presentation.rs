@@ -1,5 +1,5 @@
-//! Unicode 16.0 `Emoji_Presentation`: the characters shown as colour emoji
-//! unless U+FE0E follows.
+//! What is shown as a colour emoji and what as text, the same for every
+//! renderer. The table is `Emoji_Presentation` of Unicode 16.0.
 
 const RANGES: [(u32, u32); 80] = [
     (0x231A, 0x231B),
@@ -111,4 +111,57 @@ fn text_symbols_are_not_emoji_by_default() {
             .chars()
             .any(is_emoji_presentation)
     );
+}
+
+/// The length in bytes of the emoji sequence at the start of `text`: an emoji,
+/// by default or through U+FE0F, with what joins it (skin tone, keycap, the
+/// second letter of a flag, tags, U+200D and what follows it). `None` for text,
+/// which a symbol such as ✔ or a digit is on its own.
+pub fn emoji_sequence(text: &str) -> Option<usize> {
+    let mut chars = text.chars();
+    let first = chars.next()?;
+    let next = chars.next();
+    let asked = next == Some('\u{FE0F}');
+    if first < '\u{A9}' {
+        // Only the keycaps.
+        let keycap = matches!(first, '0'..='9' | '#' | '*') && asked;
+        return (keycap && chars.next() == Some('\u{20E3}')).then_some(7);
+    }
+    if !(asked || is_emoji_presentation(first) && next != Some('\u{FE0E}')) {
+        return None;
+    }
+    let regional = |ch| ('\u{1F1E6}'..='\u{1F1FF}').contains(&ch);
+    // A third regional indicator begins the next flag.
+    let mut second = regional(first);
+    let mut joined = false;
+    let mut len = first.len_utf8();
+    for ch in text[len..].chars() {
+        let flag = second && regional(ch);
+        let part = matches!(ch, '\u{FE0F}' | '\u{20E3}' | '\u{200D}')
+            || matches!(ch, '\u{1F3FB}'..='\u{1F3FF}' | '\u{E0020}'..='\u{E007F}');
+        if !(part || joined || flag) {
+            break;
+        }
+        second &= !flag;
+        joined = ch == '\u{200D}';
+        len += ch.len_utf8();
+    }
+    Some(len)
+}
+
+#[test]
+fn a_sequence_ends_where_the_emoji_does() {
+    for (text, first) in [
+        ("😀😀", "😀"),
+        ("👍🏽 a", "👍🏽"),
+        ("👨\u{200D}👩\u{200D}👧!", "👨\u{200D}👩\u{200D}👧"),
+        ("🇧🇷🇺🇸", "🇧🇷"),
+        ("1\u{FE0F}\u{20E3}2", "1\u{FE0F}\u{20E3}"),
+        ("❤\u{FE0F}❤", "❤\u{FE0F}"),
+    ] {
+        assert_eq!(emoji_sequence(text), Some(first.len()), "{text:?}");
+    }
+    for text in ["", "a", "1", "1\u{FE0F}", "❤", "✔ ", "😀\u{FE0E}"] {
+        assert_eq!(emoji_sequence(text), None, "{text:?}");
+    }
 }

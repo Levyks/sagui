@@ -2,7 +2,7 @@
 //! support is all or nothing for a draw call, and would also colour text
 //! symbols such as ✔ and ❤, so those parts are found here. The measurer and the
 //! renderer both use it.
-use sagui_core::render::is_emoji_presentation;
+use sagui_core::render::{emoji_sequence, is_emoji_presentation};
 
 /// One emoji sequence, in UTF-16 units.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,37 +23,22 @@ pub(crate) fn emoji_ranges(text: &str) -> Option<Vec<EmojiRange>> {
         return None;
     }
     let mut ranges = Vec::new();
-    let mut chars = text.chars().peekable();
-    let mut at = 0;
-    while let Some(ch) = chars.next() {
-        let start = at;
-        at += ch.len_utf16() as u32;
-        let next = chars.peek().copied();
-        // Digits with U+FE0F are left alone: Direct2D has no colour for them.
-        let asked = next == Some('\u{FE0F}') && ch >= '\u{A9}';
-        if !(asked || is_emoji_presentation(ch) && next != Some('\u{FE0E}')) {
-            continue;
+    let (mut rest, mut at) = (text, 0);
+    while let Some(ch) = rest.chars().next() {
+        // Keycaps are left alone: Direct2D has no colour for them.
+        let found = emoji_sequence(rest).filter(|_| ch >= '\u{A9}');
+        let (part, after) = rest.split_at(found.unwrap_or(ch.len_utf8()));
+        rest = after;
+        let len = part.encode_utf16().count() as u32;
+        if found.is_some() {
+            let asked = !is_emoji_presentation(ch);
+            ranges.push(EmojiRange {
+                start: at,
+                len,
+                asked,
+            });
         }
-        let mut regional = ('\u{1F1E6}'..='\u{1F1FF}').contains(&ch);
-        let mut joined = false;
-        while let Some(&ch) = chars.peek() {
-            let flag = regional && ('\u{1F1E6}'..='\u{1F1FF}').contains(&ch);
-            let part = matches!(ch, '\u{FE0F}' | '\u{20E3}' | '\u{200D}')
-                || matches!(ch, '\u{1F3FB}'..='\u{1F3FF}' | '\u{E0020}'..='\u{E007F}');
-            if !(part || joined || flag) {
-                break;
-            }
-            // A third regional indicator begins the next flag.
-            regional &= !flag;
-            joined = ch == '\u{200D}';
-            chars.next();
-            at += ch.len_utf16() as u32;
-        }
-        ranges.push(EmojiRange {
-            start,
-            len: at - start,
-            asked: asked && !is_emoji_presentation(ch),
-        });
+        at += len;
     }
     (!ranges.is_empty()).then_some(ranges)
 }

@@ -18,10 +18,10 @@ mod win32 {
     };
     use sagui_core::style::{FontFamily, FontSpec, FontWeight};
     use std::cell::RefCell;
-    use windows::Foundation::Numerics::{Matrix3x2, Vector2 as D2D_POINT_2F};
+    use windows::Foundation::Numerics::Vector2 as D2D_POINT_2F;
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Direct2D::Common::{
-        D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE, D2D1_ALPHA_MODE_PREMULTIPLIED,
+        D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE, D2D1_ALPHA_MODE_PREMULTIPLIED,
         D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
         D2D1_FIGURE_END_OPEN, D2D1_FILL_MODE_ALTERNATE, D2D1_FILL_MODE_WINDING, D2D1_GRADIENT_STOP,
         D2D1_PIXEL_FORMAT,
@@ -29,25 +29,26 @@ mod win32 {
     use windows::Win32::Graphics::Direct2D::{
         D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
         D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_CAP_STYLE_FLAT,
-        D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_SQUARE, D2D1_DASH_STYLE_CUSTOM, D2D1_DASH_STYLE_SOLID,
-        D2D1_DRAW_TEXT_OPTIONS, D2D1_DRAW_TEXT_OPTIONS_CLIP,
-        D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
-        D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2,
-        D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LAYER_OPTIONS_NONE, D2D1_LAYER_PARAMETERS,
+        D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_SQUARE, D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE,
+        D2D1_DASH_STYLE_CUSTOM, D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS,
+        D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+        D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
+        D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2, D2D1_HWND_RENDER_TARGET_PROPERTIES,
         D2D1_LINE_JOIN_BEVEL, D2D1_LINE_JOIN_MITER_OR_BEVEL, D2D1_LINE_JOIN_ROUND,
         D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
         D2D1_QUADRATIC_BEZIER_SEGMENT, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
         D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT,
-        D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE, D2D1CreateFactory,
-        ID2D1Brush, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1PathGeometry, ID2D1RenderTarget,
+        D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE,
+        D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1Bitmap, ID2D1Brush,
+        ID2D1Factory, ID2D1HwndRenderTarget, ID2D1PathGeometry, ID2D1RenderTarget,
         ID2D1SolidColorBrush, ID2D1StrokeStyle,
     };
     use windows::Win32::Graphics::DirectWrite::{
         DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_ITALIC,
         DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL,
-        DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_HIT_TEST_METRICS, DWRITE_MEASURING_MODE_NATURAL,
-        DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory,
-        IDWriteTextFormat, IDWriteTextLayout,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_HIT_TEST_METRICS, DWRITE_LINE_METRICS,
+        DWRITE_MEASURING_MODE_NATURAL, DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_NO_WRAP,
+        DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
     };
     use windows::Win32::Graphics::Dxgi::Common::{
         DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
@@ -131,85 +132,83 @@ mod win32 {
     /// Names the emoji font for the symbols which were asked to be emoji. What is
     /// measured and what is drawn both pass through here.
     fn set_emoji_fonts(layout: &IDWriteTextLayout, emoji: &[EmojiRange]) {
-        for range in emoji.iter().filter(|range| range.asked) {
-            let family = windows::core::w!("Segoe UI Emoji");
+        for range in emoji {
+            let at = text_range(range.start, range.len);
             // Without the font the text font draws the character, as before.
-            let _ = unsafe { layout.SetFontFamilyName(family, text_range(range.start, range.len)) };
+            unsafe {
+                // Emoji stay upright in italic text. A slanted one would
+                // also lean out of the box it is drawn in.
+                let _ = layout.SetFontStyle(DWRITE_FONT_STYLE_NORMAL, at);
+                if range.asked {
+                    let _ = layout.SetFontFamilyName(windows::core::w!("Segoe UI Emoji"), at);
+                }
+            }
         }
     }
 
-    /// Draws `layout`, which holds `emoji`, in two passes: the text as always with
-    /// the emoji unseen, then each emoji in its box with colour fonts on, which
-    /// would colour text symbols too. Colour glyphs ignore the brush, so a
-    /// translucent colour fades them through a layer.
-    #[allow(clippy::too_many_arguments)]
-    fn draw_with_emoji(
-        rt: &ID2D1RenderTarget,
-        brush: &ID2D1SolidColorBrush,
-        layout: &IDWriteTextLayout,
-        origin: D2D_POINT_2F,
-        emoji: &[EmojiRange],
-        units: u32,
-        color: Color,
-        options: D2D1_DRAW_TEXT_OPTIONS,
-    ) -> windows::core::Result<()> {
-        set_emoji_fonts(layout, emoji);
-        unsafe {
-            let unseen = rt.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?;
-            for range in emoji {
-                layout.SetDrawingEffect(&unseen, text_range(range.start, range.len))?;
-            }
-            rt.DrawTextLayout(origin, layout, brush, options);
+    /// What an emoji bitmap was made from: the sequence, the font family, size
+    /// and weight, the scale and the colour a sequence without colour takes.
+    type EmojiKey = (String, String, u32, FontWeight, u32, [u8; 3]);
 
-            layout.SetDrawingEffect(&unseen, text_range(0, units))?;
-            if color.a < 255 {
-                brush.SetColor(&to_d2d_color(Color::rgb(color.r, color.g, color.b)));
-            }
-            for range in emoji {
-                layout.SetDrawingEffect(None, text_range(range.start, range.len))?;
-                let mut boxes = [DWRITE_HIT_TEST_METRICS::default()];
-                let mut count = 0;
-                layout.HitTestTextRange(
-                    range.start,
-                    range.len,
-                    origin.x,
-                    origin.y,
-                    Some(&mut boxes),
-                    &mut count,
-                )?;
-                let [at] = boxes;
-                let clip = D2D_RECT_F {
-                    left: at.left,
-                    top: at.top,
-                    right: at.left + at.width,
-                    bottom: at.top + at.height,
-                };
-                rt.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
-                if color.a < 255 {
-                    let layer = D2D1_LAYER_PARAMETERS {
-                        contentBounds: clip,
-                        maskAntialiasMode: D2D1_ANTIALIAS_MODE_ALIASED,
-                        maskTransform: Matrix3x2::identity(),
-                        opacity: f32::from(color.a) / 255.0,
-                        layerOptions: D2D1_LAYER_OPTIONS_NONE,
-                        ..Default::default()
-                    };
-                    rt.PushLayer(&layer, None);
-                }
-                rt.DrawTextLayout(
-                    origin,
-                    layout,
-                    brush,
-                    options | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-                );
-                if color.a < 255 {
-                    rt.PopLayer();
-                }
-                rt.PopAxisAlignedClip();
-                layout.SetDrawingEffect(&unseen, text_range(range.start, range.len))?;
-            }
+    /// One emoji drawn once, as Direct2D takes half a millisecond for each
+    /// colour glyph, every time.
+    #[derive(Clone)]
+    struct EmojiBitmap {
+        bitmap: ID2D1Bitmap,
+        /// The empty border around the glyph's box.
+        pad: f32,
+        baseline: f32,
+    }
+
+    fn baseline_of(layout: &IDWriteTextLayout) -> windows::core::Result<f32> {
+        let mut lines = [DWRITE_LINE_METRICS::default()];
+        let mut count = 0;
+        unsafe { layout.GetLineMetrics(Some(&mut lines), &mut count)? };
+        Ok(lines[0].baseline)
+    }
+
+    /// Draws one emoji sequence with colour fonts on, on a clear bitmap.
+    fn emoji_bitmap(
+        rt: &ID2D1RenderTarget,
+        layout: &IDWriteTextLayout,
+        scale: f32,
+        color: Color,
+    ) -> windows::core::Result<EmojiBitmap> {
+        unsafe {
+            let mut metrics = Default::default();
+            layout.GetMetrics(&mut metrics)?;
+            // Some glyphs reach a little past their advance.
+            let pad = (metrics.height / 4.0).ceil();
+            // Whole pixels, so that the bitmap is not stretched when drawn.
+            let whole = |length: f32| ((length + 2.0 * pad) * scale).ceil() / scale;
+            let size = D2D_SIZE_F {
+                width: whole(metrics.widthIncludingTrailingWhitespace),
+                height: whole(metrics.height),
+            };
+            let target = rt.CreateCompatibleRenderTarget(
+                Some(&size),
+                None,
+                None,
+                D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE,
+            )?;
+            let opaque = Color::rgb(color.r, color.g, color.b);
+            let brush = target.CreateSolidColorBrush(&to_d2d_color(opaque), None)?;
+            target.BeginDraw();
+            target.Clear(Some(&D2D1_COLOR_F::default()));
+            target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            target.DrawTextLayout(
+                D2D_POINT_2F { x: pad, y: pad },
+                layout,
+                &brush,
+                D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+            );
+            target.EndDraw(None, None)?;
+            Ok(EmojiBitmap {
+                bitmap: target.GetBitmap()?,
+                pad,
+                baseline: baseline_of(layout)?,
+            })
         }
-        Ok(())
     }
 
     /// `sagui_core::render::TextMeasurer` backed by DirectWrite (`IDWriteTextLayout`).
@@ -373,6 +372,8 @@ mod win32 {
         default_family: String,
         language_tag: String,
         formats: FxHashMap<FormatKey, IDWriteTextFormat>,
+        /// Belong to the target, so they go when it does.
+        emoji: FxHashMap<EmojiKey, EmojiBitmap>,
         width: u32,
         height: u32,
         dpi_scale: f64,
@@ -417,6 +418,7 @@ mod win32 {
                 default_family: family.unwrap_or_else(|| "Segoe UI".to_owned()),
                 language_tag: language_tag.to_owned(),
                 formats: FxHashMap::default(),
+                emoji: FxHashMap::default(),
                 width: width.max(1),
                 height: height.max(1),
                 dpi_scale: 1.0,
@@ -527,8 +529,95 @@ mod win32 {
             }
             let brush = unsafe { rt.CreateSolidColorBrush(&to_d2d_color(Color::WHITE), None) }
                 .map_err(|e| format!("CreateSolidColorBrush failed: {e}"))?;
+            self.emoji.clear();
             self.rt = Some(rt);
             self.brush = Some(brush);
+            Ok(())
+        }
+
+        /// Draws a string which holds `emoji`: the text as always with the
+        /// emoji unseen, then a bitmap of each emoji. Colour fonts cannot be on
+        /// for the whole string, as that colours text symbols too.
+        #[allow(clippy::too_many_arguments)]
+        fn draw_with_emoji(
+            &mut self,
+            rt: &ID2D1RenderTarget,
+            brush: &ID2D1SolidColorBrush,
+            (text, emoji, format): (&str, &[EmojiRange], &IDWriteTextFormat),
+            (family, size, weight): (&str, f32, FontWeight),
+            origin: D2D_POINT_2F,
+            color: Color,
+            options: D2D1_DRAW_TEXT_OPTIONS,
+        ) -> windows::core::Result<()> {
+            let wide: Vec<u16> = text.encode_utf16().collect();
+            let scale = self.dpi_scale as f32;
+            unsafe {
+                let layout = self
+                    .dwrite
+                    .CreateTextLayout(&wide, format, 4096.0, size * 2.0)?;
+                set_emoji_fonts(&layout, emoji);
+                let unseen = rt.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?;
+                for range in emoji {
+                    layout.SetDrawingEffect(&unseen, text_range(range.start, range.len))?;
+                }
+                rt.DrawTextLayout(origin, &layout, brush, options);
+                let baseline = origin.y + baseline_of(&layout)?;
+
+                for range in emoji {
+                    let mut boxes = [DWRITE_HIT_TEST_METRICS::default()];
+                    let mut count = 0;
+                    layout.HitTestTextRange(
+                        range.start,
+                        range.len,
+                        origin.x,
+                        origin.y,
+                        Some(&mut boxes),
+                        &mut count,
+                    )?;
+                    let units = &wide[range.start as usize..][..range.len as usize];
+                    let key = (
+                        String::from_utf16_lossy(units),
+                        family.to_owned(),
+                        size.to_bits(),
+                        weight,
+                        scale.to_bits(),
+                        [color.r, color.g, color.b],
+                    );
+                    let drawn = match self.emoji.get(&key) {
+                        Some(drawn) => drawn.clone(),
+                        None => {
+                            let own =
+                                self.dwrite
+                                    .CreateTextLayout(units, format, 4096.0, size * 2.0)?;
+                            let whole = EmojiRange { start: 0, ..*range };
+                            set_emoji_fonts(&own, &[whole]);
+                            let drawn = emoji_bitmap(rt, &own, scale, color)?;
+                            if self.emoji.len() >= 256 {
+                                self.emoji.clear();
+                            }
+                            self.emoji.insert(key, drawn.clone());
+                            drawn
+                        }
+                    };
+                    let snap = |at: f32| (at * scale).round() / scale;
+                    let [at] = boxes;
+                    let x = snap(at.left - drawn.pad);
+                    let y = snap(baseline - drawn.baseline - drawn.pad);
+                    let extent = drawn.bitmap.GetSize();
+                    rt.DrawBitmap(
+                        &drawn.bitmap,
+                        Some(&D2D_RECT_F {
+                            left: x,
+                            top: y,
+                            right: x + extent.width,
+                            bottom: y + extent.height,
+                        }),
+                        f32::from(color.a) / 255.0,
+                        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                        None,
+                    );
+                }
+            }
             Ok(())
         }
 
@@ -1090,24 +1179,19 @@ mod win32 {
                             }
                             continue;
                         };
-                        let drawn = unsafe {
-                            self.dwrite.CreateTextLayout(
-                                &wide,
-                                &fmt,
-                                layout_rect.right - layout_rect.left,
-                                layout_rect.bottom - layout_rect.top,
-                            )
-                        }
-                        .and_then(|layout| {
-                            let origin = D2D_POINT_2F {
-                                x: layout_rect.left,
-                                y: layout_rect.top,
-                            };
-                            let units = wide.len() as u32;
-                            draw_with_emoji(
-                                &rt, &brush, &layout, origin, &emoji, units, *color, options,
-                            )
-                        });
+                        let origin = D2D_POINT_2F {
+                            x: layout_rect.left,
+                            y: layout_rect.top,
+                        };
+                        let drawn = self.draw_with_emoji(
+                            &rt,
+                            &brush,
+                            (text, &emoji, &fmt),
+                            (&family, *font_size as f32, font.weight),
+                            origin,
+                            *color,
+                            options,
+                        );
                         if drawn.is_err() {
                             self.failure = Some(FrameError::Failed("DirectWrite text layout"));
                         }
