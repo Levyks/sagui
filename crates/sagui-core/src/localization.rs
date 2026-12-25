@@ -630,15 +630,6 @@ impl Localization {
 /// Locale packs available through the corresponding Cargo features.
 pub mod packs {
     #[cfg(any(
-        feature = "locale-en",
-        feature = "locale-pt-br",
-        feature = "locale-de-de",
-        feature = "locale-es-es",
-        feature = "locale-fr-fr",
-        feature = "locale-ja-jp",
-        feature = "locale-zh-cn"
-    ))]
-    #[cfg(any(
         feature = "locale-pt-br",
         feature = "locale-de-de",
         feature = "locale-es-es",
@@ -647,6 +638,15 @@ pub mod packs {
         feature = "locale-zh-cn"
     ))]
     use super::{DateOrder, Weekday};
+    #[cfg(any(
+        feature = "locale-en",
+        feature = "locale-pt-br",
+        feature = "locale-de-de",
+        feature = "locale-es-es",
+        feature = "locale-fr-fr",
+        feature = "locale-ja-jp",
+        feature = "locale-zh-cn"
+    ))]
     use super::{LocaleFormats, Localization, Message};
 
     #[cfg(feature = "locale-en")]
