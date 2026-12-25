@@ -52,13 +52,28 @@ pub(crate) struct Driver {
     pub(super) paint: fn(&mut UiTree, &mut RenderList, &Theme),
 }
 
+/// No browser backend reports dropped files, so a browser build leaves their code out.
+const FILES: bool = !cfg!(target_arch = "wasm32");
+
 pub(super) static DRIVER: Driver = Driver {
     press: UiTree::arm_at,
     long_press: UiTree::fire_long_press,
-    route_files: UiTree::route_files,
-    end_files: UiTree::end_files,
-    file: UiTree::note_file,
-    deliver_files: UiTree::deliver_noted_files,
+    route_files: if FILES {
+        UiTree::route_files
+    } else {
+        |_, _, _| false
+    },
+    end_files: if FILES { UiTree::end_files } else { |_| {} },
+    file: if FILES {
+        UiTree::note_file
+    } else {
+        |_, _, _| {}
+    },
+    deliver_files: if FILES {
+        UiTree::deliver_noted_files
+    } else {
+        |_, _| false
+    },
     paint: UiTree::paint_drop_marks,
 };
 
