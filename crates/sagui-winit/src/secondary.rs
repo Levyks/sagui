@@ -67,6 +67,7 @@ impl WinitAppHandler {
         {
             attrs = attrs.with_window_icon(Some(icon));
         }
+        attrs = crate::identity::name_window(attrs, self.app_id.as_deref());
         let title_theme = self.native_theme(tree.theme().dark);
         attrs = attrs.with_theme(title_theme);
         let Ok(window) = event_loop.create_window(attrs) else {

@@ -72,6 +72,7 @@ pub mod dialogs;
 mod files;
 #[cfg(all(test, windows, has_sw))]
 mod hidden_windows;
+mod identity;
 mod input;
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
@@ -255,6 +256,9 @@ impl WinitPlatformHost {
 
 impl PlatformHost for WinitPlatformHost {
     fn run(self, config: AppConfig, build_root: Option<RootBuilder>) {
+        if let Some(id) = &config.app_id {
+            identity::name_process(id);
+        }
         let backend_chain = match self.backend {
             // Explicit selection is strict: exactly this backend, no fallback.
             Some(backend) => chosen_chain(backend, std::env::var("WGPU_BACKEND").ok().as_deref()),
@@ -327,6 +331,8 @@ pub(crate) struct WinitAppHandler {
     pub(crate) font_bytes: Option<Arc<[u8]>>,
     #[cfg(target_arch = "wasm32")]
     mount_id: Option<String>,
+    /// See `App::app_id`.
+    app_id: Option<String>,
     title: String,
     title_signal: Option<ReadSignal<String>>,
     initial_size: Size,
@@ -564,6 +570,7 @@ impl WinitAppHandler {
             font_bytes: config.font_bytes,
             #[cfg(target_arch = "wasm32")]
             mount_id: config.mount_id,
+            app_id: config.app_id,
             title: config.title,
             title_signal: config.title_signal,
             initial_size: config.size,
@@ -1335,6 +1342,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         if let sagui_core::platform::WindowStartupLocation::Manual(pt) = self.startup_location {
             attrs = attrs.with_position(winit::dpi::LogicalPosition::new(pt.x, pt.y));
         }
+        attrs = identity::name_window(attrs, self.app_id.as_deref());
         #[cfg(all(feature = "inspect", debug_assertions))]
         if inspect::in_background() {
             attrs = attrs.with_active(false);
