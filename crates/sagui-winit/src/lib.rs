@@ -164,7 +164,7 @@ impl PlatformHost for WinitPlatformHost {
     fn run(self, config: AppConfig, build_root: Option<RootBuilder>) {
         let backend_chain = match self.backend {
             // Explicit selection is strict: exactly this backend, no fallback.
-            Some(backend) => vec![backend],
+            Some(backend) => chosen_chain(backend, std::env::var("WGPU_BACKEND").ok().as_deref()),
             None => {
                 let chain = RenderBackend::fallback_chain();
                 assert!(
@@ -2058,4 +2058,36 @@ mod no_renderer {
     fn starting_a_window_says_which_features_bring_a_renderer() {
         WinitPlatformHost::new().run(AppConfig::default(), None);
     }
+}
+
+/// The renderers to try for an app which named `backend`.
+///
+/// Only that one, except where `WGPU_BACKEND` asks `wgpu` for OpenGL alone on
+/// Windows, which is not built: `wgpu` says so and the other renderers follow.
+fn chosen_chain(backend: RenderBackend, wgpu_backend: Option<&str>) -> Vec<RenderBackend> {
+    let mut chain = vec![backend];
+    #[cfg(all(windows, has_wgpu))]
+    if backend == RenderBackend::Wgpu
+        && wgpu_backend.is_some_and(|asked| {
+            ["gl", "gles", "opengl"]
+                .iter()
+                .any(|gl| asked.trim().eq_ignore_ascii_case(gl))
+        })
+    {
+        let others = RenderBackend::fallback_chain();
+        chain.extend(others.into_iter().filter(|&other| other != backend));
+    }
+    let _ = wgpu_backend;
+    chain
+}
+
+#[cfg(all(test, windows, has_wgpu))]
+#[test]
+fn asking_wgpu_for_opengl_on_windows_goes_on_to_the_other_renderers() {
+    let wgpu = RenderBackend::Wgpu;
+    assert_eq!(chosen_chain(wgpu, None), [wgpu]);
+    assert_eq!(chosen_chain(wgpu, Some("dx12,gl")), [wgpu]);
+    let chain = chosen_chain(wgpu, Some(" GL "));
+    assert_eq!(chain[0], wgpu, "wgpu says why it refuses");
+    assert_eq!(chain.len(), RenderBackend::fallback_chain().len());
 }

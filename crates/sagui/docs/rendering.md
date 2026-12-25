@@ -28,6 +28,14 @@ A widget's event handler can read the same name with `Cx::backend_name`.
 | `wgpu` | Supported desktop adapters | Full-frame GPU rendering. For windowless tests, `WgpuRenderer::new_headless` and `readback()` return an offscreen target and tightly packed premultiplied RGBA8 pixels. Readback waits for GPU completion. |
 | `headless` | Windowless | Command recording and semantic queries. Enable `pixels` for software PNG output. |
 
+## The graphics API under wgpu
+
+`wgpu` is asked for one API at a time, since asking about an API loads its drivers: on Windows DirectX 12, then Vulkan; on Linux Vulkan, then OpenGL; on macOS Metal. `WGPU_BACKEND` replaces the order. The instance is made once and kept until the process ends.
+
+OpenGL is not built on Windows: AMD's OpenGL driver (seen with `atio6axx.dll`) can fault when the process exits or hang when a thread ends, in a program using only `wgpu`. Where `WGPU_BACKEND` asks for OpenGL alone there, `wgpu` says so and fails, and an application which chose `wgpu` goes on to the other renderers. Linux keeps OpenGL.
+
+When `wgpu` fails on Windows and the software renderer takes over, it shows after DirectX 12. After Vulkan the window can go on showing the last `wgpu` frame.
+
 ## Submit a frame
 
 The common interface is `sagui::core::render::FrameRenderer`. Supply the complete display list in paint order, including when the damage is small. The extent is physical pixels. Geometry, rectangular clips and damage are logical device-independent pixels. Only the renderer converts to device pixels. The clear color, brushes and source images are straight-alpha sRGBA. Raw software output is premultiplied.
