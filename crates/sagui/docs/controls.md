@@ -147,10 +147,12 @@ Names on the left and values on the right. The names share the width of the
 longest, up to `name_width`. Below `stack_below` each name goes over its value.
 
 `detail` shows a text, which can be selected with the pointer or with Ctrl+A and
-Ctrl+C; long text wraps. `detail_view` shows any view. `copyable()` adds a button
-that shows while the pointer is over the row and is always a Tab stop;
-`copy_text(..)` copies another text than the one shown. Screen readers read each
-value with its name.
+Ctrl+C; long text wraps. `trimming(TextTrimming::MiddleEllipsis)` keeps it on one
+line instead, with the whole text in a tooltip when it is cut; a click, or Ctrl+C
+after Tab has reached it, then copies all of it. `detail_view` shows any view. `copyable()` adds a button
+to a text that shows while the pointer is over the row and is always a Tab stop;
+`copy_text(..)` copies another text than the one shown, and is how a view value
+gets a button. Screen readers read each value with its name.
 
 ## Metric card
 
