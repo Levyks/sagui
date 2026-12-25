@@ -1,22 +1,6 @@
 # Running sagui in a browser
 
-The browser host mounts one canvas in `#sagui-root` and draws it with one of two renderers: the software renderer (`sw`) or the browser's Canvas 2D context (`canvas`). The [component catalog](../../sagui-wasm-demo/src/catalog.rs) uses the same controls and retained layout as desktop apps. Generated JavaScript bindings and the WASM module are build products.
-
-## Build and serve the catalog
-
-Run from the repository root in PowerShell 7. Match the wasm-bindgen CLI version to the dependency Cargo resolves.
-
-```powershell
-rustup target add wasm32-unknown-unknown
-cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo
-$packages = (cargo metadata --format-version 1 | ConvertFrom-Json).packages
-$version = ($packages | Where-Object name -eq wasm-bindgen | Select-Object -First 1).version
-cargo install wasm-bindgen-cli --version $version --locked
-./crates/sagui-wasm-demo/build.ps1   # -Software for the software renderer
-python -m http.server 8080 --bind 127.0.0.1 --directory docs
-```
-
-Visit [the local catalog](http://127.0.0.1:8080/). The catalog draws with Canvas 2D, as a default build does, and so does the Pages workflow. With `-Software` the script also stages the pinned Inter face and its [license](../../../tests/consumer/fonts/Inter-LICENSE), which that renderer needs.
+The browser host mounts one canvas in `#sagui-root` and draws it with one of two renderers: the software renderer (`sw`) or the browser's Canvas 2D context (`canvas`). Applications use the same controls and retained layout as on the desktop: the [documentation site](https://github.com/Levyks/sagui/tree/main/site) shows every control that way. Generated JavaScript bindings and the WASM module are build products.
 
 ## Choose a renderer
 
@@ -27,13 +11,13 @@ Visit [the local catalog](http://127.0.0.1:8080/). The catalog draws with Canvas
 | Font | The system UI font; `App::font_bytes` is optional | `App::font_bytes` is required |
 | Pixels | Differ between browsers and machines | The same everywhere, for pixel tests |
 
-Choose `canvas` unless the page must look the same on every machine or you compare pixels. With both features enabled, `canvas` is used. The demo does; `--no-default-features --features sw` builds it with the software renderer.
+Choose `canvas` unless the page must look the same on every machine or you compare pixels. With both features enabled, `canvas` is used.
 
-Release builds of this repository's catalog and of the small [counter](../../sagui-wasm-demo/examples/web_counter.rs), in bytes, before and after gzip. JavaScript glue (about 70 KB, 12 KB gzipped) is not included.
+Release builds of the documentation site's module, with its 61 demos, and of the small [counter](../../sagui-wasm-demo/examples/web_counter.rs), in bytes, before and after gzip. JavaScript glue (about 70 KB, 12 KB gzipped) is not included.
 
 | | `canvas` | `sw` |
 | --- | --- | --- |
-| Catalog | 2,383,023 / 848,626 | 3,568,208 / 1,264,829 |
+| Documentation site | 3,466,492 / 1,231,278 | not built |
 | Counter and text field | 1,030,710 / 380,969 | 2,157,544 / 762,530 |
 | Font the page must also load | none | 310,252 / 146,635 (Inter Regular) |
 
@@ -76,7 +60,7 @@ sagui = "0.5"
 wasm-bindgen = "0.2"
 ```
 
-Export a startup function with `#[wasm_bindgen]`. With `sw`, supply font bytes to `App::font_bytes` before starting the application; see [fonts](#fonts) for `canvas`. See [the demo bridge](../../sagui-wasm-demo/src/lib.rs) and [its JavaScript caller](../../../docs/app.js). Set the CSS dimensions of the canvas explicitly. The backing bitmap follows the CSS size and device scale. A 680 × 320 canvas needs 850 × 400 physical pixels at 125% scaling.
+Export a startup function with `#[wasm_bindgen]`. With `sw`, supply font bytes to `App::font_bytes` before starting the application; see [fonts](#fonts) for `canvas`. The documentation site does this in [Rust](../../../site/demos/src/lib.rs) and [TypeScript](../../../site/src/lib/live.ts). Set the CSS dimensions of the canvas explicitly. The backing bitmap follows the CSS size and device scale. A 680 × 320 canvas needs 850 × 400 physical pixels at 125% scaling.
 
 ## Put it on a page
 
@@ -138,28 +122,20 @@ Browser input behavior may differ from desktop. Native OS dialogs, tray integrat
 
 ## Check the browser integration
 
-With Chrome installed, use the generated catalog for a headless browser smoke test.
+The checks run in an installed Chrome, on a [page with one field of each kind](../../sagui-wasm-demo/examples/web_fields.html). Use the wasm-bindgen CLI in the version Cargo resolves.
 
 ```powershell
 npm install --prefix target/web-tools --ignore-scripts --no-audit --no-fund playwright-core
-New-Item -ItemType Directory -Force target/web-tools/demo | Out-Null
-Copy-Item docs/*.html,docs/*.js,docs/*.css -Destination target/web-tools/demo
-Copy-Item docs/pkg -Destination target/web-tools/demo -Recurse -Force
-node scripts/browser-smoke.mjs
-```
-
-The script starts an ephemeral loopback server, tests focus, typing, tree interaction, theme changes, idle behavior and partial presentation at 100% and 125%, compares partial redraws with full ones, then closes its browser and server. Pass `--renderer=sw` when the staged build uses it, which also needs `docs/font.ttf` beside the page, and `--browser=firefox` to run in an installed Firefox, which gets a temporary profile under `target/`. Set `FIREFOX` if it is not in the default Windows location.
-
-Typing has its own check, on a [page with one field of each kind](../../sagui-wasm-demo/examples/web_fields.html):
-
-```powershell
 cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo --example web_fields
 wasm-bindgen --target web --no-typescript --out-dir target/web-tools/fields target/wasm32-unknown-unknown/release/examples/web_fields.wasm
 Copy-Item crates/sagui-wasm-demo/examples/web_fields.html target/web-tools/fields/index.html
+node scripts/browser-smoke.mjs
 node scripts/ime-smoke.mjs
 node scripts/touch-smoke.mjs
 ```
 
-It replays what Gboard sends on Android, and checks that the page keeps the wheel, the finger (Chrome only) and the shortcuts the application does not use. The second one, for Chrome only, holds a word with a finger and drags a handle of the selection, pinches a `zoomable` and the page around it, asks for a share, a file and a permission, and cuts, copies and pastes through the system's clipboard.
+`browser-smoke.mjs` tests focus, typing, hover, idle behavior and partial presentation at 100% and 125%, and compares partial redraws with full ones. Pass `--renderer=sw` when the build has `--no-default-features --features sw`, and `--browser=firefox` to run in an installed Firefox, which gets a temporary profile under `target/`. Set `FIREFOX` if it is not in the default Windows location.
+
+`ime-smoke.mjs` replays what Gboard sends on Android, and checks that the page keeps the wheel, the finger (Chrome only) and the shortcuts the application does not use. `touch-smoke.mjs`, for Chrome only, holds a word with a finger and drags a handle of the selection, pinches a `zoomable` and the page around it, asks for a share, a file and a permission, and cuts, copies and pastes through the system's clipboard.
 
 Both renderers pass both checks in Chrome 159 and Firefox 162 on Windows. Safari has not been tried.

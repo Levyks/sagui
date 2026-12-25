@@ -1,0 +1,23 @@
+The turtle starts in the middle and looks up. Its pen is down.
+
+forward 50      walk, drawing a line
+back 50         walk backwards
+left 90         turn, in degrees
+right 90
+up              lift the pen
+down            put it back
+width 3         how thick the lines are
+color blue      ink, red, orange, green, blue or violet
+
+let size = 20   give a number a name
+size * 2 + 1    numbers can be calculated anywhere
+
+repeat 4 {      do something several times
+}
+if size > 10 {  do it only sometimes
+}
+to square(size) {   teach the turtle a word
+}
+square(30)          and use it
+
+# This is a note, for people.

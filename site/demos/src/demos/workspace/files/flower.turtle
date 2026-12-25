@@ -1,0 +1,29 @@
+# Change a number and watch the drawing.
+let petals = 12
+
+to arc(size) {
+    repeat 15 {
+        forward size
+        right 6
+    }
+}
+
+to petal(size) {
+    repeat 2 {
+        arc(size)
+        right 90
+    }
+}
+
+color violet
+repeat petals {
+    petal(9)
+    right 360 / petals
+}
+
+color orange
+width 3
+repeat petals {
+    petal(4)
+    right 360 / petals
+}

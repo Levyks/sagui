@@ -1,0 +1,48 @@
+---
+import Docs from '../../layouts/Docs.astro';
+import Example from '../../components/Example.astro';
+import { controls, flat, plain } from '../../data/controls';
+import { guides } from '../../data/guides';
+import { url } from '../../lib/demos';
+export const getStaticPaths = () => flat().map((c) => ({ params: { slug: c.slug }, props: { control: c } }));
+const { control: c } = Astro.props;
+const groups = [{ title: '', items: [{ href: url('components/'), name: 'Overview' }] }, ...controls.map((g) => ({ title: g.title, items: g.items.map((i) => ({ href: url(`components/${i.slug}/`), name: i.name })) }))];
+const guide = guides.flatMap((g) => g.items).find((g) => g.file === c.guide);
+---
+<Docs title={c.name} description={plain(c.note)} section="components" groups={groups}>
+  <header>
+    <h1>{c.name}</h1>
+    <p set:html={c.note} />
+  </header>
+  {c.examples.map((e, i) => (
+    <section>
+      {e.title && <h2>{e.title}</h2>}
+      {e.text && <p set:html={e.text} />}
+      <Example id={e.id} label={`${c.name}${e.title ? `: ${e.title}` : ''}`} clamp={i ? 22 : 34} />
+    </section>
+  ))}
+  {c.text && <p class="notes" set:html={c.text} />}
+  {c.keys && (
+    <section>
+      <h2>Keyboard</h2>
+      <table><tbody>{c.keys.map(([key, does]) => <tr><th scope="row">{key.split(', ').map((k, i) => <>{i > 0 && ' '}<kbd>{k}</kbd></>)}</th><td>{does}</td></tr>)}</tbody></table>
+    </section>
+  )}
+  {guide && <p class="guide">More in the guide: <a href={url(`guides/${guide.slug}/`)}>{guide.title}</a></p>}
+</Docs>
+
+<style>
+  header { margin-bottom: 28px; }
+  h1 { font-size: clamp(1.9rem, 4vw, 2.4rem); letter-spacing: -0.022em; }
+  header p { margin-top: 10px; font-size: 1.1rem; color: var(--muted); }
+  section + section { margin-top: 56px; }
+  h2 { font-size: 1.3rem; margin-bottom: 8px; }
+  h2 + p { margin-bottom: 18px; color: var(--muted); }
+  h2 + :global(.example), h2 + table { margin-top: 14px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.94rem; }
+  th, td { padding: 10px 20px 10px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; font-weight: 400; }
+  th { width: 34%; }
+  kbd { display: inline-block; padding: 1px 7px; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--surface); font-size: 0.8rem; }
+  .guide, .notes { margin-top: 40px; }
+  .notes { max-width: 66ch; }
+</style>

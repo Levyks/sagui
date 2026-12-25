@@ -1,0 +1,23 @@
+---
+// A running demo with the file it runs from.
+import Live from './Live.astro';
+import Source from './Source.astro';
+import { demo } from '../lib/demos';
+interface Props { id: string; label: string; clamp?: number }
+const { id, label, clamp } = Astro.props;
+---
+<figure class="example" data-demo tabindex="-1">
+  <Live id={id} label={label} />
+  <figcaption class="hint">Press Esc twice to leave the demo</figcaption>
+  <Source code={demo(id).source} name={`${id}.rs`} clamp={clamp} />
+</figure>
+
+<style>
+  .example { position: relative; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; outline: none; }
+  .example :global(.source) { border-top: 1px solid var(--line); }
+  .example:has(:global([data-narrow])) { background: var(--sunken); }
+  .example:has(:global([data-focus])) { border-color: var(--accent); }
+  .hint { display: none; position: absolute; right: 12px; top: 10px; font-size: 0.78rem; color: var(--muted); pointer-events: none; }
+  /* Only for those who got here by keyboard. */
+  .example:has(:global([data-focus='keyboard'])) .hint { display: block; }
+</style>

@@ -1,6 +1,6 @@
 [package]
 name = "sagui-wasm-demo"
-description = "WebAssembly interactive component catalog and browser demo for sagui"
+description = "Small browser applications that measure and test sagui"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,9 +10,6 @@ publish = false
 
 [lints]
 workspace = true
-
-[lib]
-crate-type = ["cdylib", "rlib"]
 
 [features]
 default = ["canvas"]

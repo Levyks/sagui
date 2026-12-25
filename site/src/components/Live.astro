@@ -1,0 +1,33 @@
+---
+// A demo that runs in the page. Its place is empty until it can be shown at the
+// size it really has, then it fades in: a picture could never match every screen.
+import { demo, url } from '../lib/demos';
+interface Props { id: string; label: string; height?: number }
+const { id, label, height } = Astro.props;
+const d = demo(id);
+---
+<link rel="preload" as="fetch" type="application/wasm" href={url('live/demos_bg.wasm')} crossorigin="anonymous" />
+<div class="live" data-narrow={d.narrow || undefined} data-live={id} data-label={label} style={`--height:${height ?? d.height}px;--phone:${height ?? d.phone}px`}>
+  <p class="wait">Loading the demo</p>
+  <p class="failed">This demo needs WebAssembly, which did not start here.</p>
+</div>
+
+<style>
+  .live { position: relative; height: var(--height); overflow: hidden; background: var(--page); }
+  /* A phone's width, in the middle of a wide page. */
+  .live[data-narrow] { max-width: 390px; margin-inline: auto; }
+  .live :global(canvas) { display: block; position: absolute; inset: 0; width: 100% !important; height: 100% !important; outline: none; opacity: 0; }
+  .live[data-state='live'] :global(canvas) { opacity: 1; }
+  @media (max-width: 620px) { .live { height: var(--phone); } }
+  @media (prefers-reduced-motion: no-preference) { .live[data-state='live'] :global(canvas) { transition: opacity 0.16s ease-out; } }
+  p { position: absolute; left: 24px; top: 20px; font-size: 0.86rem; color: var(--muted); }
+  .failed, .live:is([data-state='live'], [data-state='failed']) .wait { display: none; }
+  .live[data-state='failed'] .failed { display: block; }
+  /* Only on a slow connection. */
+  .wait { animation: late 0s 1.2s both; }
+  @keyframes late { from { visibility: hidden; } }
+</style>
+
+<script>
+  import '../lib/live';
+</script>

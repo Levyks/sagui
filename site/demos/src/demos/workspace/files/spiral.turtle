@@ -1,0 +1,7 @@
+let size = 4
+
+repeat 110 {
+    forward size
+    right 89
+    let size = size + 3
+}

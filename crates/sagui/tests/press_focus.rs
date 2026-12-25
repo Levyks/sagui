@@ -1,6 +1,7 @@
 //! Where a press leaves the keyboard focus.
 #![cfg(feature = "headless")]
 
+use sagui::core::event::Key;
 use sagui::core::id::NodeId;
 use sagui::headless::TestApp;
 use sagui::prelude::*;
@@ -407,4 +408,54 @@ fn a_text_area_still_takes_the_focus_on_its_text() {
     let b = ui.by_test_id("under").bounds();
     ui.click_at(b.center());
     assert!(ui.focused().is_some_and(|id| Some(id) != field));
+}
+
+struct Leaf {
+    name: &'static str,
+    under: Vec<Leaf>,
+}
+
+/// How often the colour of the focus ring is drawn.
+fn rings(ui: &mut TestApp) -> usize {
+    let ring = format!("{:?}", Theme::sagui().colors.focus_ring);
+    format!("{:?}", ui.commands()).matches(&ring).count()
+}
+
+/// The first arrow key after a click shows where the keyboard is, as in a browser.
+#[test]
+fn an_arrow_key_after_a_click_shows_the_keyboard_focus() {
+    let leaf = |name| Leaf {
+        name,
+        under: Vec::new(),
+    };
+    let mut ui = app(move || {
+        tree(
+            signal(vec![leaf("One"), leaf("Two"), leaf("Three")]),
+            |l: &Leaf| l.name,
+        )
+        .children(|l| &l.under)
+        .label(|l| l.name)
+        .height(200.0)
+    });
+    press_text(&mut ui, "One");
+    let before = rings(&mut ui);
+    ui.press_key(Key::Down, Modifiers::empty());
+    assert!(rings(&mut ui) > before, "nothing shows the current row");
+    // The next click hides it again.
+    press_text(&mut ui, "Three");
+    assert_eq!(rings(&mut ui), before);
+}
+
+#[test]
+fn an_arrow_key_that_a_field_or_the_page_takes_shows_no_ring() {
+    let (mut ui, _) = with_field(|| text("below"));
+    let before = rings(&mut ui);
+    ui.press_key(Key::Left, Modifiers::empty());
+    assert_eq!(rings(&mut ui), before, "a field shows its caret");
+
+    let mut ui = app(|| scroll_viewer(col![button("Save"), text("long").height(2000.0)]));
+    press_text(&mut ui, "Save");
+    let before = rings(&mut ui);
+    ui.press_key(Key::Down, Modifiers::empty());
+    assert_eq!(rings(&mut ui), before, "the page scrolled, not the button");
 }
