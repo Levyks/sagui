@@ -95,7 +95,7 @@ impl ApplicationHandler<TrayUserEvent> for Case {
         let (tree, schedule, _) = self.parts();
         let fired = debounce(tree);
         let drawn = tree.performance_stats().frame_count;
-        schedule.presented(true);
+        schedule.presented(Some(Duration::ZERO));
         self.drawn = drawn;
         self.fired = fired;
     }
@@ -112,7 +112,7 @@ impl ApplicationHandler<TrayUserEvent> for Case {
         let drawn = tree.performance_stats().frame_count;
         if frames < FRAMES && drawn > last {
             if frames + 1 < FRAMES {
-                schedule.presented(true);
+                schedule.presented(Some(Duration::ZERO));
             }
             (self.frames, self.drawn) = (frames + 1, drawn);
         }
@@ -126,7 +126,7 @@ impl ApplicationHandler<TrayUserEvent> for Case {
             send(&main, self.exit);
             assert!(!active() && !timer_runs());
             let fired = debounce(&mut self.app.tree);
-            self.app.schedule.presented(true);
+            self.app.schedule.presented(Some(Duration::ZERO));
             self.after = Some((fired, Instant::now() + Duration::from_millis(150)));
         }
     }

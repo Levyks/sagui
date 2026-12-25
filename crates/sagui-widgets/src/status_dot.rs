@@ -13,6 +13,8 @@ use std::time::Duration;
 
 /// One ring of a pulsing dot, from the dot outwards.
 const PULSE: f64 = 1.6;
+/// The ring grows and fades slowly enough for this many frames.
+const PULSE_FRAME: Duration = Duration::from_millis(50);
 
 /// The view made by [`status_dot`].
 pub struct StatusDot {
@@ -148,8 +150,7 @@ impl Widget for Dot {
         };
         let side = bounds.width().min(bounds.height());
         let radius = side * 0.25;
-        // Below 1 only where things move, and it asks for the next frame.
-        if self.pulse && cx.progress(Duration::ZERO, Duration::MAX) < 1.0 {
+        if self.pulse && cx.repaint_after(PULSE_FRAME) {
             let phase = (cx.now().as_secs_f64() / PULSE).fract();
             let ring = radius + (side * 0.5 - radius) * phase;
             let alpha = ((1.0 - phase) * 150.0) as u8;

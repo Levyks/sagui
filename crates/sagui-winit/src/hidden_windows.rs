@@ -726,7 +726,7 @@ fn frame_retries_have_a_limit_and_occlusion_has_no_timer() {
     use sagui_core::render::FrameError;
     let mut tree = UiTree::new();
     let mut schedule = FrameSchedule::default();
-    schedule.presented(true);
+    schedule.presented(Some(Duration::ZERO));
     assert!(schedule.deadline.is_some());
     for _ in 0..3 {
         schedule.failed(&FrameError::TargetLost, &mut tree);
@@ -734,7 +734,7 @@ fn frame_retries_have_a_limit_and_occlusion_has_no_timer() {
     }
     schedule.failed(&FrameError::Retry("test"), &mut tree);
     assert!(schedule.deadline.is_none());
-    schedule.presented(false);
+    schedule.presented(None);
     assert_eq!(schedule.failures, 0);
     schedule.failed(&FrameError::Failed("test"), &mut tree);
     assert!(schedule.deadline.is_none());
