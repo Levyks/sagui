@@ -5,7 +5,10 @@
 //! and low RAM footprint.
 
 #[cfg(windows)]
+mod emoji;
+#[cfg(windows)]
 mod win32 {
+    use super::emoji::{EmojiRange, emoji_ranges};
     use rustc_hash::FxHashMap;
     use sagui_core::color::{Brush, Color, StrokeLineCap, StrokeLineJoin, StrokeStyle};
     use sagui_core::geometry::{Point, Rect, Size};
@@ -15,7 +18,7 @@ mod win32 {
     };
     use sagui_core::style::{FontFamily, FontSpec, FontWeight};
     use std::cell::RefCell;
-    use windows::Foundation::Numerics::Vector2 as D2D_POINT_2F;
+    use windows::Foundation::Numerics::{Matrix3x2, Vector2 as D2D_POINT_2F};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Direct2D::Common::{
         D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE, D2D1_ALPHA_MODE_PREMULTIPLIED,
@@ -27,10 +30,12 @@ mod win32 {
         D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
         D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_CAP_STYLE_FLAT,
         D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_SQUARE, D2D1_DASH_STYLE_CUSTOM, D2D1_DASH_STYLE_SOLID,
-        D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
+        D2D1_DRAW_TEXT_OPTIONS, D2D1_DRAW_TEXT_OPTIONS_CLIP,
+        D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
         D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2,
-        D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LINE_JOIN_BEVEL, D2D1_LINE_JOIN_MITER_OR_BEVEL,
-        D2D1_LINE_JOIN_ROUND, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
+        D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LAYER_OPTIONS_NONE, D2D1_LAYER_PARAMETERS,
+        D2D1_LINE_JOIN_BEVEL, D2D1_LINE_JOIN_MITER_OR_BEVEL, D2D1_LINE_JOIN_ROUND,
+        D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
         D2D1_QUADRATIC_BEZIER_SEGMENT, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
         D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT,
         D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE, D2D1CreateFactory,
@@ -40,8 +45,9 @@ mod win32 {
     use windows::Win32::Graphics::DirectWrite::{
         DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_ITALIC,
         DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL,
-        DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL, DWRITE_WORD_WRAPPING_NO_WRAP,
-        DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_HIT_TEST_METRICS, DWRITE_MEASURING_MODE_NATURAL,
+        DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory,
+        IDWriteTextFormat, IDWriteTextLayout,
     };
     use windows::Win32::Graphics::Dxgi::Common::{
         DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
@@ -114,6 +120,97 @@ mod win32 {
 
     /// Family, size in tenths, weight and italic.
     type FormatKey = (String, u32, (FontWeight, bool));
+
+    fn text_range(start: u32, len: u32) -> DWRITE_TEXT_RANGE {
+        DWRITE_TEXT_RANGE {
+            startPosition: start,
+            length: len,
+        }
+    }
+
+    /// Names the emoji font for the symbols which were asked to be emoji. What is
+    /// measured and what is drawn both pass through here.
+    fn set_emoji_fonts(layout: &IDWriteTextLayout, emoji: &[EmojiRange]) {
+        for range in emoji.iter().filter(|range| range.asked) {
+            let family = windows::core::w!("Segoe UI Emoji");
+            // Without the font the text font draws the character, as before.
+            let _ = unsafe { layout.SetFontFamilyName(family, text_range(range.start, range.len)) };
+        }
+    }
+
+    /// Draws `layout`, which holds `emoji`, in two passes: the text as always with
+    /// the emoji unseen, then each emoji in its box with colour fonts on, which
+    /// would colour text symbols too. Colour glyphs ignore the brush, so a
+    /// translucent colour fades them through a layer.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_with_emoji(
+        rt: &ID2D1RenderTarget,
+        brush: &ID2D1SolidColorBrush,
+        layout: &IDWriteTextLayout,
+        origin: D2D_POINT_2F,
+        emoji: &[EmojiRange],
+        units: u32,
+        color: Color,
+        options: D2D1_DRAW_TEXT_OPTIONS,
+    ) -> windows::core::Result<()> {
+        set_emoji_fonts(layout, emoji);
+        unsafe {
+            let unseen = rt.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?;
+            for range in emoji {
+                layout.SetDrawingEffect(&unseen, text_range(range.start, range.len))?;
+            }
+            rt.DrawTextLayout(origin, layout, brush, options);
+
+            layout.SetDrawingEffect(&unseen, text_range(0, units))?;
+            if color.a < 255 {
+                brush.SetColor(&to_d2d_color(Color::rgb(color.r, color.g, color.b)));
+            }
+            for range in emoji {
+                layout.SetDrawingEffect(None, text_range(range.start, range.len))?;
+                let mut boxes = [DWRITE_HIT_TEST_METRICS::default()];
+                let mut count = 0;
+                layout.HitTestTextRange(
+                    range.start,
+                    range.len,
+                    origin.x,
+                    origin.y,
+                    Some(&mut boxes),
+                    &mut count,
+                )?;
+                let [at] = boxes;
+                let clip = D2D_RECT_F {
+                    left: at.left,
+                    top: at.top,
+                    right: at.left + at.width,
+                    bottom: at.top + at.height,
+                };
+                rt.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
+                if color.a < 255 {
+                    let layer = D2D1_LAYER_PARAMETERS {
+                        contentBounds: clip,
+                        maskAntialiasMode: D2D1_ANTIALIAS_MODE_ALIASED,
+                        maskTransform: Matrix3x2::identity(),
+                        opacity: f32::from(color.a) / 255.0,
+                        layerOptions: D2D1_LAYER_OPTIONS_NONE,
+                        ..Default::default()
+                    };
+                    rt.PushLayer(&layer, None);
+                }
+                rt.DrawTextLayout(
+                    origin,
+                    layout,
+                    brush,
+                    options | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+                );
+                if color.a < 255 {
+                    rt.PopLayer();
+                }
+                rt.PopAxisAlignedClip();
+                layout.SetDrawingEffect(&unseen, text_range(range.start, range.len))?;
+            }
+        }
+        Ok(())
+    }
 
     /// `sagui_core::render::TextMeasurer` backed by DirectWrite (`IDWriteTextLayout`).
     pub struct D2dTextMeasurer {
@@ -245,6 +342,9 @@ mod win32 {
             let wide: Vec<u16> = text.encode_utf16().collect();
             let layout = unsafe { dwrite.CreateTextLayout(&wide, &fmt, 100_000.0, 100_000.0) };
             if let Ok(layout) = layout {
+                if let Some(emoji) = emoji_ranges(text) {
+                    set_emoji_fonts(&layout, &emoji);
+                }
                 let mut metrics = Default::default();
                 if unsafe { layout.GetMetrics(&mut metrics) }.is_ok() {
                     return Size::new(
@@ -969,22 +1069,47 @@ mod win32 {
                             right: origin.x as f32 + 4096.0,
                             bottom: origin.y as f32 + (*font_size as f32 * 2.0),
                         };
-                        unsafe {
-                            brush.SetColor(&to_d2d_color(*color));
-                            rt.DrawText(
+                        // A leaning letter reaches past the left edge of the
+                        // layout box.
+                        let options = if font.italic {
+                            D2D1_DRAW_TEXT_OPTIONS_NONE
+                        } else {
+                            D2D1_DRAW_TEXT_OPTIONS_CLIP
+                        };
+                        unsafe { brush.SetColor(&to_d2d_color(*color)) };
+                        let Some(emoji) = emoji_ranges(text) else {
+                            unsafe {
+                                rt.DrawText(
+                                    &wide,
+                                    &fmt,
+                                    &layout_rect,
+                                    &brush,
+                                    options,
+                                    DWRITE_MEASURING_MODE_NATURAL,
+                                );
+                            }
+                            continue;
+                        };
+                        let drawn = unsafe {
+                            self.dwrite.CreateTextLayout(
                                 &wide,
                                 &fmt,
-                                &layout_rect,
-                                &brush,
-                                // A leaning letter reaches past the left
-                                // edge of the layout box.
-                                if font.italic {
-                                    D2D1_DRAW_TEXT_OPTIONS_NONE
-                                } else {
-                                    D2D1_DRAW_TEXT_OPTIONS_CLIP
-                                },
-                                DWRITE_MEASURING_MODE_NATURAL,
-                            );
+                                layout_rect.right - layout_rect.left,
+                                layout_rect.bottom - layout_rect.top,
+                            )
+                        }
+                        .and_then(|layout| {
+                            let origin = D2D_POINT_2F {
+                                x: layout_rect.left,
+                                y: layout_rect.top,
+                            };
+                            let units = wide.len() as u32;
+                            draw_with_emoji(
+                                &rt, &brush, &layout, origin, &emoji, units, *color, options,
+                            )
+                        });
+                        if drawn.is_err() {
+                            self.failure = Some(FrameError::Failed("DirectWrite text layout"));
                         }
                     }
                     _ => debug_assert!(false, "a new RenderCommand is not handled here"),
@@ -1213,5 +1338,114 @@ fn offscreen_frames_can_be_read_back_at_any_size() {
         assert_eq!(pixels.len(), (width * height * 4) as usize);
         assert_eq!(pixels[..4], [0, 0, 255, 255]);
         assert_eq!(pixels[pixels.len() - 4..], [255, 255, 255, 255]);
+    }
+}
+
+#[cfg(all(windows, test, feature = "offscreen"))]
+mod colour_emoji {
+    use super::{D2dRenderer, D2dTextMeasurer};
+    use sagui_core::color::Color;
+    use sagui_core::geometry::Point;
+    use sagui_core::render::{Frame, FrameRenderer, RenderCommand, RenderList, TextMeasurer};
+
+    const W: usize = 320;
+
+    /// `text` in `color` on white, BGRA.
+    fn draw(text: &str, color: Color) -> Vec<u8> {
+        let mut renderer = D2dRenderer::offscreen(W as u32, 48, None).unwrap();
+        let mut list = RenderList::new();
+        list.push(RenderCommand::DrawText {
+            text: text.into(),
+            origin: Point::new(4., 4.),
+            font_size: 24.,
+            font: Default::default(),
+            color,
+        });
+        let frame = Frame {
+            width: W as u32,
+            height: 48,
+            scale: 1.,
+            clear: Color::WHITE,
+            damage: None,
+            list: &list,
+        };
+        renderer.render(frame).unwrap();
+        renderer.pixels_bgra()
+    }
+
+    /// Pixels of the yellow of an emoji face, which ClearType fringes of black
+    /// text do not make in any number.
+    fn yellow(pixels: &[u8]) -> usize {
+        let p = pixels.as_chunks::<4>().0.iter();
+        p.filter(|p| p[2] > 220 && p[1] > 150 && p[0] < 100).count()
+    }
+
+    fn ink(pixels: &[u8]) -> u64 {
+        let p = pixels.as_chunks::<4>().0.iter();
+        p.map(|p| 765 - u64::from(p[0]) - u64::from(p[1]) - u64::from(p[2]))
+            .sum()
+    }
+
+    /// The first and the last column with ink.
+    fn columns(pixels: &[u8]) -> (usize, usize) {
+        let inked =
+            |x: &usize| (0..48).any(|y| pixels[(y * W + x) * 4..][..3].iter().any(|&c| c < 200));
+        let first = (0..W).find(inked).expect("ink");
+        (first, (0..W).rfind(inked).expect("ink"))
+    }
+
+    #[test]
+    fn emoji_are_drawn_in_colour() {
+        assert!(yellow(&draw("😀", Color::BLACK)) > 60);
+        assert!(yellow(&draw("ok 😀 ok", Color::BLACK)) > 60);
+    }
+
+    #[test]
+    fn text_symbols_keep_their_shape_and_colour_beside_an_emoji() {
+        let text = "✔ ☀ ⚠ ❤ ✖ ☎ ";
+        let alone = draw(text, Color::BLACK);
+        let mixed = draw(&format!("{text}😀"), Color::BLACK);
+        let width = D2dTextMeasurer::new().measure_text(text, 24.).width;
+        for y in 0..48 {
+            let row = y * W * 4;
+            let end = row + (4. + width) as usize * 4;
+            assert_eq!(alone[row..end], mixed[row..end], "row {y}");
+        }
+        assert!(yellow(&mixed) > 60);
+    }
+
+    #[test]
+    fn a_translucent_colour_fades_emoji() {
+        let solid = ink(&draw("😀", Color::BLACK));
+        let faded = ink(&draw("😀", Color::rgba(0, 0, 0, 80)));
+        assert!(faded > 0 && faded < solid / 2, "{faded} of {solid}");
+    }
+
+    #[test]
+    fn what_is_measured_is_what_is_drawn() {
+        let measurer = D2dTextMeasurer::new();
+        let width = |text: &str| measurer.measure_text(text, 24.).width;
+        let text = "✔ ab 😀 ❤\u{FE0F} ▶\u{FE0F} 👍🏽 cd";
+        let (_, last) = columns(&draw(text, Color::BLACK));
+        let end = 4. + width(text);
+        assert!(
+            (end - 8.0..=end + 1.0).contains(&(last as f64)),
+            "{last} {end}"
+        );
+        // Cutting at a space, as wrapping, ellipses and the caret do.
+        for (at, _) in text.match_indices(' ') {
+            let parts = width(&text[..at]) + width(&text[at..]);
+            assert!((parts - width(text)).abs() < 0.5, "{at}: {parts}");
+        }
+    }
+
+    #[test]
+    fn a_symbol_asked_to_be_an_emoji_is_drawn_in_colour() {
+        let red = |pixels: &[u8]| {
+            let p = pixels.as_chunks::<4>().0.iter();
+            p.filter(|p| p[2] > 180 && p[1] < 100 && p[0] < 120).count()
+        };
+        assert!(red(&draw("❤\u{FE0F}", Color::BLACK)) > 60);
+        assert!(red(&draw("❤", Color::BLACK)) < 10);
     }
 }
