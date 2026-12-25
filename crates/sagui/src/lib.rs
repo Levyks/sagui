@@ -265,7 +265,7 @@ pub trait AppRunExt {
     /// whose window comes to the front, and ends with code 0.
     ///
     /// It acts when the application runs, after what `main` did before; see
-    /// [`is_first_instance`](crate::is_first_instance) to ask sooner. Needs
+    /// [`is_first_instance`] to ask sooner. Needs
     /// [`App::app_id`]; see the desktop guide. Nothing in the browser.
     fn single_instance(
         self,
