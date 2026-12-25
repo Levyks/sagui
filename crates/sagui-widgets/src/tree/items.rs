@@ -10,7 +10,7 @@ use crate::{
     engine::{Engine, Many, Status},
     scroll::RowKey,
 };
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use sagui_core::{
     id::NodeId,
     platform::UiDispatcher,
@@ -135,9 +135,14 @@ pub(super) struct Keyed<T: 'static, K: 'static> {
     old: Vec<Option<K>>,
     /// What each loaded branch of a local tree last answered with, kept after
     /// its rows are dropped so that they stay selected and checked.
-    answers: FxHashMap<K, Vec<K>>,
-    /// The keys of those answers that have no row now.
-    unloaded: FxHashSet<K>,
+    /// Branch and key. Lists and maps of the kind `index` is keep this small.
+    answers: Vec<(K, K)>,
+    /// What the walk under way learnt, to replace what `answers` had of these
+    /// branches.
+    fresh: Vec<(K, K)>,
+    refreshed: FxHashMap<K, usize>,
+    /// The keys of the answers that have no row now.
+    unloaded: FxHashMap<K, usize>,
 }
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
@@ -150,8 +155,10 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
             keys: Vec::new(),
             index: FxHashMap::default(),
             old: Vec::new(),
-            answers: FxHashMap::default(),
-            unloaded: FxHashSet::default(),
+            answers: Vec::new(),
+            fresh: Vec::new(),
+            refreshed: FxHashMap::default(),
+            unloaded: FxHashMap::default(),
             engine: Rc::new(engine),
             config,
         }
@@ -188,7 +195,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
         if !self.answers.is_empty()
             && !((self.config.lazy)(item) && (self.config.children)(item).is_empty())
         {
-            self.answers.remove(&key);
+            self.refreshed.insert(key.clone(), 0);
         }
         let children = match load {
             Some(Load::Ready(children)) => children.as_slice(),
@@ -226,49 +233,53 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
         if model.close(index) {
             self.keys.push(None);
         }
-        if ready && let Some(key) = self.keys[index].clone() {
-            let mut answer = Vec::new();
+        if ready && let Some(branch) = self.keys[index].clone() {
+            self.refreshed.insert(branch.clone(), 0);
             let mut at = index + 1;
             while at < model.entries[index].end {
                 let Some(key) = &self.keys[at] else {
                     at += 1;
                     continue;
                 };
-                answer.push(key.clone());
+                self.fresh.push((branch.clone(), key.clone()));
                 // A branch loaded further down answers for itself.
                 at = match loads.get(key) {
                     Some(Load::Ready(_)) => model.entries[at].end,
                     _ => at + 1,
                 };
             }
-            self.answers.insert(key, answer);
         }
     }
 
     /// Forgets the answers of branches that left, and notes what of the others
     /// has no row.
     fn note_unloaded(&mut self) {
+        let refreshed = std::mem::take(&mut self.refreshed);
+        self.answers
+            .retain(|(branch, _)| !refreshed.contains_key(branch));
+        self.answers.append(&mut self.fresh);
         self.unloaded.clear();
-        let mut branches: Vec<&K> = self
-            .answers
-            .keys()
-            .filter(|&key| self.index.contains_key(key))
-            .collect();
-        while let Some(branch) = branches.pop() {
-            for key in self.answers.get(branch).into_iter().flatten() {
-                if !self.index.contains_key(key) && self.unloaded.insert(key.clone()) {
-                    branches.push(key);
+        // Until a pass finds no more: a branch may itself be unloaded.
+        let mut found = true;
+        while std::mem::take(&mut found) {
+            for (branch, key) in &self.answers {
+                if !self.index.contains_key(key)
+                    && !self.unloaded.contains_key(key)
+                    && self.present(branch)
+                {
+                    self.unloaded.insert(key.clone(), 0);
+                    found = true;
                 }
             }
         }
         let (index, unloaded) = (&self.index, &self.unloaded);
         self.answers
-            .retain(|key, _| index.contains_key(key) || unloaded.contains(key));
+            .retain(|(branch, _)| index.contains_key(branch) || unloaded.contains_key(branch));
     }
 
     /// Whether `key` has a row, or had one that a load can bring back.
     fn present(&self, key: &K) -> bool {
-        self.index.contains_key(key) || self.unloaded.contains(key)
+        self.index.contains_key(key) || self.unloaded.contains_key(key)
     }
 }
 
@@ -506,7 +517,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
             let kept = self
                 .unloaded
                 .iter()
-                .filter(|&key| set.states.contains_key(key))
+                .filter(|&(key, _)| set.states.contains_key(key))
                 .count();
             stale = set.states.len() != self.index.len() + kept
                 || states().any(|(key, mark)| set.states.get(key) != Some(&mark))
@@ -517,7 +528,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
                 if prune {
                     set.rules.retain(|key, _| self.present(key));
                 }
-                set.states.retain(|key, _| self.unloaded.contains(key));
+                set.states.retain(|key, _| self.unloaded.contains_key(key));
                 set.states.reserve(self.index.len());
                 set.states
                     .extend(states().map(|(key, mark)| (key.clone(), mark)));
@@ -550,8 +561,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
                 {
                     let mut branches = vec![key];
                     while let Some(branch) = branches.pop() {
-                        for key in self.answers.get(branch).into_iter().flatten() {
-                            if self.unloaded.contains(key) {
+                        for (of, key) in &self.answers {
+                            if of == branch && self.unloaded.contains_key(key) {
                                 c.rules.remove(key);
                                 c.states.insert(key.clone(), mark);
                                 branches.push(key);
