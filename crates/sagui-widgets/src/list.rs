@@ -2111,9 +2111,10 @@ fn list_search<T: 'static, K: Clone + Eq + Hash + 'static>(
     source: ReactiveProp<String>,
 ) {
     let engine = engine.clone();
+    let finder = std::cell::RefCell::new(crate::fold::Finder::default());
     engine.set_matcher(Some(Rc::new(move |item: &T, text: &str| {
-        let label = label.as_ref().map_or_else(String::new, |label| label(item));
-        crate::fold::matches_words(&label, text)
+        let label = label.as_ref().map(|label| label(item));
+        finder.borrow_mut().matches(text, label)
     })));
     engine.set_narrowing();
     let query = signal(String::new());
