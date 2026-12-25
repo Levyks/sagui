@@ -1,5 +1,6 @@
 package dev.sagui.android;
 
+import android.os.Build;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.Selection;
@@ -30,6 +31,8 @@ final class Keyboard extends BaseInputConnection {
     private int knownAnchor, knownCaret, knownFrom = -1, knownTo = -1;
     private int batches;
     private int extractToken = -1;
+    /** Another connection, or none, is the view's: nothing here may reach the field now. */
+    boolean dead;
 
     Keyboard(SaguiView view, InputMethodManager manager, boolean mirrored, Keyboard before) {
         super(view, true);
@@ -71,6 +74,10 @@ final class Keyboard extends BaseInputConnection {
         info.inputType = type;
         info.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI
                 | (lines ? EditorInfo.IME_FLAG_NO_ENTER_ACTION : EditorInfo.IME_ACTION_DONE);
+        // Nothing of a password is to be learned.
+        if (kind == 1 && Build.VERSION.SDK_INT >= 26) {
+            info.imeOptions |= EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+        }
         info.initialSelStart = info.initialSelEnd = 0;
     }
 
@@ -78,7 +85,7 @@ final class Keyboard extends BaseInputConnection {
         info.initialSelStart = Selection.getSelectionStart(copy);
         info.initialSelEnd = Selection.getSelectionEnd(copy);
         info.initialCapsMode = getCursorCapsMode(info.inputType);
-        if (android.os.Build.VERSION.SDK_INT >= 30) info.setInitialSurroundingText(copy);
+        if (Build.VERSION.SDK_INT >= 30) info.setInitialSurroundingText(copy);
     }
 
     private void fill() {
@@ -109,7 +116,7 @@ final class Keyboard extends BaseInputConnection {
         take(text);
         if (text != null) {
             // The word being composed is gone, so the keyboard has to start over.
-            manager.restartInput(view);
+            view.restartKeyboard();
         } else if (anchor != knownAnchor || caret != knownCaret) {
             tellSelection();
         }
@@ -139,15 +146,26 @@ final class Keyboard extends BaseInputConnection {
         return batches > 0;
     }
 
+    /** A tap may have moved the caret away from a word composed in a hidden text. */
+    void settle() {
+        if (!mirrored && getComposingSpanStart(copy) >= 0) view.restartKeyboard();
+    }
+
     /** Tells the field what became of the copy. */
     private void send() {
+        // The keyboard finishes an old connection after the focus has moved on.
+        if (dead) return;
         String now = copy.toString();
         if (!mirrored) {
-            if (now.equals(known)) return;
+            // A word being composed is given whole each time, so the copy is kept
+            // until it is done and only the difference is typed.
+            boolean composing = getComposingSpanStart(copy) >= 0;
+            if (now.equals(known) && (composing || now.equals(FILLER))) return;
             int same = common(known, now, Math.min(known.length(), now.length()));
-            for (int i = known.length(); i > same; i--) press(4);
+            for (int i = known.codePointCount(same, known.length()); i > 0; i--) press(4);
             if (now.length() > same) typed(now.substring(same));
-            fill();
+            known = now;
+            if (!composing) fill();
             tellSelection();
             view.sync();
             return;
@@ -313,6 +331,8 @@ final class Keyboard extends BaseInputConnection {
             case KeyEvent.KEYCODE_MENU: return 15;
         }
         int plain = event.getUnicodeChar(0);
+        // The number pad has its characters only with Num Lock.
+        if (plain == 0) plain = event.getUnicodeChar();
         return plain > 0 && (plain & 0x80000000) == 0 ? 1000 + Character.toLowerCase(plain) : -1;
     }
 

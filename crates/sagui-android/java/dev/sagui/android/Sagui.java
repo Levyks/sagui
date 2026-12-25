@@ -64,6 +64,11 @@ final class Sagui {
         }
     }
 
+    /** Whether this is the view that shows the application now. */
+    static boolean shows(SaguiView shown) {
+        return view.get() == shown;
+    }
+
     static native int start(SaguiView view, boolean dark, boolean reducedMotion, float textScale);
 
     /** The commands of a frame, to be read before the next native call. */
