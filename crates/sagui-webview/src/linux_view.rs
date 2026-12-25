@@ -541,10 +541,12 @@ impl NativeView for Frame {
         }
         self.child.give();
         self.page.grab_focus();
+        // handles every NativeFocus
         let script = match how {
             NativeFocus::First => "window.saguiFocus?.(false)",
             NativeFocus::Last => "window.saguiFocus?.(true)",
             NativeFocus::Restore => return,
+            _ => return,
         };
         if let Some(view) = &self.view {
             let _ = view.evaluate_script(script);

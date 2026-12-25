@@ -32,6 +32,7 @@ impl PopupHandle {
 
 /// What a popup is placed against.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum Anchor {
     /// A widget. The popup follows it as it moves or resizes, and closes when it is
     /// scrolled or clipped completely out of view.
@@ -81,6 +82,7 @@ pub enum Align {
 
 /// Where keyboard focus is while a popup is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum PopupFocus {
     /// Focus stays on the opener. A key goes to the popup first (its `on_key`
     /// handler, then its root widget) and, if the popup does not take it, to the
@@ -101,6 +103,7 @@ pub enum PopupFocus {
 
 /// Which user gestures close a popup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Dismiss {
     /// Escape and a press outside it.
     #[default]

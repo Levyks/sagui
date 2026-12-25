@@ -143,10 +143,10 @@ impl Widget for DropZoneWidget {
             Event::FilesHovered { paths, .. } if self.any(paths) => Propagation::Stop,
             Event::FilesDropped { pos, paths } if self.any(paths) => {
                 let files = paths.iter().filter(|p| self.takes(p)).cloned().collect();
-                let info = DropInfo {
-                    position: Point::new(pos.x - bounds.x0, pos.y - bounds.y0),
-                    effect: DragDropEffects::COPY,
-                };
+                let info = DropInfo::new(
+                    Point::new(pos.x - bounds.x0, pos.y - bounds.y0),
+                    DragDropEffects::COPY,
+                );
                 if let Some(on_files) = &mut self.on_files {
                     on_files(files, info);
                 }
