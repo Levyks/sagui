@@ -189,6 +189,18 @@ impl VirtualRows {
         self.extents = Extents::Uniform(extent.max(1.));
     }
 
+    /// A grid's columns, and its lines, all `extent` long. The first item in
+    /// view stays there when the columns change.
+    pub fn set_lanes(&mut self, lanes: usize, count: usize, extent: f64) {
+        if lanes != self.lanes {
+            let line = self.line_at(self.scroll);
+            let into = (self.scroll - self.line_start(line)).min(extent);
+            self.scroll = (line * self.lanes / lanes) as f64 * extent + into;
+            self.lanes = lanes;
+        }
+        self.set_uniform(count, extent);
+    }
+
     /// One length per item (one lane only). `None` means "measure it", starting
     /// from `estimate`. Lengths measured before are kept by position.
     pub fn set_sizes(&mut self, count: usize, estimate: f64, size: impl Fn(usize) -> Option<f64>) {
