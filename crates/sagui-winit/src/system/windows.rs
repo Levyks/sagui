@@ -428,6 +428,15 @@ pub(super) fn state() -> PermissionState {
     }
 }
 
+/// How the application is filed: by its own title, whichever window is in front
+/// when the first notification is shown, a menu from the tray perhaps.
+fn application() -> Application {
+    Application {
+        name: crate::identity::title().into(),
+        icon: main_window().and_then(icon_file),
+    }
+}
+
 pub(super) fn notify(
     dispatcher: &UiDispatcher,
     notification: Notification,
@@ -437,14 +446,10 @@ pub(super) fn notify(
         let id = app_id().ok_or_else(|| {
             refused("set App::app_id to show notifications, Windows files them under it")
         })?;
-        let window = main_window();
         queue.toasts = Some(Toasts {
             id,
             dispatcher: dispatcher.clone(),
-            register: Some(Application {
-                name: title(window),
-                icon: window.and_then(icon_file),
-            }),
+            register: Some(application()),
         });
     }
     if DISABLED.load(Ordering::Relaxed) {
@@ -677,6 +682,13 @@ mod tests {
         assert!(xml.contains("<text>one\ntwo</text>"));
         let document = XmlDocument::new().unwrap();
         document.LoadXml(&HSTRING::from(xml)).unwrap();
+    }
+
+    /// Without showing a notification, which would write to the registry.
+    #[test]
+    fn notifications_are_filed_under_the_title_of_the_application() {
+        crate::identity::keep_title("The Application");
+        assert_eq!(application().name, "The Application");
     }
 
     #[test]

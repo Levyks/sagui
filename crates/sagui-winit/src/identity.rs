@@ -25,16 +25,17 @@ pub(crate) fn name_process(id: &str) {
 #[cfg(x11)]
 static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-/// The application's title, which winit does not give back on X11 and Wayland.
-#[cfg(x11)]
+/// The application's title, for notifications: winit does not give it back on X11
+/// and Wayland, and on Windows the window in front may bear another.
+#[cfg(any(windows, x11))]
 static TITLE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-#[cfg(x11)]
+#[cfg(any(windows, x11))]
 pub(crate) fn keep_title(title: &str) {
     let _ = TITLE.set(title.to_owned());
 }
 
-#[cfg(x11)]
+#[cfg(any(windows, x11))]
 pub(crate) fn title() -> &'static str {
     TITLE.get().map_or("", String::as_str)
 }

@@ -302,11 +302,15 @@ impl WinitPlatformHost {
 
 impl PlatformHost for WinitPlatformHost {
     fn run(self, config: AppConfig, build_root: Option<RootBuilder>) {
-        if let Some(id) = config.identity.as_ref().and_then(|i| i.app_id.as_ref()) {
+        let id = config.identity.as_ref().and_then(|i| i.app_id.as_ref());
+        if let Some(id) = id {
             identity::name_process(id);
         }
-        #[cfg(x11)]
-        identity::keep_title(&config.title);
+        // What notifications are shown under. Windows has none without an id.
+        #[cfg(any(windows, x11))]
+        if cfg!(x11) || id.is_some() {
+            identity::keep_title(&config.title);
+        }
         let backend_chain = match self.backend {
             // Explicit selection is strict: exactly this backend, no fallback.
             Some(backend) => chosen_chain(backend, std::env::var("WGPU_BACKEND").ok().as_deref()),
