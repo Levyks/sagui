@@ -548,6 +548,7 @@ pub mod prelude {
     pub use sagui_widgets::{CheckBehavior, CheckSet, CheckState, Tree, TreeLoad, TreeRow, tree};
     pub use sagui_widgets::{Choice, OptionState, Select, select, select_of};
     pub use sagui_widgets::{CodeBox, IntoCode, code_box, syntax};
+    pub use sagui_widgets::{Detail, Details, detail, detail_view, details};
     pub use sagui_widgets::{Dialog, bottom_sheet, dialog};
     pub use sagui_widgets::{DialogButtons, dialog_buttons};
     pub use sagui_widgets::{DropEdge, drop_edge, paint_drop_mark};
@@ -558,6 +559,7 @@ pub mod prelude {
     };
     pub use sagui_widgets::{FormControl, ValidationReply, form_field};
     pub use sagui_widgets::{IconView, icon};
+    pub use sagui_widgets::{InfoBar, MasterDetail, MetricCard, StatusDot};
     pub use sagui_widgets::{IntoItemIcon, ItemIcon};
     pub use sagui_widgets::{IntoSource, Query, Remote, Reply, Sort, remote};
     pub use sagui_widgets::{List, list};
@@ -588,6 +590,7 @@ pub mod prelude {
         password_box as password_input, scroll_viewer as scroll, tab_control as tabs,
         tab_item as tab, text_block as text, text_box as text_input, vstack as column,
     };
+    pub use sagui_widgets::{info_bar, master_detail, metric_card, status_dot};
     pub use sagui_widgets::{layers as stack, spacer};
     pub use sagui_widgets::{pull_to_refresh, zoomable};
 
