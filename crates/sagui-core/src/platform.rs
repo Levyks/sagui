@@ -373,6 +373,10 @@ impl UiDispatcher {
 
     /// Post at most one outstanding timer callback. The mounting scope
     /// cancels the worker on disposal. Returning false stops the timer.
+    ///
+    /// # Panics
+    ///
+    /// When `interval` is zero.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn spawn_timer(
         &self,

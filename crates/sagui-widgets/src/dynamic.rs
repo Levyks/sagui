@@ -583,6 +583,10 @@ pub fn for_each<T: Clone + 'static, V: View + 'static>(
 /// The template receives a live index and item. Keys must be unique and stable
 /// across updates. Duplicate keys panic before reconciliation. Removing a key
 /// unmounts the row and releases its index and item signals.
+///
+/// # Panics
+///
+/// When two items have the same key.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn for_each_keyed<T, K, V>(
     items: impl IntoReactive<Vec<T>>,

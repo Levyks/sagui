@@ -290,6 +290,10 @@ pub struct Tree<T: 'static, K: 'static> {
 /// A remote source shows loading, error with retry and empty rows, asks for the
 /// next page when the end comes into view, and gets [`Tree::filter_text`] as its
 /// search text.
+///
+/// # Panics
+///
+/// When two items of the tree have the same key.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn tree<T: 'static, K: Clone + Eq + Hash + 'static>(
     source: impl IntoSource<T>,
@@ -404,6 +408,11 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     /// worker thread when `T` is `Send`. Dropping it unanswered is a failure.
     /// All children are expected in one answer: `has_more`, totals and cursors
     /// are ignored.
+    ///
+    /// # Panics
+    ///
+    /// When a branch is opened in a tree whose host has set no dispatcher, as a bare
+    /// `UiTree` has none.
     pub fn load_children(
         mut self,
         has: impl Fn(&T) -> bool + 'static,

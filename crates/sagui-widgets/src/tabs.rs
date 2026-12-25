@@ -53,6 +53,11 @@ impl Clone for TabItem {
 }
 
 /// Creates a tab entry with a reactive header label and content view.
+///
+/// # Panics
+///
+/// Each tab has its content once: building it again after the tab was removed
+/// panics. Use [`tab_factory_item`] for tabs that come and go.
 pub fn tab_item<V: View + 'static>(header: impl IntoTextSource, content: V) -> TabItem {
     static NEXT_STATIC_TAB: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let key = format!(
@@ -186,6 +191,10 @@ pub struct TabControl<K = String> {
 }
 
 /// Creates a `TabControl` bound to a reactive `selected` tab index.
+///
+/// # Panics
+///
+/// When two tabs have the same key.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn tab_control(
     selected: impl Bind<usize>,
@@ -213,6 +222,10 @@ pub fn tab_control(
 /// live key. The selected key is preserved through reorder. When the selected tab is
 /// removed, the one that took its place is selected, or the last if it was at the
 /// end. A page may read the source by key for live details.
+///
+/// # Panics
+///
+/// When two items have the same key.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn keyed_tabs<T: 'static, K: Clone + Eq + std::hash::Hash + 'static, V: View + 'static>(
     items: RwSignal<Vec<T>>,

@@ -150,6 +150,12 @@ type LocalRead<T> = PhantomData<(Rc<()>, fn() -> T)>;
 type LocalWrite<T> = PhantomData<(Rc<()>, fn(T))>;
 
 /// A lightweight `Copy` read/write handle to a reactive value stored in the thread-local runtime.
+///
+/// # Panics
+///
+/// Reading or writing it panics once the scope that made it is gone, writing it
+/// while it is being read, and reading it inside its own update. A write panics
+/// also when the effects it starts keep writing and never settle.
 pub struct RwSignal<T: 'static> {
     id: SignalId,
     _marker: LocalRead<T>,
@@ -179,6 +185,11 @@ impl<T: 'static> std::fmt::Debug for RwSignal<T> {
 }
 
 /// A lightweight `Copy` read-only handle to a reactive value.
+///
+/// # Panics
+///
+/// Reading it panics once the scope that made the signal is gone, and inside an
+/// update of that signal.
 pub struct ReadSignal<T: 'static> {
     id: SignalId,
     _marker: LocalRead<T>,
@@ -208,6 +219,11 @@ impl<T: 'static> std::fmt::Debug for ReadSignal<T> {
 }
 
 /// A lightweight `Copy` write-only handle to a reactive value.
+///
+/// # Panics
+///
+/// Writing panics once the scope that made the signal is gone, while it is being
+/// read, and when the effects it starts never settle.
 pub struct WriteSignal<T: 'static> {
     id: SignalId,
     _marker: LocalWrite<T>,
@@ -237,6 +253,11 @@ impl<T: 'static> std::fmt::Debug for WriteSignal<T> {
 }
 
 /// A cached, derived reactive value that recomputes lazily only when its upstream dependencies change.
+///
+/// # Panics
+///
+/// Reading it panics once its scope is gone, and when memos depend on each other
+/// in a circle.
 pub struct Memo<T: 'static> {
     id: SignalId,
     _marker: LocalRead<T>,

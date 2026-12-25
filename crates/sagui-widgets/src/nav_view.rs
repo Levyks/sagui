@@ -52,6 +52,11 @@ impl Clone for NavItem {
 }
 
 /// Creates a `NavigationView` destination item with a reactive title and content view.
+///
+/// # Panics
+///
+/// Each item has its content once: building the same item again after its page was
+/// removed panics. Use [`nav_factory_item`] for items that come and go.
 pub fn nav_item<V: View + 'static>(title: impl IntoTextSource, content: V) -> NavItem {
     static NEXT_STATIC_NAV: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let key = format!(
@@ -157,6 +162,10 @@ pub struct NavigationView {
 /// The pane is one Tab stop: Up, Down, Home and End move through it (Up from the
 /// first destination reaches the pane button), typing goes to a destination by
 /// name, and Enter or Space opens it.
+///
+/// # Panics
+///
+/// When two items have the same key.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn navigation_view(
     selected: impl Bind<usize>,

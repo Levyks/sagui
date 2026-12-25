@@ -80,6 +80,10 @@ impl<T: Send + 'static> UiSender<T> {
 
 impl UiDispatcher {
     /// Deliver messages in order on this UI dispatcher. Create inside a mounted component.
+    ///
+    /// # Panics
+    ///
+    /// When `capacity` is 0.
     pub fn channel<T: Send + 'static>(
         &self,
         capacity: usize,

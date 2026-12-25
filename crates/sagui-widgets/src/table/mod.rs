@@ -115,6 +115,10 @@ pub struct Table<T: 'static, K: 'static> {
 ///     ])
 /// }
 /// ```
+///
+/// # Panics
+///
+/// When two items of a local source have the same key.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn table<T: 'static, K: Clone + Eq + Hash + 'static>(
     items: impl IntoSource<T> + 'static,

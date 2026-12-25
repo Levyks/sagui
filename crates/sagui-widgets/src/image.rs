@@ -64,6 +64,9 @@ pub struct WriteableBitmap {
 }
 
 impl WriteableBitmap {
+    /// # Panics
+    ///
+    /// When the bytes of `width` by `height` pixels do not fit a `usize`.
     pub fn new(width: u32, height: u32, fill: Color) -> Self {
         let mut buf =
             vec![0u8; ImageData::byte_len(width, height).expect("bitmap dimensions overflow")];
