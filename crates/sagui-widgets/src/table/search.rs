@@ -30,9 +30,11 @@ pub(super) fn install<T: 'static, K: Clone + Eq + Hash + 'static>(
     marks: Rc<Cell<Marks>>,
     source: ReactiveProp<String>,
 ) -> Box<dyn Plugin> {
+    let finder = RefCell::new(crate::fold::Finder::default());
     engine.set_matcher(Some(Rc::new(move |item: &T, text: &str| {
-        let row: Vec<String> = columns.iter().map(|c| c(item, marks.get())).collect();
-        crate::fold::matches_words(&row.join("\n"), text)
+        let marks = marks.get();
+        let row = columns.iter().map(|c| c(item, marks));
+        finder.borrow_mut().matches(text, row)
     })));
     engine.set_narrowing();
     plugin(Keyed::clone(&engine), source)

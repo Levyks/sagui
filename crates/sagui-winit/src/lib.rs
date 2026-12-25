@@ -501,6 +501,15 @@ fn handle_auxiliary_a11y_event(
     }
 }
 
+/// How soon the next frame is wanted: at once while widgets or a fling move.
+fn frame_wait(animating: bool, tree: &UiTree) -> Option<Duration> {
+    if animating {
+        Some(Duration::ZERO)
+    } else {
+        tree.next_frame_in()
+    }
+}
+
 #[derive(Default)]
 struct FrameSchedule {
     occluded: bool,
@@ -528,9 +537,10 @@ impl FrameSchedule {
             && (self.failures == 0 || self.deadline.is_none_or(|at| at <= Instant::now()))
     }
 
-    fn presented(&mut self, animating: bool) {
+    /// `wait` is how soon what moves wants the next frame.
+    fn presented(&mut self, wait: Option<Duration>) {
         self.failures = 0;
-        self.deadline = animating.then(|| Instant::now() + Duration::from_millis(8));
+        self.deadline = wait.map(|wait| Instant::now() + wait.max(Duration::from_millis(8)));
         // A frame drawn while a window is dragged may have set a deadline.
         #[cfg(windows)]
         modal::poke();
@@ -961,8 +971,7 @@ impl WinitAppHandler {
             self.frame_failed(Slot::Main, &error, gave_up);
             return;
         }
-        self.schedule
-            .presented(animating || self.tree.is_animating());
+        self.schedule.presented(frame_wait(animating, &self.tree));
         self.tree.take_dirty_region();
         self.frame_presented();
         let render_us = phase_start.elapsed().as_secs_f64() * 1e6;
@@ -1083,9 +1092,7 @@ impl WinitAppHandler {
             self.frame_failed(Slot::Popup(index), &error, gave_up);
             return;
         }
-        popup
-            .schedule
-            .presented(animating || popup.tree.is_animating());
+        popup.schedule.presented(frame_wait(animating, &popup.tree));
         popup.tree.take_dirty_region();
         popup.tree.finish_frame(Default::default());
         self.frame_presented();

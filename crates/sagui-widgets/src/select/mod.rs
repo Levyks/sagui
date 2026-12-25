@@ -606,7 +606,8 @@ struct Search<T> {
 }
 
 fn matcher<T: 'static>(label: Label<T>) -> Matcher<T> {
-    Rc::new(move |item, text| crate::fold::matches_words(&label(item), text))
+    let finder = std::cell::RefCell::new(crate::fold::Finder::default());
+    Rc::new(move |item, text| finder.borrow_mut().matches(text, [label(item)]))
 }
 
 /// The state of a [`Select`] that has no rules yet, so

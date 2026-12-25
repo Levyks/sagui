@@ -368,3 +368,20 @@ What to take from it:
   right-align text.
 - **What is painted** has no nodes of its own. Describe the part in sight in
   `semantic_children`, so that screen readers and tests find it.
+
+## Movement that never ends
+
+A widget that moves on its own asks for frames while it is painted. A short
+transition uses `Transition` or `cx.progress`, which draw every frame. A slow one
+that goes on, such as a pulse, says how soon it needs the next frame, so that the
+window can sleep in between:
+
+```rust,ignore
+if cx.repaint_after(Duration::from_millis(50)) {
+    let phase = cx.now().as_secs_f64().fract();
+    // paint the phase
+}
+```
+
+It is `false` with reduced motion: paint the resting state then. Nothing is asked
+for while the widget is hidden, scrolled away or its window is minimised.

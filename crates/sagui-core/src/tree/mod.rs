@@ -1176,7 +1176,8 @@ pub struct UiTree {
     now: web_time::Duration,
     reduced_motion: bool,
     /// Painted in the middle of a transition, so to be painted again.
-    moving: Vec<NodeId>,
+    /// Painted nodes that asked for another frame, and how soon.
+    moving: Vec<(NodeId, web_time::Duration)>,
     /// Laid out in the middle of one, so to be laid out again.
     // Each with the way to do it, so that a program in which nothing sizes
     // itself over time does not carry it.
@@ -2811,10 +2812,72 @@ impl UiTree {
     /// Whether the last layout or paint left a transition unfinished. A host
     /// asks after painting, and if so draws another frame.
     pub fn is_animating(&self) -> bool {
-        self.moving
-            .iter()
-            .chain(self.moving_layout.iter().map(|(id, _)| id))
-            .any(|&id| self.nodes.contains_key(id))
+        self.painted_wait().is_some()
+    }
+
+    /// How soon the next frame is wanted, by what was painted or by a widget
+    /// that animates in [`Widget::tick`], or `None` when nothing in view
+    /// moves. Zero is as soon as the host draws frames; a slow movement asks
+    /// for longer, by
+    /// [`PaintCx::repaint_after`](crate::render::PaintCx::repaint_after).
+    pub fn next_frame_in(&self) -> Option<web_time::Duration> {
+        if self.window_hidden.1.get_untracked() {
+            return None;
+        }
+        let ticking = self.active_animations.iter();
+        if ticking.copied().any(|id| self.is_in_view(id)) {
+            return Some(web_time::Duration::ZERO);
+        }
+        self.painted_wait()
+    }
+
+    fn painted_wait(&self) -> Option<web_time::Duration> {
+        let painted = self.moving.iter().copied();
+        let layout = self.moving_layout.iter();
+        painted
+            .chain(layout.map(|&(id, _)| (id, web_time::Duration::ZERO)))
+            .filter(|&(id, _)| self.is_in_view(id))
+            .map(|(_, wait)| wait)
+            .min()
+    }
+
+    /// Whether any of what the node paints is inside the window and the clips
+    /// around it: something scrolled away needs no frames.
+    fn is_in_view(&self, id: NodeId) -> bool {
+        let Some(node) = self.nodes.get(id).filter(|node| node.props.cached_visible) else {
+            return false;
+        };
+        let mut area = node
+            .widget
+            .as_ref()
+            .map_or(node.bounds, |widget| widget.paint_bounds(node.bounds));
+        let inside = |area: Rect, clip: Rect| {
+            area.x0 < clip.x1 && area.x1 > clip.x0 && area.y0 < clip.y1 && area.y1 > clip.y0
+        };
+        let (mut child, mut above) = (id, node.parent);
+        while let Some(id) = above {
+            let Some(parent) = self.nodes.get(id) else {
+                break;
+            };
+            let index = parent.children.iter().position(|&c| c == child);
+            if let (Some(i), Some(widget)) = (index, &parent.widget)
+                && !(widget.is_child_visible(i) || widget.paints_hidden_child(i))
+            {
+                return false;
+            }
+            let clip = index
+                .and_then(|i| parent.widget.as_ref()?.child_clip(parent.bounds, i))
+                .map(|clip| clip.rect)
+                .or(parent.props.cached_clip_to_bounds.then_some(parent.bounds));
+            if let Some(clip) = clip {
+                if !inside(area, clip) {
+                    return false;
+                }
+                area = area.intersect(clip);
+            }
+            (child, above) = (id, parent.parent);
+        }
+        inside(area, Rect::from_origin_size(Point::ORIGIN, self.viewport))
     }
 
     /// Runs [`debounce`](crate::timer::debounce) callbacks that are due at `now`
@@ -2851,8 +2914,13 @@ impl UiTree {
             .chain(self.overlays.iter().map(|o| o.node))
             .collect();
         self.active_animations.clear();
-        for id in std::mem::take(&mut self.moving) {
-            self.mark_node_paint_dirty(id);
+        for (id, wait) in std::mem::take(&mut self.moving) {
+            if self.is_in_view(id) {
+                self.mark_node_paint_dirty(id);
+            } else if self.nodes.contains_key(id) {
+                // It stays asleep until a frame shows it again.
+                self.moving.push((id, wait));
+            }
         }
         for (id, relayout) in std::mem::take(&mut self.moving_layout) {
             relayout(self, id);
@@ -2881,10 +2949,15 @@ impl UiTree {
                 );
                 widget.tick(now)
             };
+            let in_view = (changed || active) && self.is_in_view(id);
             if changed {
-                self.mark_node_paint_dirty(id);
+                if in_view {
+                    self.mark_node_paint_dirty(id);
+                } else if let Some(node) = self.nodes.get_mut(id) {
+                    node.flags.insert(NodeFlags::NEEDS_PAINT);
+                }
             }
-            if active {
+            if active && in_view {
                 self.active_animations.push(id);
                 any_active = true;
             }

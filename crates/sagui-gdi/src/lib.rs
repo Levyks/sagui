@@ -158,6 +158,8 @@ pub struct GdiRenderer {
     dpi_scale: f32,
     default_family: String,
     last_dirty_px: Option<(i32, i32, i32, i32)>,
+    /// The part being redrawn, outside which commands are skipped.
+    part: Option<Rect>,
 }
 
 impl Default for GdiRenderer {
@@ -178,6 +180,7 @@ impl GdiRenderer {
             dpi_scale: 1.0,
             default_family: family.unwrap_or_else(|| "Segoe UI".to_owned()),
             last_dirty_px: None,
+            part: None,
         }
     }
 
@@ -396,6 +399,7 @@ impl Renderer for GdiRenderer {
         let dpi_changed = self.dpi_scale != scale;
         self.frame_ready = true;
         self.dpi_scale = scale;
+        self.part = None;
         canvas.reset_clip();
 
         if !reallocated
@@ -414,6 +418,7 @@ impl Renderer for GdiRenderer {
             ));
             canvas.push_clip(to_rect_f(dirty_rect));
             canvas.clear(to_rgba(clear));
+            self.part = Some(dirty_rect);
             return;
         }
 
@@ -429,6 +434,15 @@ impl Renderer for GdiRenderer {
             return;
         };
         for cmd in list.commands() {
+            if let Some(part) = self.part
+                && let Some(reach) = cmd.reach()
+                && !(part.x0 < reach.x1
+                    && part.x1 > reach.x0
+                    && part.y0 < reach.y1
+                    && part.y1 > reach.y0)
+            {
+                continue;
+            }
             // handles every RenderCommand
             match cmd {
                 RenderCommand::FillRect {

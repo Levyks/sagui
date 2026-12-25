@@ -3,7 +3,7 @@
 //! key types.
 
 use super::{CheckBehavior, CheckState, items::Emit};
-use crate::fold::{fold, has_words};
+use crate::fold::{fold_into, has_words};
 use sagui_core::render::Icon;
 use std::collections::HashMap;
 
@@ -153,6 +153,8 @@ pub(super) struct Model {
     pending: Vec<(usize, Note)>,
     /// Folded search text, empty when there is none.
     pub text: String,
+    /// The label being matched, folded.
+    folded: String,
 }
 
 impl Model {
@@ -164,8 +166,12 @@ impl Model {
         let mut entry = Entry::new(parent, depth);
         entry.enabled = enabled;
         entry.checkable = item.checkable;
-        entry.matched =
-            item.accepted && (self.text.is_empty() || has_words(&fold(&item.label), &self.text));
+        entry.matched = item.accepted
+            && (self.text.is_empty() || {
+                self.folded.clear();
+                fold_into(&mut self.folded, &item.label);
+                has_words(&self.folded, &self.text)
+            });
         entry.label = item.label;
         entry.icon = item.icon;
         entry.lazy = item.lazy && !matches!(item.load, LoadState::Ready);
