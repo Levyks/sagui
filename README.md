@@ -46,7 +46,7 @@ For an existing 0.3 application, start with the [migration guide](https://github
 | Platform | Status | What a default build draws with | Also selectable |
 | :--- | :--- | :--- | :--- |
 | Windows | primary, fully supported; UIA accessibility, tray, native dialogs | Direct2D, and GDI if it cannot | software (`sw`), wgpu (`wgpu`) |
-| Linux | run on Debian 13 under WSLg, not on a real desktop, see [docs/rendering.md](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/rendering.md#linux): no tray, no system light/dark | software (`winit` + `softbuffer`) | wgpu (`wgpu`) |
+| Linux | run on Debian 13 under WSLg, not on a real desktop, see [docs/rendering.md](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/rendering.md#linux); the tray and light/dark through the desktop's services | software (`winit` + `softbuffer`) | wgpu (`wgpu`) |
 | macOS | compiled, never run | software (`winit` + `softbuffer`) | wgpu (`wgpu`) |
 | Web (`wasm32`) | full widget, reactivity and layout stack, see [docs/wasm.md](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/wasm.md) | Canvas 2D | software (`sw`) |
 | Headless | any platform, no window | none: `sagui-headless` records commands | software pixels (`pixels`) |

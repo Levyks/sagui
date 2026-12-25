@@ -31,7 +31,10 @@ gdi = ["dep:sagui-gdi"]
 d2d = ["dep:sagui-d2d"]
 wgpu = ["dep:sagui-wgpu"]
 a11y = ["dep:accesskit", "dep:accesskit_winit", "sagui-core/a11y"]
-tray = ["dep:tray-icon", "dep:muda", "dep:sagui-widgets"]
+tray = ["dep:tray-icon", "dep:muda", "dep:sagui-widgets", "gtk-loop"]
+# GTK's event loop beside the window's, on Linux and the BSDs, for the tray and
+# for `sagui-webview`. Nothing elsewhere.
+gtk-loop = ["dep:gtk", "dep:libc", "dep:x11-dl"]
 dialogs = ["dep:rfd"]
 
 [dependencies]
@@ -63,6 +66,10 @@ windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
 # The crate winit already links, to ask where the pointer is during a file drag.
 [target.'cfg(all(unix, not(any(target_vendor = "apple", target_os = "android", target_os = "emscripten"))))'.dependencies]
 x11rb = "0.13"
+# The versions `muda` and `wry` link.
+gtk = { version = "0.19", optional = true }
+libc = { version = "0.2", optional = true }
+x11-dl = { version = "2.21", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 sagui-canvas = { workspace = true, optional = true }

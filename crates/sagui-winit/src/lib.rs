@@ -49,6 +49,9 @@ mod input;
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
 pub use input::set_files_on;
+#[cfg(all(x11, feature = "gtk-loop"))]
+#[doc(hidden)]
+pub mod gtk_loop;
 #[cfg(any(target_arch = "wasm32", test))]
 mod mirror;
 mod motion;
@@ -260,7 +263,7 @@ pub(crate) struct WinitAppHandler {
     build_root: Option<RootBuilder>,
     initialized: bool,
     pending_tray: Option<TrayIconConfig>,
-    #[cfg(any(feature = "a11y", feature = "tray", target_arch = "wasm32"))]
+    #[cfg(any(x11, feature = "a11y", feature = "tray", target_arch = "wasm32"))]
     proxy: EventLoopProxy<TrayUserEvent>,
     wake_pending: Rc<Cell<bool>>,
     _write_observer: sagui_core::reactive::SignalObserver,
@@ -477,7 +480,7 @@ impl WinitAppHandler {
             build_root,
             initialized: false,
             pending_tray: config.tray,
-            #[cfg(any(feature = "a11y", feature = "tray", target_arch = "wasm32"))]
+            #[cfg(any(x11, feature = "a11y", feature = "tray", target_arch = "wasm32"))]
             proxy,
             wake_pending,
             _write_observer: write_observer,
@@ -1161,6 +1164,9 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         }
         self.initialized = true;
 
+        #[cfg(all(x11, feature = "gtk-loop"))]
+        gtk_loop::set_host(self.proxy.clone(), x11_display(event_loop));
+
         #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
         if let Some(tray_cfg) = self.pending_tray.take() {
             self.live_tray = LiveTray::new(tray_cfg, self.proxy.clone());
@@ -1309,6 +1315,11 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // What ran may have written what the tree shows.
+        #[cfg(all(x11, feature = "gtk-loop"))]
+        if gtk_loop::turn() {
+            self.request_reactive_redraws();
+        }
         #[cfg(target_arch = "wasm32")]
         self.type_and_follow();
         #[cfg(x11)]
@@ -2033,6 +2044,16 @@ impl WinitAppHandler {
         {
             window.request_redraw();
         }
+    }
+}
+
+/// The connection to the X server, unless the window is on something else.
+#[cfg(all(x11, feature = "gtk-loop"))]
+fn x11_display(event_loop: &ActiveEventLoop) -> Option<*mut std::ffi::c_void> {
+    use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+    match event_loop.display_handle().ok()?.as_raw() {
+        RawDisplayHandle::Xlib(handle) => handle.display.map(std::ptr::NonNull::as_ptr),
+        _ => None,
     }
 }
 
