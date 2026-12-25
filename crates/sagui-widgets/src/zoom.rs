@@ -51,6 +51,7 @@ impl<V: View> View for Zoomable<V> {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
         let child = self.view.build(tree);
+        tree.use_pinch();
         let id = tree.insert_widget(
             Zoom {
                 max: self.max,

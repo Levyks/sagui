@@ -146,8 +146,7 @@ impl Host {
         tree.set_reduced_motion(config.reduced_motion.unwrap_or(system.reduced_motion));
         tree.set_backend_name("android");
         tree.set_text_scale(system.text_scale);
-        tree.use_text_handles();
-        tree.use_overscroll();
+        tree.use_touch_screen();
         let text = SharedText::new(Boxed(system.fonts));
         tree.set_text_measurer(text.clone());
         tree.set_clipboard(SharedClipboard(system.clipboard));
@@ -537,6 +536,7 @@ mod tests {
     #[test]
     fn holding_a_word_selects_it_and_the_handles_change_the_selection() {
         let text = signal(String::from("one two three"));
+        sagui_widgets::use_text_tools();
         let mut host = host(move || vstack((text_box(text).width(300.0),)));
         let at = Point::new(12.0 + 5.0 * 7.0, 16.0);
         host.touch(TouchPhase::Started, 0, at, ms(0));

@@ -113,6 +113,7 @@ pub trait AppRunExt {
 #[cfg(all(feature = "android", target_os = "android"))]
 impl AppRunExt for App {
     fn run<V: sagui_core::tree::View + 'static>(self, build_root: impl FnOnce() -> V + 'static) {
+        sagui_widgets::use_text_tools();
         self.run_with(sagui_android::AndroidHost, build_root);
     }
 }

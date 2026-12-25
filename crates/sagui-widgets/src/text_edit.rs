@@ -25,6 +25,21 @@ use std::time::Duration;
 use unicode_segmentation::UnicodeSegmentation;
 
 const MAX_UNDO: usize = 200;
+
+type OpenTools = fn(&TextBuffer, &mut Cx<'_>, Rect, EditPolicy);
+
+thread_local! {
+    static TOOLS: Cell<Option<OpenTools>> = const { Cell::new(None) };
+}
+
+/// Gives text selected with a finger its bar with Cut, Copy and Paste. For what starts
+/// an application on a touch screen, next to
+/// [`UiTree::use_touch_screen`](sagui_core::tree::UiTree::use_touch_screen). Other
+/// programs do not link the bar.
+pub fn use_text_tools() {
+    TOOLS.set(Some(TextBuffer::open_tools_now));
+}
+
 /// How often a drag held outside the text scrolls it further.
 const DRAG_SCROLL_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -1084,6 +1099,12 @@ impl TextBuffer {
 
     /// The bar over text selected with a finger.
     pub fn open_tools(&self, cx: &mut Cx<'_>, area: Rect, policy: EditPolicy) {
+        if let Some(open) = TOOLS.get() {
+            open(self, cx, area, policy);
+        }
+    }
+
+    fn open_tools_now(&self, cx: &mut Cx<'_>, area: Rect, policy: EditPolicy) {
         let mut tools: Vec<crate::text_tools::Tool> = Vec::new();
         if let Some(selected) = self.selected_text().filter(|_| !policy.concealed) {
             if policy.editable {
