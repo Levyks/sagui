@@ -15,7 +15,9 @@ pub fn view() -> impl View {
                 })
                 .collect::<Vec<_>>()
         }),
-        button("Back to 1964").enabled(move || depth.get() < PATH.len()).on_click(move || depth.set(PATH.len())),
+        button("Back to 1964")
+            .enabled(move || depth.get() < PATH.len())
+            .on_click(move || depth.set(PATH.len())),
     ]
     .gap(16)
     .padding(24)

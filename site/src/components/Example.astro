@@ -15,6 +15,7 @@ const { id, label, clamp } = Astro.props;
 <style>
   .example { position: relative; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; outline: none; }
   .example :global(.source) { border-top: 1px solid var(--line); }
+  .example:has(:global([data-narrow])) { background: var(--sunken); }
   .example:has(:global([data-focus])) { border-color: var(--accent); }
   .hint { display: none; position: absolute; right: 12px; top: 10px; font-size: 0.78rem; color: var(--muted); pointer-events: none; }
   /* Only for those who got here by keyboard. */

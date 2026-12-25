@@ -11,15 +11,8 @@ pub fn view() -> impl View {
 
     col![
         row![
-            number_input(bill)
-                .label("Bill")
-                .decimals(2)
-                .range(0.0, 9999.0)
-                .flex(3),
-            number_input(people)
-                .label("People")
-                .range(1, 20)
-                .flex(2),
+            number_input(bill).label("Bill").decimals(2).range(0.0, 9999.0).flex(3),
+            number_input(people).label("People").range(1, 20).flex(2),
         ]
         .gap(12),
         slider(tip, 0.0, 30.0)

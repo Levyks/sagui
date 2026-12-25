@@ -39,6 +39,7 @@ export const controls = [
     c('tree', 'Tree', 'Nested data with checks that follow their children.', 'trees', { guide: 'tree', keys: [['Right, Left', 'Opens and closes a branch'], ['Space', 'Checks the row']] }),
     c('virtual', 'Virtual list and grid', 'As many items as you have. Only those in view are built.', 'virtual_items', { guide: 'data-controls' }),
     c('badge', 'Badge', 'A status or a count, in a word.', 'badges', { guide: 'navigation-and-feedback' }),
+    c('text', 'Formatted text', 'Bold, italic, links and emoji in one paragraph.', 'rich_text', { keys: [['Tab', 'Goes to the next link'], ['Enter', 'Follows it']] }),
     c('code', 'Code box', 'Highlighted code, to read or to edit.', 'code', { guide: 'forms' }),
   ]),
   group('Feedback', [
@@ -51,13 +52,23 @@ export const controls = [
     c('popup', 'Popup', 'Any view, beside the control that opened it.', 'popups', { guide: 'popups', keys: [['Tab', 'Goes into the popup'], ['Esc', 'Closes it']] }),
   ]),
   group('Navigation', [
-    c('tabs', 'Tabs', 'Pages that share a place. They can close, scroll and reorder.', 'tabs', { keys: [['Left, Right', 'Moves between tabs']] }),
+    c('tabs', 'Tabs', 'Pages that share a place. They can close, scroll, reorder and move.', 'tabs', {
+      examples: [{ id: 'tabs' }, { id: 'tabs_linked', title: 'From one strip to another', text: 'Drag a tab to the other side, or press <code>Ctrl+Alt+PageDown</code>.' }], keys: [['Left, Right', 'Moves between tabs']] }),
     c('navigation-view', 'Navigation view', 'The sections of an application, in a pane that folds.', 'navigation', { guide: 'navigation-and-feedback' }),
     c('breadcrumbs', 'Breadcrumbs', 'Where this is, and the way back up.', 'crumbs'),
     c('expander', 'Expander', 'Details for those who ask for them.', 'expanders', { keys: [['Enter, Space', 'Opens and closes it']] }),
   ]),
+  group('Phones', [
+    c('pages', 'Page stack', 'Pages over each other. Back closes the one on top.', 'phone_pages', { guide: 'phone', keys: [['Alt+Left', 'Goes back']] }),
+    c('bottom-bar', 'Bottom bar', 'A navigation view whose destinations move to the bottom on a narrow window.', 'phone_bar', { guide: 'phone', keys: [['Left, Right', 'Moves between destinations']] }),
+    c('bottom-sheet', 'Bottom sheet', 'A few choices from the bottom edge. Pull it down to close it.', 'phone_sheet', { guide: 'phone', keys: [['Esc', 'Closes it']] }),
+    c('swipe-actions', 'Swipe actions', 'Actions behind a row. With a mouse they are in its context menu.', 'phone_swipe', { guide: 'phone' }),
+    c('pull-to-refresh', 'Pull to refresh', 'Loads again when a list is pulled past its start.', 'phone_refresh', { guide: 'phone', keys: [['F5', 'Refreshes']] }),
+    c('zoomable', 'Zoomable', 'Two fingers or Ctrl and the wheel enlarge it, one finger or a drag moves it.', 'phone_zoom', { guide: 'phone', keys: [['+, -', 'Larger and smaller'], ['0', 'The whole again']] }),
+  ]),
   group('Layout', [
-    c('stack', 'Rows and columns', '<code>row!</code> and <code>col!</code>, with a gap and children that grow.', 'stacks', { guide: 'layout-contract' }),
+    c('stack', 'Rows and columns', '<code>row!</code> and <code>col!</code>, with a gap and children that grow.', 'stacks', { guide: 'layout-contract',
+      examples: [{ id: 'stacks' }, { id: 'aligned', title: 'A row of fields', text: '<code>.align_controls()</code> lines up the boxes, whatever stands above or below them.' }] }),
     c('grid', 'Grid', 'Tracks that are fixed, fitted or shared, and cells that span them.', 'grids', { guide: 'layout-contract' }),
     c('wrap', 'Wrap panel', 'Fills a line, then starts another.', 'wrapping', { guide: 'layout-contract' }),
     c('splitter', 'Splitter', 'Two panes and a bar between them to drag.', 'splitters', { keys: [['Left, Right', 'Moves the bar']] }),
@@ -65,6 +76,7 @@ export const controls = [
   ]),
   group('Drawing', [
     c('custom-paint', 'Custom drawing', 'Paths, text and shapes, repainted when a signal they read changes.', 'drawing', { guide: 'rendering' }),
+    c('style', 'A look of your own', 'Sizes for every control, colours for one.', 'custom_look', { guide: 'theming' }),
     c('icon', 'Icons', 'An optional set of outlines that follow the theme.', 'icon_set', { guide: 'icons' }),
     c('drag-and-drop', 'Drag and drop', 'Typed values between views. Each drag has a button that does the same.', 'board', { guide: 'drag-and-drop', keys: [['Esc', 'Cancels a drag']] }),
   ]),

@@ -13,10 +13,16 @@ fn place(name: &'static str, inside: Vec<Place>) -> Place {
 
 pub fn view() -> impl View {
     let rooms = signal(vec![
-        place("North building", vec![
-            place("Workshop", vec![place("Lathe", vec![]), place("Paint booth", vec![])]),
-            place("Office", vec![]),
-        ]),
+        place(
+            "North building",
+            vec![
+                place(
+                    "Workshop",
+                    vec![place("Lathe", vec![]), place("Paint booth", vec![])],
+                ),
+                place("Office", vec![]),
+            ],
+        ),
         place("Warehouse", vec![place("Aisle 1", vec![]), place("Aisle 2", vec![])]),
     ]);
     let search = signal(String::new());

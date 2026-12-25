@@ -1,7 +1,15 @@
 use sagui::prelude::*;
 
 const CITIES: [&str; 9] = [
-    "Belém", "Curitiba", "Fortaleza", "Lisbon", "Manaus", "Porto", "Recife", "Salvador", "São Paulo",
+    "Belém",
+    "Curitiba",
+    "Fortaleza",
+    "Lisbon",
+    "Manaus",
+    "Porto",
+    "Recife",
+    "Salvador",
+    "São Paulo",
 ];
 
 pub fn view() -> impl View {

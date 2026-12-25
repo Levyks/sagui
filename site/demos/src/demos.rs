@@ -59,4 +59,15 @@ demos! {
     code
     board
     look
+    phone_shopping
+    phone_pages
+    phone_sheet
+    phone_swipe
+    phone_refresh
+    phone_zoom
+    phone_bar
+    tabs_linked
+    rich_text
+    custom_look
+    aligned
 }

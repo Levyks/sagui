@@ -2,7 +2,8 @@
 use std::{collections::HashMap, rc::Rc};
 
 pub const WORDS: &[&str] = &[
-    "back", "color", "down", "forward", "if", "left", "let", "repeat", "right", "to", "up", "width",
+    "back", "color", "down", "forward", "if", "left", "let", "repeat", "right", "to",
+    "up", "width",
 ];
 /// Enough for any drawing here, and few enough that a mistake cannot hang.
 const MOST_LINES: usize = 20_000;
@@ -35,7 +36,8 @@ pub fn draw(source: &str) -> Drawing {
     let mut problems = Vec::new();
     let mut reader = Reader { tokens: tokens(source), at: 0 };
     let program = reader.steps(None, &mut problems);
-    let mut turtle = Turtle { color: "ink".into(), width: 2.0, down: true, ..Turtle::default() };
+    let mut turtle =
+        Turtle { color: "ink".into(), width: 2.0, down: true, ..Turtle::default() };
     if let Err(problem) = turtle.run(&program, 0) {
         problems.push(problem);
     }
@@ -131,7 +133,11 @@ impl Reader {
     }
 
     /// Reads to the end, or to the brace that closes the one at `opened`.
-    fn steps(&mut self, opened: Option<usize>, problems: &mut Vec<Problem>) -> Vec<(usize, Step)> {
+    fn steps(
+        &mut self,
+        opened: Option<usize>,
+        problems: &mut Vec<Problem>,
+    ) -> Vec<(usize, Step)> {
         let mut steps = Vec::new();
         while !self.peek().is_empty() {
             let line = self.line();
@@ -140,7 +146,10 @@ impl Reader {
                 if opened.is_some() {
                     return steps;
                 }
-                problems.push(Problem { line, text: "nothing is open for this “}”".into() });
+                problems
+                    .push(Problem {
+                        line, text: "nothing is open for this “}”".into()
+                    });
                 continue;
             }
             match self.step(problems) {
@@ -184,7 +193,12 @@ impl Reader {
                 if sign != "<" && sign != ">" {
                     return wrong(line, "compare with “<” or “>”");
                 }
-                Step::If(left, if sign == "<" { '<' } else { '>' }, self.sum()?, self.block(problems)?)
+                Step::If(
+                    left,
+                    if sign == "<" { '<' } else { '>' },
+                    self.sum()?,
+                    self.block(problems)?,
+                )
             }
             "let" => {
                 let name = self.name()?;
@@ -196,8 +210,15 @@ impl Reader {
                 let takes = self.list(Self::name)?;
                 Step::To(name, Rc::new(Routine { takes, steps: self.block(problems)? }))
             }
-            name if self.peek() == "(" => Step::Call(name.to_owned(), self.list(Self::sum)?),
-            word => return wrong(line, format!("“{word}” is not something the turtle knows")),
+            name if self.peek() == "(" => {
+                Step::Call(name.to_owned(), self.list(Self::sum)?)
+            }
+            word => {
+                return wrong(
+                    line,
+                    format!("“{word}” is not something the turtle knows"),
+                );
+            }
         })
     }
 
@@ -237,7 +258,11 @@ impl Reader {
         }
         if self.peek() == "-" {
             self.at += 1;
-            return Ok(Sum::Both(Box::new(Sum::Number(0.0)), '-', Box::new(self.value()?)));
+            return Ok(Sum::Both(
+                Box::new(Sum::Number(0.0)),
+                '-',
+                Box::new(self.value()?),
+            ));
         }
         if let Ok(number) = self.peek().parse() {
             self.at += 1;
@@ -269,7 +294,12 @@ impl Turtle {
             Sum::Number(number) => *number,
             Sum::Name(name) => {
                 let known = |names: &HashMap<String, f64>| names.get(name).copied();
-                match self.names.last().and_then(known).or(self.names.first().and_then(known)) {
+                match self
+                    .names
+                    .last()
+                    .and_then(known)
+                    .or(self.names.first().and_then(known))
+                {
                     Some(value) => value,
                     None => return wrong(line, format!("“{name}” has no value yet")),
                 }
@@ -307,16 +337,27 @@ impl Turtle {
                             return wrong(line, format!("more than {MOST_LINES} lines"));
                         }
                         let (color, width) = (self.color.clone(), self.width);
-                        self.lines.push(Line { from: (self.x, self.y), to, color, width });
+                        self.lines.push(Line {
+                            from: (self.x, self.y),
+                            to,
+                            color,
+                            width,
+                        });
                     }
                     (self.x, self.y) = to;
                 }
                 Step::Right(by, way) => self.facing += self.value(line, by)? * way,
-                Step::Width(width) => self.width = self.value(line, width)?.clamp(0.5, 40.0),
+                Step::Width(width) => {
+                    self.width = self.value(line, width)?.clamp(0.5, 40.0)
+                }
                 Step::Color(color) => {
                     if !COLORS.iter().any(|(name, _)| name == color) {
-                        let known: Vec<_> = COLORS.iter().map(|(name, _)| *name).collect();
-                        return wrong(line, format!("the colors are {}", known.join(", ")));
+                        let known: Vec<_> =
+                            COLORS.iter().map(|(name, _)| *name).collect();
+                        return wrong(
+                            line,
+                            format!("the colors are {}", known.join(", ")),
+                        );
                     }
                     self.color = color.as_str().into();
                 }
@@ -338,7 +379,8 @@ impl Turtle {
                     }
                 }
                 Step::If(left, sign, right, steps) => {
-                    let (left, right) = (self.value(line, left)?, self.value(line, right)?);
+                    let (left, right) =
+                        (self.value(line, left)?, self.value(line, right)?);
                     if (*sign == '<' && left < right) || (*sign == '>' && left > right) {
                         self.run(steps, depth)?;
                     }
@@ -348,7 +390,10 @@ impl Turtle {
                         return wrong(line, format!("nothing is called “{name}”"));
                     };
                     if given.len() != routine.takes.len() {
-                        return wrong(line, format!("“{name}” takes {} values", routine.takes.len()));
+                        return wrong(
+                            line,
+                            format!("“{name}” takes {} values", routine.takes.len()),
+                        );
                     }
                     if depth == DEEPEST {
                         return wrong(line, format!("“{name}” keeps calling itself"));
@@ -390,7 +435,8 @@ pub fn tidy(source: &str) -> String {
             out.push_str(line);
         }
         out.push('\n');
-        depth = (depth + code.matches('{').count()).saturating_sub(code.matches('}').count());
+        depth =
+            (depth + code.matches('{').count()).saturating_sub(code.matches('}').count());
     }
     out
 }

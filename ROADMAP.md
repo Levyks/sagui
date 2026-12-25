@@ -96,7 +96,7 @@ cargo test -p sagui-sw
 cargo check -p sagui --examples --features "locale-pt-br,tray"
 cargo clippy --workspace --all-targets
 cargo test --workspace
-cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo
+cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo --examples
 ```
 
 On Windows, check each of `winit,sw`, `winit,gdi`, `winit,d2d` and `winit,wgpu` separately with `cargo check -p sagui --lib --no-default-features --features <pair>`. Exercise native rendering on suitable hardware or a documented software adapter. Verify the headless-only consumer at runtime. A compile check alone misses P16.

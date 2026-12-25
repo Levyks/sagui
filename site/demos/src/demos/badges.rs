@@ -3,13 +3,13 @@ use sagui::{icons, prelude::*};
 pub fn view() -> impl View {
     let unread = signal(3usize);
     col![
-        row![
+        wrap_panel((
             badge("Draft"),
             badge("In review").accent(),
             badge("Paid").success().icon(icons::CHECK),
             badge("Due today").warning(),
             badge("Overdue").danger(),
-        ]
+        ))
         .gap(8),
         row![
             text("Inbox"),

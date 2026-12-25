@@ -34,6 +34,8 @@ pub fn theme(windows: bool, dark: bool, accent: u32, radius: f64, density: u32) 
 }
 
 struct Page {
+    /// Finger-sized controls, whatever density is asked for.
+    phone: bool,
     theme: RwSignal<Theme>,
     dispatcher: Option<UiDispatcher>,
 }
@@ -48,8 +50,9 @@ fn run(name: &str, id: &str, dark: bool) -> bool {
     let Some((_, build)) = DEMOS.iter().find(|(id, _)| *id == name) else {
         return false;
     };
-    let theme = signal(theme(false, dark, 0, -1.0, 0));
-    PAGE.with(|page| *page.borrow_mut() = Some(Page { theme, dispatcher: None }));
+    let phone = name.starts_with("phone_");
+    let theme = signal(theme(false, dark, 0, -1.0, if phone { 2 } else { 0 }));
+    PAGE.with(|page| *page.borrow_mut() = Some(Page { phone, theme, dispatcher: None }));
     App::new()
         .title(name)
         .size(640.0, 360.0)
@@ -81,6 +84,7 @@ mod web {
     pub fn set_theme(windows: bool, dark: bool, accent: u32, radius: f64, density: u32) {
         super::PAGE.with(|page| {
             if let Some(page) = page.borrow().as_ref() {
+                let density = if page.phone { 2 } else { density };
                 page.theme.set(super::theme(windows, dark, accent, radius, density));
                 // Wakes the page, which sleeps while nothing happens.
                 if let Some(dispatcher) = &page.dispatcher {

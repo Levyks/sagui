@@ -3,7 +3,7 @@
 import { posix } from 'node:path';
 
 /** Where the guides are, from the root of the repository. */
-export const folder = 'docs';
+export const folder = 'crates/sagui/docs';
 const repo = 'https://github.com/Levyks/sagui/blob/main/';
 
 export function guideLinks({ base }) {
@@ -11,7 +11,6 @@ export function guideLinks({ base }) {
   const link = (url) => {
     const guide = url.match(/^(?:\.\/)?([\w.-]+)\.md(#.*)?$/);
     if (!guide) return repo + posix.join(folder, url);
-    if (guide[1] === 'benchmarks') return `${root}performance/`;
     return `${root}guides/${slug(guide[1])}/${guide[2] ?? ''}`;
   };
   const visit = (node) => {

@@ -225,7 +225,7 @@ jobs:
         run: ./gradlew :app:assembleRelease --console plain
 
   wasm:
-    name: Browser catalog build
+    name: Browser examples, both renderers
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -233,5 +233,5 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo
-      - run: cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo --no-default-features --features sw
+      - run: cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo --examples
+      - run: cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo --examples --no-default-features --features sw

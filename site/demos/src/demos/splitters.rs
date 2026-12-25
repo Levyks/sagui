@@ -2,7 +2,10 @@ use sagui::prelude::*;
 
 pub fn view() -> impl View {
     let side = |title: &'static str, about: &'static str| {
-        col![text(title).heading(), text(about).wrap().muted()].gap(6).padding(20).stretch()
+        col![text(title).heading(), text(about).wrap().muted()]
+            .gap(6)
+            .padding(20)
+            .stretch()
     };
     hsplitter(
         signal(0.4),

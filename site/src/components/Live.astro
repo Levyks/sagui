@@ -7,13 +7,15 @@ const { id, label, height } = Astro.props;
 const d = demo(id);
 ---
 <link rel="preload" as="fetch" type="application/wasm" href={url('live/demos_bg.wasm')} crossorigin="anonymous" />
-<div class="live" data-live={id} data-label={label} style={`--height:${height ?? d.height}px;--phone:${height ?? d.phone}px`}>
+<div class="live" data-narrow={d.narrow || undefined} data-live={id} data-label={label} style={`--height:${height ?? d.height}px;--phone:${height ?? d.phone}px`}>
   <p class="wait">Loading the demo</p>
   <p class="failed">This demo needs WebAssembly, which did not start here.</p>
 </div>
 
 <style>
   .live { position: relative; height: var(--height); overflow: hidden; background: var(--page); }
+  /* A phone's width, in the middle of a wide page. */
+  .live[data-narrow] { max-width: 390px; margin-inline: auto; }
   .live :global(canvas) { display: block; position: absolute; inset: 0; width: 100% !important; height: 100% !important; outline: none; opacity: 0; }
   .live[data-state='live'] :global(canvas) { opacity: 1; }
   @media (max-width: 620px) { .live { height: var(--phone); } }

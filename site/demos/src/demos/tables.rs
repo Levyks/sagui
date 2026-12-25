@@ -32,8 +32,17 @@ pub fn view() -> impl View {
                 Column::view("", |row: Row<Part>| {
                     show(
                         move || row.with(|p| p.stock < 15),
-                        badge(move || if row.with(|p| p.stock) == 0 { "None left" } else { "Low" }.to_owned())
-                            .tone(move || if row.with(|p| p.stock) == 0 { BadgeTone::Danger } else { BadgeTone::Warning }),
+                        badge(move || {
+                            if row.with(|p| p.stock) == 0 { "None left" } else { "Low" }
+                                .to_owned()
+                        })
+                        .tone(move || {
+                            if row.with(|p| p.stock) == 0 {
+                                BadgeTone::Danger
+                            } else {
+                                BadgeTone::Warning
+                            }
+                        }),
                     )
                 })
                 .width(104),
@@ -43,7 +52,12 @@ pub fn view() -> impl View {
             .configurable_columns()
             .accessible_label("Parts")
             .flex(1),
-        text(move || format!("{} selected. Click a header to sort, drag its edge to resize.", picked.with(Vec::len))).wrap().muted(),
+        text(move || format!(
+            "{} selected. Click a header to sort, drag its edge to resize.",
+            picked.with(Vec::len)
+        ))
+        .wrap()
+        .muted(),
     ]
     .gap(12)
     .stretch()

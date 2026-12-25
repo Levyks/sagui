@@ -6,9 +6,7 @@ pub fn view() -> impl View {
     col![
         text(move || format!("Count: {}", count.get())).title(),
         row![
-            button("Increment")
-                .primary()
-                .on_click(move || count.update(|n| *n += 1)),
+            button("Increment").primary().on_click(move || count.update(|n| *n += 1)),
             button("Reset")
                 .enabled(move || count.get() != 0)
                 .on_click(move || count.set(0)),

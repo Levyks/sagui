@@ -6,7 +6,3 @@ Cargo.lock
 .DS_Store
 .vscode/
 .idea/
-docs/pkg/
-docs/font.ttf
-crates/sagui-wasm-demo/pkg/
-crates/sagui-wasm-demo/font.ttf

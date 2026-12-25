@@ -55,7 +55,8 @@ fn season() -> Vec<Sighting> {
             Sighting {
                 id,
                 species,
-                date: SimpleDate::new(2026, 12, 18).add_days(-i64::from((480 - id) * 3 / 4)),
+                date: SimpleDate::new(2026, 12, 18)
+                    .add_days(-i64::from((480 - id) * 3 / 4)),
                 site: SITES[next(4) as usize],
                 by: PEOPLE[next(4) as usize],
                 how: HOW[1 + next(3) as usize],
@@ -90,36 +91,44 @@ pub fn view() -> impl View {
         adding: signal(false),
         messages: toasts(),
     };
-    toast_host(notes.messages, responsive(move |size| {
-        let wide = Memo::new(move || size.get().width >= 860.0);
-        let roomy = Memo::new(move || size.get().width >= 480.0);
-        col![
-            header(notes, roomy),
-            filters(notes),
-            row![
-                sightings(notes).flex(1),
-                show(
-                    move || wide.get() && notes.open.with(Option::is_some),
-                    switch(notes.open, move |id| details(notes, *id).boxed()).width(272),
-                ),
+    toast_host(
+        notes.messages,
+        responsive(move |size| {
+            let wide = Memo::new(move || size.get().width >= 860.0);
+            let roomy = Memo::new(move || size.get().width >= 480.0);
+            col![
+                header(notes, roomy),
+                filters(notes),
+                row![
+                    sightings(notes).flex(1),
+                    show(
+                        move || wide.get() && notes.open.with(Option::is_some),
+                        switch(notes.open, move |id| details(notes, *id).boxed())
+                            .width(272),
+                    ),
+                ]
+                .gap(20)
+                .stretch()
+                .flex(1),
+                dialog(notes.adding, move || add_form(notes))
+                    .title("Add a sighting")
+                    .width(400.0),
             ]
-            .gap(20)
-            .stretch()
-            .flex(1),
-            dialog(notes.adding, move || add_form(notes)).title("Add a sighting").width(400.0),
-        ]
-        .gap(16)
-        .padding(20)
-    }))
+            .gap(16)
+            .padding(20)
+        }),
+    )
 }
 
 fn header(notes: Notes, roomy: Memo<bool>) -> impl View {
-    let shown = Memo::new(move || notes.all.with(|all| all.iter().filter(|s| matches(notes, s)).count()));
+    let shown = Memo::new(move || {
+        notes.all.with(|all| all.iter().filter(|s| matches(notes, s)).count())
+    });
     row![
         text("Field notes").title(),
         show(roomy, text(move || format!("{} sightings", shown.get())).muted()),
         spacer(),
-        button("Add a sighting")
+        button("Add sighting")
             .primary()
             .icon(icons::PLUS)
             .on_click(move || notes.adding.set(true)),
@@ -161,13 +170,19 @@ fn matches(notes: Notes, s: &Sighting) -> bool {
 }
 
 fn status(confirmed: bool) -> (&'static str, BadgeTone) {
-    if confirmed { ("Confirmed", BadgeTone::Success) } else { ("To review", BadgeTone::Warning) }
+    if confirmed {
+        ("Confirmed", BadgeTone::Success)
+    } else {
+        ("To review", BadgeTone::Warning)
+    }
 }
 
 fn sightings(notes: Notes) -> impl View {
     table(notes.all, |s| s.id)
         .columns([
-            Column::text("Species", |s: &Sighting| s.species().name).flex(3).min_width(150),
+            Column::text("Species", |s: &Sighting| s.species().name)
+                .flex(3)
+                .min_width(150),
             Column::date("Date", |s: &Sighting| s.date).width(104),
             Column::text("Site", |s: &Sighting| s.site).flex(2).min_width(104),
             Column::text("Observer", |s: &Sighting| s.by).flex(2).min_width(104),
@@ -189,7 +204,9 @@ fn sightings(notes: Notes) -> impl View {
                     .icon(icons::CHECK)
                     .enabled(!s.confirmed),
                 MenuItem::separator(),
-                MenuItem::action("Delete", move |_| delete(notes, id)).icon(icons::TRASH_2).danger(),
+                MenuItem::action("Delete", move |_| delete(notes, id))
+                    .icon(icons::TRASH_2)
+                    .danger(),
             ]
         })
         .configurable_columns()
@@ -209,7 +226,8 @@ fn sightings(notes: Notes) -> impl View {
 }
 
 fn details(notes: Notes, id: Option<u32>) -> impl View + use<> {
-    let find = move || notes.all.with(|all| all.iter().find(|s| Some(s.id) == id).cloned());
+    let find =
+        move || notes.all.with(|all| all.iter().find(|s| Some(s.id) == id).cloned());
     let Some(s) = find() else { return col![].boxed() };
     let species = s.species;
     let months = Memo::new(move || {
@@ -227,11 +245,8 @@ fn details(notes: Notes, id: Option<u32>) -> impl View + use<> {
     let confirmed = move || find().is_some_and(|s| s.confirmed);
     card(
         col![
-            col![
-                text(s.species().name).heading(),
-                text(s.species().latin).muted(),
-            ]
-            .gap(2),
+            col![text(s.species().name).heading(), text(s.species().latin).muted(),]
+                .gap(2),
             col![
                 fact("Date", s.date.format_iso()),
                 fact("Site", s.site.into()),
@@ -268,11 +283,19 @@ fn bars(cx: &mut widget::PaintCx<'_>, area: Rect, months: &[u32]) {
         let height = (f64::from(*count) / most * (area.height() - 20.0)).max(1.0);
         let base = area.y1 - 18.0;
         cx.fill_rounded_rect(
-            widget::RoundedRect::from_rect(Rect::new(x + 2.0, base - height, x + step - 2.0, base), 2.0),
+            widget::RoundedRect::from_rect(
+                Rect::new(x + 2.0, base - height, x + step - 2.0, base),
+                2.0,
+            ),
             if *count > 0 { theme.colors.accent } else { theme.colors.track },
         );
         let name = &"JFMAMJJASOND"[i..=i];
-        cx.draw_text(name, Point::new(x + step / 2.0 - 3.5, base + 4.0), 10.0, theme.colors.muted);
+        cx.draw_text(
+            name,
+            Point::new(x + step / 2.0 - 3.5, base + 4.0),
+            10.0,
+            theme.colors.muted,
+        );
     }
 }
 
@@ -338,16 +361,19 @@ fn add_form(notes: Notes) -> impl View {
         let (Some(species), Some(site)) = (species.get(), site.get()) else { return };
         let id = notes.all.with(|all| all.iter().map(|s| s.id).max().unwrap_or(0)) + 1;
         notes.all.update(|all| {
-            all.insert(0, Sighting {
-                id,
-                species: SPECIES.iter().position(|s| s.name == species).unwrap_or(0),
-                date: date.get(),
-                site,
-                by: "Marina Lopes",
-                how: "Seen",
-                count: count.get(),
-                confirmed: false,
-            });
+            all.insert(
+                0,
+                Sighting {
+                    id,
+                    species: SPECIES.iter().position(|s| s.name == species).unwrap_or(0),
+                    date: date.get(),
+                    site,
+                    by: "Marina Lopes",
+                    how: "Seen",
+                    count: count.get(),
+                    confirmed: false,
+                },
+            );
         });
         notes.adding.set(false);
         notes.open.set(Some(id));

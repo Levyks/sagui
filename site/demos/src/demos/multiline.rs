@@ -1,7 +1,8 @@
 use sagui::prelude::*;
 
 pub fn view() -> impl View {
-    let note = signal("Pick up the parts on Friday.\nAsk about the second order.".to_owned());
+    let note =
+        signal("Pick up the parts on Friday.\nAsk about the second order.".to_owned());
     col![
         text("Note for the workshop"),
         multi_line_text_box(note)

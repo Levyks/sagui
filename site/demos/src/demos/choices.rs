@@ -20,12 +20,9 @@ pub fn view() -> impl View {
         ]
         .gap(10)
         .width(210.0),
-        col![
-            text("At night").muted(),
-            toggle_switch("Stay quiet", quiet),
-        ]
-        .gap(10)
-        .width(210.0),
+        col![text("At night").muted(), toggle_switch("Stay quiet", quiet),]
+            .gap(10)
+            .width(210.0),
     ))
     .gap(20)
     .padding(24)

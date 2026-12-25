@@ -16,7 +16,7 @@ export async function launch() {
   if (!browser) throw new Error('no browser found: set BROWSER_PATH');
 
   const profile = await mkdtemp(join(tmpdir(), 'sagui-site-'));
-  const child = spawn(browser, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
+  const child = spawn(browser, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', ...(process.env.CI ? ['--no-sandbox'] : []),
     '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling', 'about:blank']);
   const address = await new Promise((done, fail) => {
     let log = '';

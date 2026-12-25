@@ -10,7 +10,11 @@ pub fn view() -> impl View {
         text_input(email)
             .label("Email")
             .hint("We only write about your account.")
-            .validate(|v| if v.contains('.') { Ok(()) } else { Err("Enter a full address") }),
+            .validate(|v| if v.contains('.') {
+                Ok(())
+            } else {
+                Err("Enter a full address")
+            }),
         text_input(phone)
             .label("Phone")
             .mask("(00) 00000-0000")

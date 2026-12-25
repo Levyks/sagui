@@ -1,4 +1,8 @@
-use sagui::{core::event::Event, headless::{TestApp, TestHarness}, prelude::*};
+use sagui::{
+    core::event::Event,
+    headless::{TestApp, TestHarness},
+    prelude::*,
+};
 use sagui_site_demos::demos::workspace;
 
 fn studio() -> TestHarness {

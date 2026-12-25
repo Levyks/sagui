@@ -6,10 +6,12 @@ pub fn view() -> impl View {
     toast_host(
         messages,
         col![
-            row![
+            wrap_panel((
                 button("Archive a message").on_click(move || {
                     archived.update(|n| *n += 1);
-                    messages.show("Message archived").action("Undo", move || archived.update(|n| *n -= 1));
+                    messages
+                        .show("Message archived")
+                        .action("Undo", move || archived.update(|n| *n -= 1));
                 }),
                 button("Save").on_click(move || {
                     messages.success("Changes saved");
@@ -17,7 +19,7 @@ pub fn view() -> impl View {
                 button("Go offline").on_click(move || {
                     messages.warning("You are offline. Changes will be sent later.");
                 }),
-            ]
+            ))
             .gap(8),
             text(move || format!("{} archived", archived.get())).muted(),
         ]

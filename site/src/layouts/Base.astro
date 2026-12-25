@@ -7,7 +7,7 @@ import Mark from '../components/Mark.astro';
 import Search from '../components/Search.astro';
 import { url } from '../lib/demos';
 interface Props { title: string; description?: string; section?: string }
-const { title, description = 'A retained GUI toolkit for Rust: signals, a full set of controls, native rendering, and tests that need no window.', section } = Astro.props;
+const { title, description = 'A GUI toolkit for Rust: signals, a full set of controls, and tests that need no window. For the desktop, the browser and Android.', section } = Astro.props;
 const nav = [['guides', 'Guides', 'guides/getting-started/'], ['components', 'Components', 'components/'], ['showcase', 'Showcase', 'showcase/'], ['performance', 'Performance', 'performance/']];
 ---
 <!doctype html>

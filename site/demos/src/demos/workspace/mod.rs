@@ -3,11 +3,17 @@
 //! itself is in `turtle.rs`.
 pub mod turtle;
 
-use sagui::{icons, prelude::*, prelude::syntax::{CLike, Language}, widget_prelude::PaintCx};
+use sagui::{
+    icons,
+    prelude::syntax::{CLike, Language},
+    prelude::*,
+    widget_prelude::PaintCx,
+};
 use std::collections::HashSet;
 use turtle::{Drawing, Problem};
 
-static RULES: CLike = CLike { keywords: turtle::WORDS, line_comment: Some("#"), ..CLike::EMPTY };
+static RULES: CLike =
+    CLike { keywords: turtle::WORDS, line_comment: Some("#"), ..CLike::EMPTY };
 const TURTLE: Language = Language::c_like("turtle", &RULES).indent_after("{");
 
 #[derive(Clone)]
@@ -57,14 +63,18 @@ pub fn view() -> impl View {
     let studio = Studio {
         files,
         entries: signal(entries(&files.get())),
-        tabs: signal(["flower.turtle", "tree.turtle", "guide.txt"].map(String::from).to_vec()),
+        tabs: signal(
+            ["flower.turtle", "tree.turtle", "guide.txt"].map(String::from).to_vec(),
+        ),
         current,
         editors: signal(Vec::new()),
         drawing: Memo::new(move || {
             let name = current.get().filter(|name| name.ends_with(".turtle"));
-            files.with(|files| match files.iter().find(|f| Some(&f.name) == name.as_ref()) {
-                Some(file) => turtle::draw(&file.text),
-                None => Drawing::default(),
+            files.with(|files| {
+                match files.iter().find(|f| Some(&f.name) == name.as_ref()) {
+                    Some(file) => turtle::draw(&file.text),
+                    None => Drawing::default(),
+                }
             })
         }),
         until: signal(100.0),
@@ -93,15 +103,21 @@ pub fn view() -> impl View {
             separator(),
             studio.status(wide),
             studio.palette(),
-            dialog(studio.naming, move || studio.new_file()).title("New drawing").width(320.0),
+            dialog(studio.naming, move || studio.new_file())
+                .title("New drawing")
+                .width(320.0),
         ]
     })
 }
 
 fn entries(files: &[File]) -> Vec<Entry> {
     let file = |f: &File| Entry { name: f.name.clone(), inside: Vec::new() };
-    let (drawings, others): (Vec<_>, Vec<_>) = files.iter().partition(|f| f.name.ends_with(".turtle"));
-    let mut all = vec![Entry { name: "drawings".into(), inside: drawings.into_iter().map(file).collect() }];
+    let (drawings, others): (Vec<_>, Vec<_>) =
+        files.iter().partition(|f| f.name.ends_with(".turtle"));
+    let mut all = vec![Entry {
+        name: "drawings".into(),
+        inside: drawings.into_iter().map(file).collect(),
+    }];
     all.extend(others.into_iter().map(file));
     all
 }
@@ -121,7 +137,8 @@ impl Studio {
             tabs.remove(at);
         });
         if self.current.get() == Some(gone) {
-            self.current.set(self.tabs.with(|tabs| tabs.get(at.saturating_sub(1)).cloned()));
+            self.current
+                .set(self.tabs.with(|tabs| tabs.get(at.saturating_sub(1)).cloned()));
         }
     }
 
@@ -130,7 +147,8 @@ impl Studio {
     }
 
     fn change(self, name: &str, change: impl Fn(&mut File)) {
-        self.files.update(|files| files.iter_mut().filter(|f| f.name == name).for_each(change));
+        self.files
+            .update(|files| files.iter_mut().filter(|f| f.name == name).for_each(change));
     }
 
     fn is_changed(self, name: &str) -> bool {
@@ -139,14 +157,18 @@ impl Studio {
 
     fn handle(self) -> Option<TextHandle> {
         let current = self.current.get()?;
-        self.editors.with(|editors| editors.iter().find(|(name, _)| *name == current).map(|(_, h)| *h))
+        self.editors.with(|editors| {
+            editors.iter().find(|(name, _)| *name == current).map(|(_, h)| *h)
+        })
     }
 
     fn save(self) -> UiAction {
         action("Save")
             .icon(icons::CHECK)
             .shortcut(KeyChord::ctrl(Key::Char('s')))
-            .enabled(move || self.current.get().is_some_and(|name| self.is_changed(&name)))
+            .enabled(move || {
+                self.current.get().is_some_and(|name| self.is_changed(&name))
+            })
             .run(move || {
                 if let Some(name) = self.current.get() {
                     self.change(&name, |f| f.saved = f.text.clone());
@@ -170,7 +192,9 @@ impl Studio {
             row![
                 text("Files").heading().flex(1),
                 tooltip(
-                    icon_button(icons::PLUS, "New drawing").quiet().on_click(move || self.naming.set(true)),
+                    icon_button(icons::PLUS, "New drawing")
+                        .quiet()
+                        .on_click(move || self.naming.set(true)),
                     "New drawing",
                 ),
             ]
@@ -178,7 +202,11 @@ impl Studio {
             tree(self.entries, |entry| entry.name.clone())
                 .children(|entry| &entry.inside)
                 .label(|entry| &entry.name)
-                .icon(|entry| Some(if entry.name.contains('.') { icons::FILE_TEXT } else { icons::FOLDER }))
+                .icon(|entry| Some(if entry.name.contains('.') {
+                    icons::FILE_TEXT
+                } else {
+                    icons::FOLDER
+                }))
                 .expanded(signal(HashSet::from(["drawings".to_owned()])))
                 .selected(self.current)
                 .activate_on_click()
@@ -202,7 +230,11 @@ impl Studio {
                     self.tabs,
                     self.current,
                     |name| name.clone(),
-                    move |name| if self.is_changed(name) { format!("{name} •") } else { name.clone() },
+                    move |name| if self.is_changed(name) {
+                        format!("{name} •")
+                    } else {
+                        name.clone()
+                    },
                     move |name| self.page(name),
                 )
                 .closable(true)
@@ -215,9 +247,9 @@ impl Studio {
             ),
             show(
                 move || self.tabs.with(Vec::is_empty),
-                empty_state("No file is open")
-                    .icon(icons::FILE_TEXT)
-                    .action(button("Find a file").on_click(move || self.finding.set(true))),
+                empty_state("No file is open").icon(icons::FILE_TEXT).action(
+                    button("Find a file").on_click(move || self.finding.set(true))
+                ),
             ),
         ]
     }
@@ -251,7 +283,12 @@ impl Studio {
 
     fn problems(self) -> impl View {
         col![for_each(
-            move || self.drawing.with(|d| d.problems.iter().take(3).cloned().collect::<Vec<Problem>>()),
+            move || self.drawing.with(|d| d
+                .problems
+                .iter()
+                .take(3)
+                .cloned()
+                .collect::<Vec<Problem>>()),
             move |_, problem| {
                 let line = problem.line;
                 button(format!("Line {}: {}", line + 1, problem.text))
@@ -264,9 +301,12 @@ impl Studio {
     }
 
     fn go_to(self, line: usize) {
-        let (Some(editor), Some(name)) = (self.handle(), self.current.get()) else { return };
+        let (Some(editor), Some(name)) = (self.handle(), self.current.get()) else {
+            return;
+        };
         let Some(range) = self.file(&name, |f| {
-            let start = f.text.split_inclusive('\n').take(line).map(str::len).sum::<usize>();
+            let start =
+                f.text.split_inclusive('\n').take(line).map(str::len).sum::<usize>();
             let length = f.text[start..].lines().next().map_or(0, str::len);
             start..start + length
         }) else {
@@ -281,13 +321,24 @@ impl Studio {
         col![
             custom_paint(4000.0, 4000.0, move |cx, area| {
                 let part = self.until.get() / 100.0;
-                self.drawing.with(|d| paint(cx, area, d, (d.lines.len() as f64 * part).ceil() as usize));
+                self.drawing.with(|d| {
+                    paint(cx, area, d, (d.lines.len() as f64 * part).ceil() as usize)
+                });
             })
             .accessible_label("The drawing")
             .flex(1),
             row![
-                slider(self.until, 0.0, 100.0).step(1.0).accessible_label("How much is drawn").fill_width().flex(1),
-                text(move || format!("{} lines", (count() as f64 * self.until.get() / 100.0).ceil())).caption().muted(),
+                slider(self.until, 0.0, 100.0)
+                    .step(1.0)
+                    .accessible_label("How much is drawn")
+                    .fill_width()
+                    .flex(1),
+                text(move || format!(
+                    "{} lines",
+                    (count() as f64 * self.until.get() / 100.0).ceil()
+                ))
+                .caption()
+                .muted(),
             ]
             .gap(12)
             .align(Alignment::Center)
@@ -298,7 +349,9 @@ impl Studio {
 
     fn status(self, wide: Memo<bool>) -> impl View {
         let place = move || {
-            let (Some(name), Some(editor)) = (self.current.get(), self.handle()) else { return String::new() };
+            let (Some(name), Some(editor)) = (self.current.get(), self.handle()) else {
+                return String::new();
+            };
             let at = editor.selection().end;
             self.file(&name, |f| {
                 let before = f.text.get(..at).unwrap_or("");
@@ -320,7 +373,10 @@ impl Studio {
                 .on_click(move || self.handle().iter().for_each(|h| h.redo())),
             spacer(),
             show(wide, text(place).caption().muted()),
-            button("Find").quiet().shortcut_hint("Ctrl+P").on_click(move || self.finding.set(true)),
+            button("Find")
+                .quiet()
+                .shortcut_hint("Ctrl+P")
+                .on_click(move || self.finding.set(true)),
         ]
         .gap(4)
         .align(Alignment::Center)
@@ -329,18 +385,29 @@ impl Studio {
 
     fn palette(self) -> impl View {
         dyn_view(
-            move || self.files.with(|files| files.iter().map(|f| f.name.clone()).collect::<Vec<_>>()),
+            move || {
+                self.files.with(|files| {
+                    files.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+                })
+            },
             move |names| {
                 let open = names.iter().cloned().map(|name| {
-                    action(name.clone()).icon(icons::FILE_TEXT).run(move || self.open(&name))
+                    action(name.clone())
+                        .icon(icons::FILE_TEXT)
+                        .run(move || self.open(&name))
                 });
                 command_palette()
                     .group("Open", open.collect::<Vec<_>>())
-                    .group("File", [
-                        action("New drawing").icon(icons::PLUS).run(move || self.naming.set(true)),
-                        self.save(),
-                        self.tidy(),
-                    ])
+                    .group(
+                        "File",
+                        [
+                            action("New drawing")
+                                .icon(icons::PLUS)
+                                .run(move || self.naming.set(true)),
+                            self.save(),
+                            self.tidy(),
+                        ],
+                    )
                     .shortcut(KeyChord::ctrl(Key::Char('p')))
                     .open(self.finding)
             },
@@ -368,7 +435,12 @@ impl Studio {
         .gap(16)
         .on_submit(move || {
             let name = full(&name.get());
-            self.files.update(|files| files.push(File::new(&name, "repeat 4 {\n    forward 60\n    right 90\n}\n")));
+            self.files.update(|files| {
+                files.push(File::new(
+                    &name,
+                    "repeat 4 {\n    forward 60\n    right 90\n}\n",
+                ))
+            });
             self.entries.set(self.files.with(|files| entries(files)));
             self.naming.set(false);
             self.open(&name);
@@ -392,7 +464,10 @@ fn paint(cx: &mut PaintCx<'_>, area: Rect, drawing: &Drawing, count: usize) {
         .clamp(0.0, 4.0);
     let place = |(x, y): (f64, f64)| {
         let middle = area.center();
-        Point::new(middle.x + (x - (x0 + x1) / 2.0) * scale, middle.y + (y - (y0 + y1) / 2.0) * scale)
+        Point::new(
+            middle.x + (x - (x0 + x1) / 2.0) * scale,
+            middle.y + (y - (y0 + y1) / 2.0) * scale,
+        )
     };
     for line in &drawing.lines[..count.min(drawing.lines.len())] {
         let color = match turtle::COLORS.iter().find(|(name, _)| **name == *line.color) {

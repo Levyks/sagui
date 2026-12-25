@@ -14,13 +14,12 @@ import spoken from '../../demos/spoken.txt?raw';
 import Install from '../components/Install.astro';
 import ControlIndex from '../components/ControlIndex.astro';
 const told = spoken.trim().split(/\r?\n/).map((line) => line.split('|'));
-const backends = [
-  ['canvas', 'Browser', 'Drawn by the page itself, with its fonts. This site uses it.'],
-  ['sw', 'Windows, Linux, macOS, browser', 'Drawn on the CPU. The default, and the reference for snapshots.'],
-  ['gdi', 'Windows', 'GDI+ shapes and ClearType text.'],
-  ['d2d', 'Windows', 'Direct2D and DirectWrite.'],
-  ['wgpu', 'Desktop', 'Whole frames on the GPU.'],
-  ['headless', 'Anywhere', 'No window. For tests.'],
+const platforms = [
+  ['Windows', 'Direct2D, or GDI', 'Fully supported.'],
+  ['Browser', 'Canvas 2D', 'Used by this site. Tested in Chrome and Firefox, never in Safari.'],
+  ['Android', "Android's own Canvas", 'New. Tried on an emulator and one phone.'],
+  ['Linux', 'The processor', 'Run on Debian inside Windows, not on a real desktop yet.'],
+  ['macOS', 'The processor', 'It compiles. Nobody has run it yet.'],
 ];
 ---
 <Base title="sagui">
@@ -28,7 +27,7 @@ const backends = [
     <header>
       <h1>Desktop interfaces in&nbsp;plain&nbsp;Rust</h1>
       <div>
-        <p>sagui is a GUI toolkit made of functions and signals. It brings {flat().length} kinds of controls, draws them itself, and lets you test them without opening a window.</p>
+        <p>sagui is a GUI toolkit made of functions and signals. It brings {flat().length} kinds of controls, draws them itself, and lets you test them without opening a window. The same code runs in a browser and on Android.</p>
         <div class="go">
           <a class="button primary" href={url('guides/getting-started/')}>Get started</a>
           <Install />
@@ -92,20 +91,20 @@ const backends = [
 
     <section>
       <div class="intro">
-        <h2>Take only the renderer you ship</h2>
-        <p>Each one is a Cargo feature. The same interface runs on all of them.</p>
+        <h2>Where it runs</h2>
+        <p>The same code everywhere. <code>cargo add sagui</code> picks how to draw on each platform, and a Cargo feature lets you choose. This is what has really been tried.</p>
         <p><a href={url('guides/rendering/')}>Rendering guide</a></p>
       </div>
-      <table class="facts backends">
-        <thead><tr><th>Feature</th><th>Runs on</th><th></th></tr></thead>
-        <tbody>{backends.map(([id, where, what]) => <tr><th scope="row"><code>{id}</code></th><td>{where}</td><td>{what}</td></tr>)}</tbody>
+      <table class="facts platforms">
+        <thead><tr><th>Platform</th><th>Drawn by</th><th></th></tr></thead>
+        <tbody>{platforms.map(([name, where, what]) => <tr><th scope="row">{name}</th><td>{where}</td><td>{what}</td></tr>)}</tbody>
       </table>
     </section>
 
     <section>
       <div class="intro">
-        <h2>Measured at every release</h2>
-        <p>Program size and speed, with the method beside them so you can repeat it.</p>
+        <h2>What it weighs, what it takes</h2>
+        <p>Measured on one Windows machine. The method and the full tables are on the next page, with what became slower too.</p>
         <p><a href={url('performance/')}>All measurements</a></p>
       </div>
       <div class="numbers"><Measures title="Program size" items={sizes.slice(0, 4)} /><Measures title="Speed" items={speeds.slice(0, 4)} /></div>
@@ -133,7 +132,7 @@ const backends = [
   .facts th, .facts td { padding: 12px 20px 12px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: baseline; font-weight: 400; }
   .facts thead th { padding-top: 0; font-size: 0.88rem; color: var(--muted); }
   .told td:last-child { font-variant-numeric: tabular-nums; }
-  .backends td:last-child { color: var(--muted); }
+  .platforms td:last-child { color: var(--muted); }
   .numbers { display: grid; grid-template-columns: 1fr 1fr; gap: 32px 48px; }
   @media (max-width: 940px) {
     header, section { grid-template-columns: minmax(0, 1fr); }
@@ -147,6 +146,6 @@ const backends = [
   .wide .intro { max-width: 62ch; margin-bottom: 28px; }
   .pair > :global(.live) { border-left: 0; border-top: 1px solid var(--line); grid-row: 1; }
     .numbers { grid-template-columns: 1fr; }
-    .backends td:last-child, .backends thead th:last-child { display: none; }
+    .platforms td:nth-child(2), .platforms thead th:nth-child(2) { display: none; }
   }
 </style>

@@ -1,15 +1,72 @@
-// Opens every page in a real browser, wide and narrow, and fails when one logs
-// an error, scrolls sideways, or has a demo that does not start.
-//   node scripts/check.mjs [http://localhost:4321/] [--shots folder path...]
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+// Checks the built site: that no link leads nowhere, and in a real browser, wide and
+// narrow, that no page logs an error, scrolls sideways or has a demo that does not start.
+//   node scripts/check.mjs                          dist, served here
+//   node scripts/check.mjs http://localhost:4321/   a running server, without the links
+//   ... [--shots folder path...]                    also keeps pictures of those pages
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { dirname, extname, join, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { launch } from './browser.mjs';
 
+const site = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const dist = join(site, 'dist');
 const args = process.argv.slice(2);
 const shots = args.indexOf('--shots');
 const folder = shots >= 0 ? args[shots + 1] : null;
 let paths = shots >= 0 ? args.slice(shots + 2) : [];
-const root = args[0]?.startsWith('http') ? args[0] : 'http://localhost:4321/';
+let root = args[0]?.startsWith('http') ? args[0] : null;
+let failed = 0;
+let server;
+
+/** The folder the site was built for, such as `/sagui/`. */
+const base = async () => (await readFile(join(dist, 'index.html'), 'utf8')).match(/class="home" href="([^"]*)"/)[1].replace(/\/?$/, '/');
+const inDist = (path, at) => {
+  const file = resolve(dist, './' + decodeURIComponent(path.slice(at.length)));
+  if (!path.startsWith(at) && path + '/' !== at) return null;
+  if (file !== dist && !file.startsWith(dist + sep)) return null;
+  return extname(file) ? file : join(file, 'index.html');
+};
+
+async function links(at) {
+  const pages = new Map();
+  for (const entry of await readdir(dist, { recursive: true })) {
+    if (entry.endsWith('.html')) pages.set(join(dist, entry), await readFile(join(dist, entry), 'utf8'));
+  }
+  const wrong = new Set();
+  let count = 0;
+  for (const [page, text] of pages) {
+    const from = page.slice(dist.length + 1).replaceAll(sep, '/');
+    for (const [, found] of text.matchAll(/(?:href|src)="([^"]+)"/g)) {
+      const url = found.replaceAll('&amp;', '&');
+      const ours = url.match(/^https:\/\/github\.com\/Levyks\/sagui\/(?:blob|tree)\/main\/([^#]*)/);
+      if (/^[a-z]+:/.test(url) && !ours) continue;
+      count++;
+      const [path, anchor] = url.split('#');
+      const file = ours ? join(site, '..', ours[1]) : path ? inDist(path, at) : page;
+      if (!file || !existsSync(file)) wrong.add(`${from}: ${url} leads nowhere`);
+      else if (!ours && anchor && !pages.get(file)?.includes(`id="${anchor}"`)) wrong.add(`${from}: ${url} has no such heading`);
+    }
+  }
+  for (const line of wrong) console.log(line);
+  failed += wrong.size;
+  console.log(`${count} links on ${pages.size} pages, ${wrong.size} wrong`);
+}
+
+if (!root) {
+  const at = await base();
+  await links(at);
+  const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
+  server = createServer(async (request, response) => {
+    const file = inDist(new URL(request.url, 'http://x').pathname, at);
+    if (!file || !existsSync(file)) return response.writeHead(404).end();
+    response.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' });
+    response.end(await readFile(file));
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  root = `http://127.0.0.1:${server.address().port}${at}`;
+}
 if (folder) await mkdir(folder, { recursive: true });
 
 const visit = `(async () => {
@@ -27,7 +84,6 @@ const visit = `(async () => {
 })()`;
 
 const browser = await launch();
-let failed = 0;
 try {
   if (!paths.length) {
     const index = await (await fetch(new URL('search.json', root))).json();
@@ -52,6 +108,7 @@ try {
   });
 } finally {
   await browser.close();
+  server?.close();
 }
-console.log(failed ? `${failed} pages with problems` : `${paths.length} pages are fine, wide and on a phone`);
+console.log(failed ? `${failed} problems` : `${paths.length} pages are fine, wide and on a phone`);
 process.exit(failed ? 1 : 0);

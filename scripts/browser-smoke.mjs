@@ -1,4 +1,5 @@
-// Serve only the staged catalog. Install playwright-core into target/web-tools.
+// Focus, typing, idle behaviour and partial redraws, on the `web_fields` example staged
+// in target/web-tools/fields: see crates/sagui/docs/wasm.md.
 //   node scripts/browser-smoke.mjs [--renderer=canvas|sw] [--browser=chrome|firefox]
 // --renderer says which one the staged build uses.
 import {writeFile, mkdir} from 'node:fs/promises';
@@ -38,7 +39,7 @@ const preload = () => {
     };
 };
 
-const server = await serve('target/web-tools/demo');
+const server = await serve('target/web-tools/fields');
 try {
     for (const deviceScaleFactor of [1, 1.25]) {
         const page = await open(browser, {deviceScaleFactor, preload});
@@ -73,27 +74,20 @@ async function run(page, deviceScaleFactor) {
         const box = await page.eval(`(() => { const r = ${canvas}.getBoundingClientRect(); return [r.x, r.y]; })()`);
         return [box[0] + x, box[1] + y];
     };
-    const choose = async name => {
-        await page.eval(`(() => {
-            [...document.querySelectorAll('.nav-btn')].find(b => ${name}.test(b.textContent)).click();
-        })()`);
-        await wait(300);
-        await page.eval(`${canvas}.scrollIntoView({block: 'center', behavior: 'instant'})`);
-        await wait(400);
-    };
     // A partly repainted canvas must hold the same pixels as one drawn whole.
     const sameAsFull = async name => {
         await page.eval(`(() => {
             const c = ${canvas};
+            window.wide = c.getBoundingClientRect().width;
             const copy = document.createElement('canvas');
             copy.width = c.width; copy.height = c.height;
             const context = copy.getContext('2d', {willReadFrequently: true});
             context.drawImage(c, 0, 0);
             window.partial = context.getImageData(0, 0, c.width, c.height).data;
         })()`);
-        await page.eval(`${canvas}.style.width = '681px'`);
+        await page.eval(`${canvas}.style.width = window.wide + 1 + 'px'`);
         await wait(300);
-        await page.eval(`${canvas}.style.width = '680px'`);
+        await page.eval(`${canvas}.style.width = window.wide + 'px'`);
         await wait(300);
         const differing = await page.eval(`(() => {
             const c = ${canvas};
@@ -118,50 +112,37 @@ async function run(page, deviceScaleFactor) {
     await until('window.paintLog.length > 0', 'first frame');
     await wait(500);
 
-    await choose('/^TextBox/');
-    await snap('textbox');
+    await snap('fields');
     // Clicking a canvas that is partly out of view must not move the page.
     await page.eval(`window.scrollBy({top: ${canvas}.getBoundingClientRect().top + 60, behavior: 'instant'})`);
     await wait(200);
     const scrolled = await page.eval('window.scrollY');
-    await page.click(...await at(400, 200));
+    await page.click(...await at(600, 200));
     await wait(500);
     assert.equal(await page.eval('window.scrollY'), scrolled, 'clicking the canvas scrolled the page');
-    await page.eval(`(() => { document.activeElement.blur(); ${canvas}.scrollIntoView({block: 'center', behavior: 'instant'}); })()`);
+    await page.eval(`(() => { document.activeElement.blur(); window.scrollTo({top: 0, behavior: 'instant'}); })()`);
     await wait(300);
-    await page.click(...await at(75, 85));
+    await page.click(...await at(60, 32));
     await until(`document.getElementById("sagui-root").contains(document.activeElement)`, 'focus');
     const before = await pixels();
-    await page.key('Control+a');
     await page.type('Ada');
+    await until(`document.getElementById('values').textContent.includes('name="Ada"')`, 'typing');
     await wait(300);
     assert.ok(before !== await pixels(), 'typing should change the rendered field');
     await snap('typed');
     await sameAsFull('typed');
-
-    await choose('/Checkable tree/');
-    const tree = await pixels();
-    await page.click(...await at(59, 84));
-    await wait(300);
-    assert.ok(tree !== await pixels(), 'checking a tree item should change the canvas');
-    await snap('tree');
-    await page.move(...await at(80, 110));
-    await wait(300);
-    await sameAsFull('tree hover');
-
-    // The page starts the catalog in the dark.
-    await snap('tree-dark');
-    const dark = await pixels();
-    await page.eval(`document.querySelector('#canvas-light-btn').click()`);
-    await wait(300);
-    assert.ok(dark !== await pixels(), 'the light theme should change the canvas');
-    await snap('tree-light');
+    await page.move(...await at(60, 76));
+    await wait(400);
+    await sameAsFull('hover');
+    await page.eval(`document.activeElement.blur()`);
+    await wait(400);
 
     const count = await paints();
     await wait(500);
-    assert.equal(await paints(), count, 'static catalog should go idle');
+    assert.equal(await paints(), count, 'a page at rest should go idle');
     const size = await page.eval(`(() => { const c = ${canvas}; return [c.width, c.height]; })()`);
-    assert.deepEqual(size, [680 * deviceScaleFactor, 320 * deviceScaleFactor]);
+    const shown = await page.eval(`(() => { const r = ${canvas}.getBoundingClientRect(); return [r.width, r.height]; })()`);
+    assert.deepEqual(size, shown.map(length => Math.round(length * deviceScaleFactor)));
     assert.deepEqual(page.errors, []);
     const partial = await page.eval(`window.paintLog.some(([w, h]) => w < ${size[0]} - 1 || h < ${size[1]} - 1)`);
     assert.ok(partial, 'partial present should be exercised');

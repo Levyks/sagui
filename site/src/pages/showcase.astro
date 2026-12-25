@@ -16,7 +16,7 @@ const also: Record<string, [string, string]> = { workspace: ['turtle.rs', turtle
     {apps.map((a) => (
       <article id={a.id}>
         <div class="about"><h2>{a.name}</h2><p>{a.about}</p></div>
-        <div class="window" data-demo tabindex="-1"><Live id={a.id} label={a.name} /></div>
+        <div class:list={["window", { phone: a.phone }]} data-demo tabindex="-1"><Live id={a.id} label={a.name} /></div>
         <div class="under">
           <p>{a.made}</p>
           <div class="box"><Source code={demo(a.id).source} name={also[a.id] ? `${a.id}/mod.rs` : `${a.id}.rs`} clamp={18} /></div>
@@ -36,6 +36,7 @@ const also: Record<string, [string, string]> = { workspace: ['turtle.rs', turtle
   h2 { font-size: 1.62rem; letter-spacing: -0.022em; }
   .about p, .under p { color: var(--muted); }
   .window { border: 1px solid var(--line-strong); border-radius: 10px; overflow: hidden; box-shadow: var(--shadow); outline: none; }
+  .phone { width: fit-content; min-width: min(100%, 392px); margin-inline: auto; border-radius: 26px; }
   .window:has(:global([data-focus])) { border-color: var(--accent); }
   .under { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 20px 56px; margin-top: 28px; }
   .second { grid-column: 2; }
