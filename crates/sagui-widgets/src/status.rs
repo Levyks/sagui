@@ -313,6 +313,7 @@ impl View for Failure {
     }
 }
 
+#[cfg_attr(not(feature = "a11y"), allow(dead_code))]
 struct Said {
     message: String,
     fallback: String,
