@@ -111,7 +111,8 @@ const platforms = [
       <div class="intro">
         <h2>Where it runs</h2>
         <p>The same code everywhere. <code>cargo add sagui</code> picks how to draw on each platform, and a Cargo feature lets you choose. This is what has really been tried.</p>
-        <p><a href={url('guides/rendering/')}>Rendering guide</a></p>
+        <p>A desktop application can also open its window where it was, and use the copy that already runs when it is started again. It can show notifications on Windows and Linux, and share on Windows. <code>App::app_id</code> is the name the system knows it by.</p>
+        <p class="links"><a href={url('guides/rendering/')}>Rendering</a><a href={url('guides/desktop/')}>Desktop applications</a><a href={url('guides/system/')}>System services</a></p>
       </div>
       <table class="facts platforms">
         <thead><tr><th>Platform</th><th>Drawn by</th><th></th></tr></thead>
@@ -140,6 +141,7 @@ const platforms = [
   h2 { font-size: 1.62rem; letter-spacing: -0.022em; }
   .intro p { margin-top: 12px; color: var(--muted); }
   .intro a { color: var(--text); font-weight: 500; }
+  .links { display: flex; flex-wrap: wrap; gap: 4px 18px; }
   .intro code { font-size: 0.88em; color: var(--text); }
   .pair { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; outline: none; }
   .wide { margin-top: 112px; }
