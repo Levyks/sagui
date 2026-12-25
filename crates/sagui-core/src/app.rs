@@ -14,6 +14,15 @@ pub struct App {
     config: AppConfig,
 }
 
+impl std::fmt::Debug for App {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("App")
+            .field("title", &self.config.title)
+            .field("size", &self.config.size)
+            .finish_non_exhaustive()
+    }
+}
+
 impl App {
     pub fn new() -> Self {
         Self::default()

@@ -214,6 +214,24 @@ pub enum MenuItem {
     Separator,
 }
 
+/// The kind of item and its label. A label that is a closure is not run.
+impl std::fmt::Debug for MenuItem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Action { label, .. } => f
+                .debug_struct("Action")
+                .field("label", label)
+                .finish_non_exhaustive(),
+            Self::Submenu { label, items, .. } => f
+                .debug_struct("Submenu")
+                .field("label", label)
+                .field("items", items)
+                .finish_non_exhaustive(),
+            Self::Separator => f.write_str("Separator"),
+        }
+    }
+}
+
 /// A menu representation of a shared desktop action.
 pub fn menu_item(action: sagui_core::command::UiAction) -> MenuItem {
     let mut item = MenuItem::action(

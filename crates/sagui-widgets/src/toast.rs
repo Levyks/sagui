@@ -55,6 +55,12 @@ pub struct Toasts {
     state: RwSignal<State>,
 }
 
+impl std::fmt::Debug for Toasts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Toasts").finish_non_exhaustive()
+    }
+}
+
 /// Names one toast, for [`Toasts::dismiss`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ToastId(u64);
