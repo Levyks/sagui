@@ -1,4 +1,5 @@
 use crate::color::{Brush, Color, StrokeStyle};
+mod emoji_presentation;
 mod icon;
 #[cfg(feature = "swash-text")]
 pub mod text_service;
@@ -6,6 +7,7 @@ mod vector;
 use crate::geometry::{Point, Rect, RoundedRect, Size};
 use crate::style::{FontFamily, FontSpec, FontWeight, Theme};
 use crate::tree::Widget;
+pub use emoji_presentation::{emoji_sequence, is_emoji_presentation};
 pub use icon::Icon;
 use std::sync::Arc;
 
