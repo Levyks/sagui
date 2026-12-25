@@ -130,3 +130,45 @@ fn a_minimised_window_and_a_page_left_behind_ask_for_none() {
     ui.advance_time(SCREEN);
     assert_eq!(frames(&mut ui), 0);
 }
+
+/// With nothing else that moves to wake the window.
+#[test]
+fn a_spinner_alone_turns_from_its_first_frame() {
+    // `mount` lays out before the first tick, and a window after it.
+    let mut ui = open(|| progress_ring());
+    ui.advance_time(SCREEN);
+    assert!(frames(&mut ui) > 1000, "just opened");
+
+    let busy = signal(false);
+    let mut ui = open(move || button("Save").busy(move || busy.get()));
+    ui.advance_time(SCREEN);
+    assert_eq!(frames(&mut ui), 0);
+    busy.set(true);
+    ui.advance_time(SCREEN);
+    assert!(frames(&mut ui) > 1000, "a button that starts to load");
+
+    let shown = signal(false);
+    let mut ui = open(move || show(move || shown.get(), progress_ring()));
+    ui.advance_time(SCREEN);
+    assert_eq!(frames(&mut ui), 0);
+    shown.set(true);
+    ui.advance_time(SCREEN);
+    assert!(frames(&mut ui) > 1000, "shown later");
+
+    let rows = signal(vec![]);
+    let mut ui = open(move || for_each_keyed(rows, |n: &u32| *n, |_, _| progress_ring()));
+    ui.advance_time(SCREEN);
+    rows.set(vec![1]);
+    ui.advance_time(SCREEN);
+    assert!(frames(&mut ui) > 1000, "made later");
+
+    let scroll = scroll_handle();
+    let mut ui = open(move || {
+        scroll_viewer(col![spacer().height(2000.0), progress_ring()]).scroll_handle(scroll)
+    });
+    ui.advance_time(SCREEN);
+    assert_eq!(frames(&mut ui), 0);
+    scroll.scroll_to_bottom();
+    ui.advance_time(SCREEN);
+    assert!(frames(&mut ui) > 1000, "scrolled to");
+}
