@@ -9,11 +9,13 @@ use std::any::Any;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+type Covers = Rc<dyn Fn(&dyn Any) -> bool>;
+
 /// Where a destination goes, and which routes mark it.
 #[derive(Clone)]
 pub(super) struct Target {
     route: Rc<dyn Any>,
-    covers: Rc<dyn Fn(&dyn Any) -> bool>,
+    covers: Covers,
 }
 
 /// `route` as the type the item was made with.

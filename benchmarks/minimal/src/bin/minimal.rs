@@ -31,6 +31,8 @@ fn main() {
                 number_input(signal(1.0)),
                 text_block("text"),
                 markup_text_block(vec![Run::new("no link")]),
+                border(label("border")),
+                navigation_view(signal(0), vec![nav_item("item", label("page"))]),
             )),
             vstack((
                 list(items, |i| i.id).label(|i| &i.name),

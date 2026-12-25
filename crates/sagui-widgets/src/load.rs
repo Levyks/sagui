@@ -51,10 +51,12 @@ struct Flight {
     quiet: bool,
 }
 
+type FailedView = Rc<dyn Fn(String, Rc<dyn Fn()>) -> AnyView>;
+
 #[derive(Default, Clone)]
 struct Looks {
     loading: Option<Rc<dyn Fn() -> AnyView>>,
-    failed: Option<Rc<dyn Fn(String, Rc<dyn Fn()>) -> AnyView>>,
+    failed: Option<FailedView>,
 }
 
 struct Shared {
@@ -467,6 +469,7 @@ impl View for LoadView {
                 error: None,
                 phase: 0.0,
                 name: String::new(),
+                lost: None,
             },
             SmallVec::new(),
         );
@@ -484,6 +487,9 @@ struct Loaded {
     phase: f64,
     #[cfg_attr(not(feature = "a11y"), allow(dead_code))]
     name: String,
+    /// The focus was on something that was taken away, such as Retry, and
+    /// waits for what comes in its place. Whether it showed.
+    lost: Option<bool>,
 }
 
 impl Drop for Loaded {
@@ -531,6 +537,7 @@ impl Widget for Loaded {
         };
         let looks = self.view.looks.get_untracked();
         let mut changed = false;
+        let focus = tree.focus_now().filter(|_| tree.may_move_focus_in(self_id));
         if self.error.as_ref().map(|(message, _)| message) != key.error.as_ref() {
             changed = true;
             self.error = key.error.map(|message| {
@@ -565,6 +572,19 @@ impl Widget for Loaded {
                 .chain(self.body.iter().map(|(_, id)| *id))
                 .collect();
             tree.replace_children(self_id, children);
+        }
+        if changed {
+            if let Some((_, visible)) = focus
+                && tree.focus_now().is_none()
+            {
+                self.lost = Some(visible);
+            }
+            // Unless the user has gone elsewhere meanwhile.
+            if let Some(visible) = self.lost
+                && (tree.focus_now().is_some() || tree.focus_into(self_id, visible))
+            {
+                self.lost = None;
+            }
         }
         changed
     }
@@ -663,10 +683,13 @@ fn default_loading(gap: f64) -> impl View {
 
 type Done<T> = Box<dyn FnOnce(Option<Result<T, String>>)>;
 
+/// What is told of an answer, kept to be called once it is there.
+type Then<T> = RefCell<Option<Rc<dyn Fn(T)>>>;
+
 struct Acting<A, T: 'static> {
     start: Box<dyn Fn(A, Done<T>) -> Option<Task>>,
-    succeeded: RefCell<Option<Rc<dyn Fn(T)>>>,
-    failed: RefCell<Option<Rc<dyn Fn(String)>>>,
+    succeeded: Then<T>,
+    failed: Then<String>,
     task: RefCell<Option<Task>>,
     gone: Cell<bool>,
 }

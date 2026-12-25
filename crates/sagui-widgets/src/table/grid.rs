@@ -946,6 +946,7 @@ impl Inner {
     }
 
     /// Shortens or wraps `text` for a column, reusing the last result.
+    #[allow(clippy::too_many_arguments)]
     fn fit(
         cx: &TreeLayoutCx<'_>,
         previous: Option<Rc<Fitted>>,

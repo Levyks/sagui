@@ -12,12 +12,13 @@ A new look, new data controls, Android and an inspector, with breaking changes. 
 - The theme, table column, popup, toast and drag APIs changed.
 - `number_input` takes any number type and has no default range. Validators return any error that converts, so `Err("..".into())` becomes `Err("..")`.
 - `field(..)` titles and `.accessible_label(..)` take text or a signal or closure that follows the language, so `name.into()` no longer compiles there.
-- `FontSpec` has a new field: build it with `FontSpec::new`. `Run::on_click` is no longer a public field: make a link with `.link(..)`.
+- `FontSpec` has new fields and is `#[non_exhaustive]`: build it with `FontSpec::new`. `Run::on_click` is no longer a public field: make a link with `.link(..)`.
 - `MenuItem`, `LocaleFormats`, `TreeRow`, `RenderPrimitiveStats`, other structs the library hands out and the enums that may grow are `#[non_exhaustive]`: match with a `_` arm, and make them with their constructors or from `LocaleFormats::default()`.
 - `DispatcherMergeKey` and `TrayClickDisambiguator` left the prelude; they are in `sagui::core::platform`. `ProgressBar::indeterminate_signal` is deprecated in favour of `indeterminate`.
 - Tooltips wait 500 ms, required fields say so in words, and buttons inside fields act on release.
 - A default Windows application draws with Direct2D instead of in software: text looks different and it uses more memory. See [default renderers](crates/sagui/docs/migrating-to-0.5.md#default-renderers).
 - `winit` without any renderer feature is a compile error which names them.
+- `TrayIconConfig` has a new field, `tooltip_source`, for a tooltip that follows a signal or the language.
 
 **New controls**
 
@@ -40,6 +41,34 @@ A new look, new data controls, Android and an inspector, with breaking changes. 
 - Also: `scroll_handle`, `debounce`, `memo`, `system_dark`, `ui_dispatcher`, `toast_host(..).placement(..)` and `.inset(..)`, `cx.clipboard_set_files(..)`, `wrap_panel(..).align(..)`, and `get_untracked` where it was missing.
 - For widgets of your own: `Transition` moves a value over time, `drop_edge` and `paint_drop_mark` show where a drop lands, and `Cx::request_paint_in` redraws a part.
 - The package has the README and the guides, and docs.rs shows them as `sagui::guide`. A documentation site with a live example of every control replaces the component catalog.
+- `info_bar`, `details`, `status_dot`, `metric_card` and `master_detail`.
+- `table`: `.activate_on_click()` opens a row with one click, `.max_rows(n)` makes it as tall as its rows, `.frameless()` fits it in a card, `.row_tone(..)` tints rows, and `.header_style(..)` and `.cell_padding(..)` restyle one table.
+- Lists and tables keep what is on screen in place when rows arrive or are removed. `.follow_end(true)` follows new rows, `ScrollHandle::at_end()` and `unseen()` tell where the user is, and `list` has `.max_rows(n)` and `.frameless()` too.
+- Text can be shortened in the middle (`TextTrimming::MiddleEllipsis`), in labels, text blocks and table text columns. `.tooltip_when_cut()` shows the whole text only when it is cut, and `text_block(..).line_height(..)` sets the line height of one block.
+- `code_box` marks ranges of its text as errors, warnings, information or highlights, with tooltips and signs beside the line numbers. `.quiet()` gives a read-only box a soft look for use inside a card. Added `syntax::PROTOBUF`.
+- Command palette: results from your data (`results`) and from slow searches (`remote_results`), a second line and trailing text (`palette_item`), best matches first across groups, a limit for each group (`group_limit`), and the number of results spoken to screen readers.
+- `navigation_view`: titled sections (`nav_section`), a header, a footer and footer items, badge tones and `compact_width`. Items scroll when they do not fit, and a folded item shows its name.
+- `.style(..)` on `select` and on date, date range, time, colour and code fields. `border` and `card` take a line width for each edge and a radius for each corner. The placeholder of a `select`, its busy message, window titles and the tray tooltip can follow signals.
+- For widgets of your own: `PaintCx::measure_text_styled`, `Cx::autoscroll_while_held`, `ScrollHandle::viewport` and `BadgeTone::colors`.
+
+**Data from outside**
+
+- `load` shows data fetched by a future, with loading and error views, retry, refresh and `every`.
+- `task` and `button(..).action(..)` run actions that are busy while they run, run once at a time and report errors.
+- `App::spawner` runs these futures on tokio or another executor. `UiDispatcher::batches` takes streams of messages, with a limit and a count of what was dropped.
+- Tests answer, fail or hold requests with `headless::Replies`. See [Work that takes time](crates/sagui/docs/async-work.md).
+
+**Pages and routes**
+
+- `router` keeps a history with back and forward, pages that keep their state, leave guards and `link`. `nav_routes` puts a `navigation_view` beside its pages.
+- `App::routes` ties it to the browser's address and history, Android links, and a path on the command line or from a second instance.
+- Alt+Left and the back button of a mouse reach any view with `on_back`, also without focus.
+
+**Languages**
+
+- New crate `sagui-i18n`: the texts of your application in every language, as typed fields (`t.greetings.hello`) from one TOML file for each. Missing messages and wrong parameters or plural forms stop the build, and texts, plurals and decimals follow the language live. See [Translations](crates/sagui/docs/translations.md).
+- `sagui::system::languages()` gives the languages the user chose, and `localization::for_user([..])` starts in the closest one the application has: pt-PT gets pt-BR before the user's next language. `sagui-i18n` has `locale_for_user([..])`.
+- `host::localization()` is the live locale of a window, for crates that translate text. A window title or tray tooltip that depends on the language is right from the first frame.
 
 **Inspector**
 
@@ -61,6 +90,7 @@ A new look, new data controls, Android and an inspector, with breaking changes. 
 - A secondary window shows the pointer of what is under it, and `App::on_file_drop` also hears of files dropped on it.
 - Linux: text is drawn where the DejaVu fonts are not installed, Chinese and Korean have their own shapes, the window follows the desktop's light or dark setting, and the tray icon works, with a native menu. A tray or a web view needs GTK 3.
 - When the compositor or display server stops, `run` returns with a message instead of a panic on Wayland.
+- On Windows, animations, timers and batched updates no longer stop while a window is moved or resized by its frame, or while a menu is open.
 
 **Browser**
 
@@ -82,6 +112,10 @@ A new look, new data controls, Android and an inspector, with breaking changes. 
 - In multi-line text the caret and selections are where the letters are, also in fonts that move pairs of letters closer.
 - In wrapped text a word too long for a line is split where it stands. Lines also break after hyphens, inside paths and web addresses, and between Chinese and Japanese characters.
 - A damaged font file can no longer end the application by asking for gigabytes.
+- Fonts can be bundled by name with `App::font`, in every renderer, and chosen with `App::ui_font` and `App::mono_font`. Weights by number and variable fonts.
+- `label`, `text_block` and table columns take `.tabular_digits()` and `.letter_spacing()`. Number columns and `metric_card` values have digits of equal width.
+- `sagui-icons` has every icon of Lucide 1.96.0, under their current names; the earlier constants remain. `icon_svg!` (feature `derive`) makes an `Icon` of your own SVG file, checked while compiling, and `Icon` data can change the stroke width and fill shapes.
+- Ending a text in an ellipsis no longer splits an emoji or an accented letter.
 
 **Look and behaviour**
 
@@ -109,6 +143,7 @@ A new look, new data controls, Android and an inspector, with breaking changes. 
 - Moving over the rows of a table, tree or list redraws two rows instead of the window, and in the software renderer a small redraw is cheaper than a full one.
 - A view is no longer asked about data that its parent is about to remove it for, which could panic or not, depending on what came before it. Memos and effects still run before any view is rebuilt: in a row, read with `.get(i)`, see [Signals](crates/sagui/docs/reactivity.md).
 - `cx.focus` in a `FocusLost` handler wins instead of leaving two widgets focused, a focus scope goes with its root, and a theme that computes a size which is not a number no longer panics.
+- Keyboard focus on a widget taller than its scroll view no longer scrolls it back to the top.
 
 **Tests**
 

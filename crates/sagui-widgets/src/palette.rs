@@ -627,6 +627,7 @@ impl Shared {
 
 /// The texts the list and the dialog say, in the current language.
 #[derive(Default)]
+#[cfg_attr(not(feature = "a11y"), allow(dead_code))]
 struct Texts {
     results: String,
     more: String,

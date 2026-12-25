@@ -56,6 +56,9 @@ type MakeSearch<T, K> =
 type Marks = Rc<Cell<column::Marks>>;
 type MakeTone<T, K> = Box<dyn FnOnce(Engine<T, K>) -> tone::Paint>;
 
+/// Makes the plugin that gives a table the height of its rows.
+type MakeRows = fn(usize) -> Box<dyn Plugin>;
+
 /// A keyed table of any item type. See [`table`].
 pub struct Table<T: 'static, K: 'static> {
     modifiers: sagui_core::tree::Modifiers,
@@ -86,10 +89,12 @@ pub struct Table<T: 'static, K: 'static> {
     follow_end: bool,
     copy_headers: bool,
     scroll: Option<ScrollHandle>,
+    /// Counts new rows, which only the holder of a handle can ask about.
+    arrivals: Option<fn() -> Box<dyn Plugin>>,
     slots: Slots,
     /// Function pointers and closures, so that only their methods link them.
     open: Option<fn() -> Box<dyn Plugin>>,
-    max_rows: Option<(usize, fn(usize) -> Box<dyn Plugin>)>,
+    max_rows: Option<(usize, MakeRows)>,
     tone: Option<MakeTone<T, K>>,
     frameless: bool,
     header_style: Option<TextStyle>,
@@ -165,6 +170,7 @@ pub fn table<T: 'static, K: Clone + Eq + Hash + 'static>(
         follow_end: false,
         copy_headers: false,
         scroll: None,
+        arrivals: None,
         slots: Slots::default(),
         open: None,
         max_rows: None,
@@ -487,6 +493,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// Lets the application read and move the position, and scroll to a key.
     pub fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
         self.scroll = Some(handle);
+        // Counting the new rows is only for who holds a handle.
+        self.arrivals = Some(|| Box::<arrivals::Newest>::default());
         self
     }
 
@@ -542,6 +550,7 @@ struct Parts {
     menu: Option<fn() -> Box<dyn Plugin>>,
     configurable: Option<fn(usize) -> Box<dyn Plugin>>,
     scroll: Option<ScrollHandle>,
+    arrivals: Option<fn() -> Box<dyn Plugin>>,
     follow_end: bool,
     cell_navigation: bool,
     row_lines: bool,
@@ -550,7 +559,7 @@ struct Parts {
     marks: Marks,
     search: Option<Box<dyn Plugin>>,
     open: Option<fn() -> Box<dyn Plugin>>,
-    max_rows: Option<(usize, fn(usize) -> Box<dyn Plugin>)>,
+    max_rows: Option<(usize, MakeRows)>,
     tone: Option<tone::Paint>,
     frameless: bool,
     header_style: Option<TextStyle>,
@@ -659,8 +668,8 @@ fn assemble(
     if let Some(editing) = parts.editing {
         plugins.push(editing());
     }
-    if parts.scroll.is_some() {
-        plugins.push(Box::<arrivals::Newest>::default());
+    if let Some(arrivals) = parts.arrivals {
+        plugins.push(arrivals());
     }
     if let Some(copy) = parts.copy {
         plugins.push(copy(parts.copy_headers));
@@ -762,6 +771,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
                 menu: menu_plugin,
                 configurable: self.configurable,
                 scroll: self.scroll,
+                arrivals: self.arrivals,
                 follow_end: self.follow_end,
                 cell_navigation: self.cell_navigation,
                 row_lines: self.row_lines,

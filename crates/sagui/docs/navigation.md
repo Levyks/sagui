@@ -8,7 +8,7 @@ one another, `page_stack`. See [navigation and feedback](navigation-and-feedback
 
 ## The router
 
-```rust,ignore
+```rust
 #[derive(Clone, PartialEq)]
 enum Route {
     Overview,
@@ -139,7 +139,7 @@ A text field that uses Alt+Left itself, as on a Mac, keeps it.
 A guard is asked before a page is left. Made while a page is built, it is for that
 page and goes with it; made elsewhere, it is asked about every change.
 
-```rust,ignore
+```rust
 let asking = signal(None::<Leaving<Route>>);
 router.guard(move |leaving| {
     if !dirty.get() {
@@ -162,7 +162,7 @@ closing the browser tab, does not ask.
 To be reached from outside, a route is written as a path and read back: implement
 `RoutePath`, as in the example above, and give the router to `App::routes`:
 
-```rust,ignore
+```rust
 App::new()
     .routes(router, |path| Route::NotFound(path.into()))
     .run(move || console(router))

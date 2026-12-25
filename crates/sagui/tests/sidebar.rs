@@ -127,11 +127,7 @@ fn folding_keeps_the_rows_in_place_and_names_them_on_hover() {
     // The keyboard names the highlighted one too.
     ui.press_key(Key::Down, NONE);
     ui.advance_time(Duration::from_millis(600));
-    assert!(
-        ui.drawn_texts().iter().any(|t| *t == "Home"),
-        "{}",
-        ui.dump()
-    );
+    assert!(ui.drawn_texts().contains(&"Home"), "{}", ui.dump());
 }
 
 #[test]

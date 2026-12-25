@@ -160,11 +160,11 @@ impl LiveTray {
             (None, Some(source)) => Some(sagui_core::reactive::untracked(|| source.eval())),
             (None, None) => None,
         };
-        if let Some(next) = next {
-            if next != self.cached_tooltip {
-                self.cached_tooltip = next;
-                let _ = self.tray.set_tooltip(Some(&self.cached_tooltip));
-            }
+        if let Some(next) = next
+            && next != self.cached_tooltip
+        {
+            self.cached_tooltip = next;
+            let _ = self.tray.set_tooltip(Some(&self.cached_tooltip));
         }
         if let Some(builder) = &self.menu_builder {
             self.menu_items = builder();

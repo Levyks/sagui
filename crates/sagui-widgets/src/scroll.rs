@@ -162,7 +162,10 @@ impl ScrollHandle {
     /// ```
     /// use sagui_widgets::{label, scroll_handle};
     /// let log = scroll_handle();
-    /// let status = label(move || if log.at_end() { "Live" } else { "Paused" });
+    /// let status = label(move || {
+    ///     let state = if log.at_end() { "Live" } else { "Paused" };
+    ///     state.to_string()
+    /// });
     /// ```
     pub fn at_end(self) -> bool {
         self.at_end.get()

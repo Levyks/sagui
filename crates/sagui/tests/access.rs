@@ -9,7 +9,7 @@ use sagui::core::accesskit::{
     Action, ActionData, ActionRequest, Node, NodeId as A11yId, Role, Toggled, TreeId,
 };
 use sagui::core::render::RenderCommand;
-use sagui::headless::TestApp;
+use sagui::headless::{Replies, TestApp};
 use sagui::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -246,6 +246,366 @@ fn named(name: &str, ui: &TestApp) {
         }
     }
     assert!(wrong.is_empty(), "{name}: {wrong:?}");
+}
+
+// info bar
+
+fn informed(closed: RwSignal<bool>, log: &Log) -> TestApp {
+    let log = log.clone();
+    mount(move || {
+        show(
+            move || !closed.get(),
+            info_bar("No answer since yesterday.")
+                .title("Out of date")
+                .warning()
+                .action(button("Read now").on_click(log.click("read")))
+                .on_close(move || closed.set(true)),
+        )
+    })
+}
+
+fn info_bar_keyboard() {
+    let (closed, log) = (signal(false), Log::default());
+    let mut ui = informed(closed, &log);
+    tab_to(&mut ui, Role::Button, "Read now");
+    key(&mut ui, Key::Enter);
+    assert_eq!(log.take(), ["read"]);
+    tab_to(&mut ui, Role::Button, "Close");
+    key(&mut ui, Key::Enter);
+    assert!(closed.get());
+    // The focus goes on to what follows the bar.
+    expect_focus(&ui, Role::Button, "After");
+    walk("info bar", &mut informed(signal(false), &log));
+}
+
+fn info_bar_accessibility() {
+    let (closed, log) = (signal(false), Log::default());
+    let mut ui = informed(closed, &log);
+    named("info bar", &ui);
+    let said = "Out of date. No answer since yesterday.";
+    assert!(announced(&ui).iter().any(|s| s == said));
+    act(&mut ui, Role::Button, "Read now", Action::Click);
+    assert_eq!(log.take(), ["read"]);
+    act(&mut ui, Role::Button, "Close", Action::Click);
+    assert!(closed.get());
+}
+
+// metric card
+
+fn counted(log: &Log) -> TestApp {
+    let log = log.clone();
+    mount(move || {
+        vstack((
+            metric_card("Devices online", "12")
+                .line("of 13")
+                .on_click(log.click("devices")),
+            metric_card("Alarms", "3"),
+        ))
+    })
+}
+
+fn metric_keyboard() {
+    let log = Log::default();
+    let mut ui = counted(&log);
+    tab_to(&mut ui, Role::Button, "Devices online: 12, of 13");
+    key(&mut ui, Key::Enter);
+    key(&mut ui, Key::Space);
+    assert_eq!(log.take(), ["devices", "devices"]);
+    // A card that does nothing is passed over.
+    key(&mut ui, Key::Tab);
+    expect_focus(&ui, Role::Button, "After");
+    walk("metric cards", &mut counted(&log));
+}
+
+fn metric_accessibility() {
+    let log = Log::default();
+    let mut ui = counted(&log);
+    named("metric cards", &ui);
+    act(
+        &mut ui,
+        Role::Button,
+        "Devices online: 12, of 13",
+        Action::Click,
+    );
+    assert_eq!(log.take(), ["devices"]);
+    assert!(!get(&ui, Role::Group, "Alarms: 3").supports_action(Action::Click));
+}
+
+// details
+
+fn detailed(log: &Log) -> TestApp {
+    let log = log.clone();
+    mount(move || {
+        details()
+            .item(detail("Serial number", "HX-10421").copyable())
+            .section("Network")
+            .item(detail_view(
+                "State",
+                button("Read").on_click(log.click("read")),
+            ))
+    })
+}
+
+fn details_keyboard() {
+    let log = Log::default();
+    let mut ui = detailed(&log);
+    tab_to(&mut ui, Role::MultilineTextInput, "Serial number");
+    tab_to(&mut ui, Role::Button, "Copy: Serial number");
+    key(&mut ui, Key::Enter);
+    assert_eq!(ui.clipboard_text().as_deref(), Some("HX-10421"));
+    tab_to(&mut ui, Role::Button, "Read");
+    key(&mut ui, Key::Enter);
+    assert_eq!(log.take(), ["read"]);
+    walk("details", &mut detailed(&log));
+}
+
+fn details_accessibility() {
+    let log = Log::default();
+    let mut ui = detailed(&log);
+    named("details", &ui);
+    let value = get(&ui, Role::MultilineTextInput, "Serial number");
+    assert!(value.is_read_only());
+    act(&mut ui, Role::Button, "Copy: Serial number", Action::Click);
+    assert_eq!(ui.clipboard_text().as_deref(), Some("HX-10421"));
+    get(&ui, Role::Group, "State");
+    act(&mut ui, Role::Button, "Read", Action::Click);
+    assert_eq!(log.take(), ["read"]);
+}
+
+// a list beside the details of what is chosen
+
+fn mastered(chosen: RwSignal<bool>, narrow: bool) -> TestApp {
+    mount(move || {
+        let view = master_detail(
+            Binding::new(move || chosen.get(), move |to| chosen.set(to)),
+            button("Item").on_click(move || chosen.set(true)),
+            button("Inside"),
+        )
+        .empty(label("Choose an item"));
+        if narrow {
+            view.narrow_below(2000.0).height(240.0)
+        } else {
+            view.height(240.0)
+        }
+    })
+}
+
+fn master_keyboard() {
+    let chosen = signal(false);
+    let mut ui = mastered(chosen, false);
+    tab_to(&mut ui, Role::Button, "Item");
+    key(&mut ui, Key::Enter);
+    assert!(chosen.get());
+    tab_to(&mut ui, Role::Splitter, "Resize");
+    let width = |ui: &TestApp| get(ui, Role::Splitter, "Resize").numeric_value();
+    let before = width(&ui);
+    key(&mut ui, Key::Right);
+    assert!(width(&ui) > before);
+    walk("master detail", &mut mastered(signal(true), false));
+    // With room for one side, the focus goes with what is shown.
+    let chosen = signal(false);
+    let mut ui = mastered(chosen, true);
+    tab_to(&mut ui, Role::Button, "Item");
+    key(&mut ui, Key::Enter);
+    expect_focus(&ui, Role::Button, "Inside");
+    ui.press_key(Key::Left, Modifiers::ALT);
+    assert!(!chosen.get());
+    expect_focus(&ui, Role::Button, "Item");
+    key(&mut ui, Key::Enter);
+    shift(&mut ui, Key::Tab);
+    expect_focus(&ui, Role::Button, "Back");
+    key(&mut ui, Key::Enter);
+    assert!(!chosen.get());
+    expect_focus(&ui, Role::Button, "Item");
+    walk("narrow master detail", &mut mastered(signal(true), true));
+}
+
+fn master_accessibility() {
+    let chosen = signal(false);
+    let mut ui = mastered(chosen, false);
+    named("master detail", &ui);
+    act(&mut ui, Role::Button, "Item", Action::Click);
+    find(&ui, Role::Button, "Inside");
+    let width = |ui: &TestApp| get(ui, Role::Splitter, "Resize").numeric_value();
+    let before = width(&ui);
+    act(&mut ui, Role::Splitter, "Resize", Action::Increment);
+    assert!(width(&ui) > before);
+    let chosen = signal(false);
+    let mut ui = mastered(chosen, true);
+    act(&mut ui, Role::Button, "Item", Action::Click);
+    named("narrow master detail", &ui);
+    assert!(!nodes(&ui).iter().any(|(_, n)| n.label() == Some("Item")));
+    act(&mut ui, Role::Button, "Back", Action::Click);
+    assert!(!chosen.get());
+}
+
+// router and its links
+
+fn routed(router: Router<u32>) -> TestApp {
+    mount(move || {
+        router
+            .view(move |page| {
+                if page == 0 {
+                    vstack((link("Item 1", router, 1),))
+                } else {
+                    vstack((link("Home", router, 0),))
+                }
+            })
+            .height(200.0)
+    })
+}
+
+fn router_keyboard() {
+    let at = router(0u32);
+    let mut ui = routed(at);
+    tab_to(&mut ui, Role::Link, "Item 1");
+    key(&mut ui, Key::Enter);
+    assert_eq!(at.current(), 1);
+    // The focus moves to the new page, and comes back with the old one.
+    expect_focus(&ui, Role::Link, "Home");
+    ui.press_key(Key::Left, Modifiers::ALT);
+    assert_eq!(at.current(), 0);
+    expect_focus(&ui, Role::Link, "Item 1");
+    ui.press_key(Key::Right, Modifiers::ALT);
+    assert_eq!(at.current(), 1);
+    walk("router", &mut routed(router(0u32)));
+}
+
+fn router_accessibility() {
+    let at = router(0u32);
+    let mut ui = routed(at);
+    named("router", &ui);
+    act(&mut ui, Role::Link, "Item 1", Action::Click);
+    assert_eq!(at.current(), 1);
+    // The page that is kept is out of reach.
+    assert!(!nodes(&ui).iter().any(|(_, n)| n.label() == Some("Item 1")));
+    act(&mut ui, Role::Link, "Home", Action::Click);
+    assert_eq!(at.current(), 0);
+}
+
+// a sidebar over the pages of a router
+
+#[derive(Clone, PartialEq)]
+struct Place(&'static str);
+
+impl RoutePath for Place {
+    fn to_path(&self) -> String {
+        format!("/{}", self.0)
+    }
+
+    fn from_path(_: &str) -> Option<Self> {
+        None
+    }
+}
+
+fn placed(router: Router<Place>) -> TestApp {
+    mount(move || {
+        let items = vec![
+            nav_route(Place("home"), "Home"),
+            nav_route(Place("alarms"), "Alarms"),
+        ];
+        nav_routes(router, items, |page| label(page.0)).height(240.0)
+    })
+}
+
+fn nav_routes_keyboard() {
+    let at = router(Place("home"));
+    let mut ui = placed(at);
+    tab_to(&mut ui, Role::Link, "Home");
+    keys(&mut ui, &[Key::Down, Key::Enter]);
+    assert_eq!(at.current().0, "alarms");
+    ui.press_key(Key::Left, Modifiers::ALT);
+    assert_eq!(at.current().0, "home");
+    walk("routes sidebar", &mut placed(router(Place("home"))));
+}
+
+fn nav_routes_accessibility() {
+    let at = router(Place("home"));
+    let mut ui = placed(at);
+    named("routes sidebar", &ui);
+    act(&mut ui, Role::Link, "Alarms", Action::Click);
+    assert_eq!(at.current().0, "alarms");
+    assert_eq!(get(&ui, Role::Link, "Alarms").is_selected(), Some(true));
+}
+
+// what a future brings
+
+fn fetched(replies: &Replies<String>) -> TestApp {
+    let replies = replies.clone();
+    mount(move || {
+        let replies = replies.clone();
+        let name = load(move || replies.request());
+        name.view(button)
+    })
+}
+
+fn load_keyboard() {
+    let replies = Replies::new();
+    let mut ui = fetched(&replies);
+    replies.fail("No route");
+    ui.run_tasks();
+    tab_to(&mut ui, Role::Button, "Retry");
+    key(&mut ui, Key::Enter);
+    replies.answer("Ada".into());
+    ui.run_tasks();
+    // The button that was pressed is gone: the focus goes to what came instead.
+    expect_focus(&ui, Role::Button, "Ada");
+    let replies = Replies::new();
+    replies.answer("Ada".into());
+    walk("load", &mut fetched(&replies));
+}
+
+fn load_accessibility() {
+    let replies = Replies::new();
+    let mut ui = fetched(&replies);
+    named("loading", &ui);
+    replies.fail("No route");
+    ui.run_tasks();
+    named("failed", &ui);
+    assert!(announced(&ui).iter().any(|s| s == "No route"));
+    act(&mut ui, Role::Button, "Retry", Action::Click);
+    replies.answer("Ada".into());
+    ui.run_tasks();
+    find(&ui, Role::Button, "Ada");
+}
+
+// something done when asked
+
+fn tasked(replies: &Replies<()>) -> TestApp {
+    let replies = replies.clone();
+    mount(move || {
+        let replies = replies.clone();
+        let delete = task(move |()| replies.request());
+        button("Delete").action(delete)
+    })
+}
+
+fn task_keyboard() {
+    let replies = Replies::new();
+    let mut ui = tasked(&replies);
+    tab_to(&mut ui, Role::Button, "Delete");
+    key(&mut ui, Key::Enter);
+    key(&mut ui, Key::Enter);
+    assert_eq!(replies.waiting(), 1, "it was started twice");
+    expect_focus(&ui, Role::Button, "Delete");
+    replies.answer(());
+    ui.run_tasks();
+    key(&mut ui, Key::Space);
+    assert_eq!(replies.waiting(), 1);
+    walk("task", &mut tasked(&Replies::new()));
+}
+
+fn task_accessibility() {
+    let replies = Replies::new();
+    let mut ui = tasked(&replies);
+    named("task", &ui);
+    act(&mut ui, Role::Button, "Delete", Action::Click);
+    assert!(get(&ui, Role::Button, "Delete").is_busy());
+    replies.fail("Not allowed");
+    ui.run_tasks();
+    let failed = get(&ui, Role::Button, "Delete");
+    assert!(!failed.is_busy());
+    assert_eq!(failed.description(), Some("Not allowed"));
 }
 
 // ----- the table --------------------------------------------------------------
@@ -999,7 +1359,8 @@ fn palette(log: &Log, open: RwSignal<bool>) -> TestApp {
         vstack((
             button("Commands").on_click(move || open.set(true)),
             command_palette()
-                .actions([action("Save").run(move || save.say("save"))])
+                .actions([palette_item(action("Save").run(move || save.say("save")))
+                    .description("Write the file")])
                 .open(open),
         ))
     })
@@ -1083,14 +1444,12 @@ fn around_accessibility() {
 
 fn navigation(page: RwSignal<usize>) -> TestApp {
     mount(move || {
-        navigation_view(
-            page,
-            vec![
-                nav_item("Home", button("Inside")),
-                nav_item("Alarms", label("alarms")).badge("7"),
-            ],
-        )
-        .frame_height(240.0)
+        let mut items = vec![
+            nav_item("Home", button("Inside")),
+            nav_item("Alarms", label("alarms")).badge("7"),
+        ];
+        items.extend(nav_section("Data", [nav_item("Meters", label("meters"))]));
+        navigation_view(page, items).frame_height(240.0)
     })
 }
 
@@ -1100,6 +1459,10 @@ fn navigation_keyboard() {
     tab_to(&mut ui, Role::Link, "Home");
     keys(&mut ui, &[Key::Down, Key::Enter]);
     assert_eq!(page.get(), 1);
+    // The arrows pass over the title of a section.
+    keys(&mut ui, &[Key::Down, Key::Enter]);
+    assert_eq!(page.get(), 2);
+    expect_focus(&ui, Role::Link, "Meters");
     // Above the first destination is the button that folds the pane.
     keys(&mut ui, &[Key::Home, Key::Up]);
     walk("navigation", &mut navigation(signal(0)));
@@ -1112,6 +1475,8 @@ fn navigation_accessibility() {
     act(&mut ui, Role::Link, "Alarms", Action::Click);
     assert_eq!(page.get(), 1);
     assert_eq!(get(&ui, Role::Link, "Alarms").is_selected(), Some(true));
+    act(&mut ui, Role::Link, "Meters", Action::Click);
+    assert_eq!(page.get(), 2);
     let toggle = "Toggle navigation";
     assert_eq!(get(&ui, Role::Button, toggle).is_expanded(), Some(true));
     act(&mut ui, Role::Button, toggle, Action::Click);
@@ -2425,10 +2790,10 @@ table_of_controls! {
     message_box_keyboard, message_box_accessibility: "message_box_view";
     tooltip_keyboard, tooltip_accessibility: "tooltip" "tooltip_view";
     toast_keyboard, toast_accessibility: "toast_host" "toasts";
-    palette_keyboard, palette_accessibility: "command_palette";
+    palette_keyboard, palette_accessibility: "command_palette" "palette_item";
     around_keyboard, around_accessibility:
         "tool_bar" "empty_state" "busy_indicator" "drop_zone" "card" "group_box";
-    navigation_keyboard, navigation_accessibility: "navigation_view" "nav_item";
+    navigation_keyboard, navigation_accessibility: "navigation_view" "nav_item" "nav_section";
     tabs_keyboard, tabs_accessibility: "tab_control" "tab_item" "keyed_tabs"
         "tab_link";
     fields_keyboard, fields_accessibility:
@@ -2446,6 +2811,14 @@ table_of_controls! {
     tree_keyboard, tree_accessibility: "tree";
     scroll_keyboard, scroll_accessibility: "scroll_viewer";
     file_keyboard, file_accessibility: "file_dialog_view";
+    info_bar_keyboard, info_bar_accessibility: "info_bar";
+    metric_keyboard, metric_accessibility: "metric_card";
+    details_keyboard, details_accessibility: "details" "detail" "detail_view";
+    master_keyboard, master_accessibility: "master_detail";
+    router_keyboard, router_accessibility: "router" "link";
+    nav_routes_keyboard, nav_routes_accessibility: "nav_routes" "nav_route";
+    load_keyboard, load_accessibility: "load";
+    task_keyboard, task_accessibility: "task";
 }
 
 /// Exported functions that have no row, and why.
@@ -2455,6 +2828,8 @@ const NOT_DRIVEN: &[(&str, &str)] = &[
     ("scroll_handle", "state, not a view"),
     ("search", "text matching functions, not a view"),
     ("remote", "a data source"),
+    ("link_routes", "what App::routes calls, not a view"),
+    ("status_dot", "shows only"),
     ("nav_factory_item", "nav_item built late"),
     ("tab_factory_item", "tab_item built late"),
     ("tool_bar_host", "tool_bar placed above a page"),
@@ -2576,6 +2951,7 @@ fn shown() -> Vec<(&'static str, Option<&'static str>, TestApp)> {
     };
     shown![
         "badge" Some("Draft") => badge("Draft"),
+        "status_dot" Some("Online") => status_dot("Online"),
         "count_pill" Some("7") => count_pill(7usize),
         "label" Some("Name") => label("Name"),
         "access_text" Some("File") => access_text("_File"),

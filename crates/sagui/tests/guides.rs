@@ -865,6 +865,7 @@ mod desktop {
 }
 
 /// crates/sagui/docs/controls.md
+#[allow(dead_code)]
 mod controls {
     use sagui::prelude::*;
 
@@ -889,7 +890,6 @@ mod controls {
         })
     }
 
-    #[allow(dead_code)]
     fn payload(body: String) -> impl View {
         card(code_box(body).language(syntax::JSON).quiet().rows(1, 12))
     }
@@ -1505,6 +1505,346 @@ mod own_log {
     }
 }
 
+/// crates/sagui/docs/async-work.md
+#[allow(dead_code, unused_variables)]
+mod loading {
+    use sagui::prelude::*;
+    use std::time::Duration;
+
+    #[derive(Clone, PartialEq)]
+    struct Server;
+
+    #[derive(Clone, Copy)]
+    struct Api;
+
+    impl Api {
+        async fn server(self, _: u32) -> Result<Server, String> {
+            Ok(Server)
+        }
+        async fn streams(self) -> Result<Vec<String>, String> {
+            Ok(Vec::new())
+        }
+        async fn delete_stream(self, _: String) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    fn server_details(_: Server) -> impl View {
+        label("Server")
+    }
+
+    fn one(api: Api) -> impl View {
+        let selected = signal(1);
+        let server = load(move || {
+            let id = selected.get(); // a change loads again
+            async move { api.server(id).await }
+        });
+        server.view(|info: Server| server_details(info))
+    }
+
+    fn timed(api: Api) {
+        let streams = load(move || async move { api.streams().await })
+            .every(Duration::from_secs(5))
+            .loading_view(|| skeleton_text(4))
+            .error_view(|message, retry| {
+                col![
+                    text(move || message.clone()),
+                    button("Try again").on_click(move || retry())
+                ]
+            });
+    }
+
+    fn actions(
+        api: Api,
+        name: RwSignal<String>,
+        streams: Load<Vec<String>>,
+        notes: Toasts,
+    ) -> impl View {
+        let delete = task(move |()| {
+            let name = name.get();
+            async move { api.delete_stream(name).await }
+        })
+        .on_success(move |()| streams.refresh())
+        .on_error(move |message| {
+            notes.danger(message);
+        });
+
+        button("Delete stream").danger().action(delete)
+    }
+
+    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+    fn on_tokio<V: View + 'static>(app: fn() -> V) -> std::io::Result<()> {
+        let runtime = tokio::runtime::Runtime::new()?;
+        let handle = runtime.handle().clone();
+        App::new()
+            .spawner(move |future| {
+                handle.spawn(future);
+            })
+            .run(app);
+        Ok(())
+    }
+
+    fn streams(read_line: fn() -> Option<String>) {
+        let lines = signal(Vec::new());
+        let sender = ui_dispatcher()
+            .unwrap()
+            .batches(1_000, move |batch: Vec<String>| {
+                lines.update(|lines| lines.extend(batch));
+            });
+        let dropped = sender.dropped_signal();
+        std::thread::spawn(move || {
+            while let Some(line) = read_line() {
+                if sender.send(line).is_err() {
+                    break; // the view is gone
+                }
+            }
+        });
+    }
+
+    fn page<F>(request: impl Fn() -> F + 'static) -> impl View
+    where
+        F: std::future::Future<Output = Result<String, String>> + Send + 'static,
+    {
+        load(request).view(|name: String| label(name))
+    }
+
+    #[test]
+    fn the_test_example_passes() {
+        use sagui::headless::{Replies, TestApp};
+        let replies = Replies::<String>::new();
+        let server = replies.clone();
+        let mut ui = TestApp::builder().mount(move || page(move || server.request()));
+        ui.by_text("Loading…").expect_count(1);
+        replies.fail("no route to host");
+        ui.run_tasks();
+        ui.by_text("no route to host").expect_count(1);
+        ui.button("Retry").click();
+        replies.answer("orders".into());
+        ui.run_tasks();
+        ui.by_text("orders").expect_count(1);
+    }
+}
+
+/// crates/sagui/docs/navigation.md
+#[cfg(feature = "native")]
+#[allow(dead_code)]
+mod route_pages {
+    use sagui::prelude::*;
+
+    mod pages {
+        use sagui::prelude::*;
+
+        fn overview<R: 'static>(_: Router<R>) -> impl View {
+            label("Overview")
+        }
+        fn servers<R: 'static>(_: Router<R>) -> impl View {
+            label("Servers")
+        }
+        fn server<R: 'static>(_: Router<R>, name: String) -> impl View {
+            label(name)
+        }
+
+        fn view() -> impl View {
+            #[derive(Clone, PartialEq)]
+            enum Route {
+                Overview,
+                Servers,
+                Server(String),
+            }
+
+            let router = router(Route::Overview);
+
+            router.view(move |route| match route {
+                Route::Overview => overview(router).boxed(),
+                Route::Servers => servers(router).boxed(),
+                Route::Server(name) => server(router, name).boxed(),
+            })
+        }
+    }
+
+    #[derive(Clone, PartialEq)]
+    enum Route {
+        NotFound(String),
+    }
+
+    impl RoutePath for Route {
+        fn to_path(&self) -> String {
+            "/".into()
+        }
+
+        fn from_path(_: &str) -> Option<Self> {
+            None
+        }
+    }
+
+    fn guarded(router: Router<Route>, dirty: RwSignal<bool>) {
+        let asking = signal(None::<Leaving<Route>>);
+        router.guard(move |leaving| {
+            if !dirty.get() {
+                return true;
+            }
+            asking.set(Some(leaving));
+            false
+        });
+    }
+
+    fn console(_: Router<Route>) -> impl View {
+        label("Console")
+    }
+
+    fn linked(router: Router<Route>) {
+        App::new()
+            .routes(router, |path| Route::NotFound(path.into()))
+            .run(move || console(router))
+    }
+}
+
+/// crates/sagui/docs/navigation-and-feedback.md
+#[cfg(feature = "icons")]
+#[allow(dead_code)]
+mod feedback {
+    use sagui::icons;
+    use sagui::prelude::*;
+
+    fn orders() -> impl View {
+        label("Orders")
+    }
+    fn meters() -> impl View {
+        label("Meters")
+    }
+    fn queue() -> impl View {
+        label("Queue")
+    }
+    fn settings() -> impl View {
+        label("Settings")
+    }
+    fn mark() -> impl View {
+        label("R")
+    }
+    fn logo_and_name() -> impl View {
+        label("Meters")
+    }
+    fn status_mark() -> impl View {
+        label("·")
+    }
+    fn status_line() -> impl View {
+        label("Connected")
+    }
+
+    fn sections(page: RwSignal<usize>) -> impl View {
+        let mut items = vec![nav_item("Orders", orders()).icon(icons::INBOX)];
+        items.extend(nav_section(
+            "Data",
+            [
+                nav_item("Meters", meters()),
+                nav_item("Queue", queue())
+                    .badge("12 late")
+                    .badge_tone(BadgeTone::Warning),
+            ],
+        ));
+        navigation_view(page, items)
+            .header(|folded| either(move || folded.get(), mark(), logo_and_name()))
+            .footer_items(vec![nav_item("Settings", settings())])
+            .footer(|folded| either(move || folded.get(), status_mark(), status_line()))
+    }
+
+    #[derive(Clone, Copy)]
+    struct Settings {
+        width: RwSignal<f64>,
+    }
+
+    fn device_list(_: RwSignal<Option<u32>>) -> impl View {
+        label("Devices")
+    }
+    fn device_page(_: RwSignal<Option<u32>>) -> impl View {
+        label("Device")
+    }
+
+    fn list_and_details(settings: Settings) -> impl View {
+        let device = signal(None::<u32>);
+        master_detail(
+            Binding::new(move || device.get().is_some(), move |_| device.set(None)),
+            device_list(device),
+            device_page(device),
+        )
+        .empty(empty_state("Choose a device"))
+        .list_width(Binding::new(
+            move || settings.width.get(),
+            move |w| settings.width.set(w),
+        ))
+    }
+
+    fn bars(closed: RwSignal<bool>, read: fn()) -> impl View {
+        col![
+            info_bar("The device has not reported since yesterday.")
+                .title("Out of date")
+                .warning()
+                .action(button("Read now").on_click(read)),
+            show(
+                move || !closed.get(),
+                info_bar("Saved")
+                    .success()
+                    .on_close(move || closed.set(true))
+            ),
+        ]
+    }
+
+    #[derive(Clone, Copy)]
+    struct State;
+
+    impl State {
+        fn name(self) -> String {
+            "Online".into()
+        }
+        fn tone(self) -> BadgeTone {
+            BadgeTone::Success
+        }
+    }
+
+    fn dots(link: RwSignal<State>, busy: RwSignal<bool>) -> impl View {
+        col![
+            status_dot("Online").success(),
+            status_dot(move || link.get().name())
+                .tone(move || link.get().tone())
+                .pulse(busy),
+        ]
+    }
+}
+
+/// crates/sagui/docs/data-controls.md, live data
+#[allow(dead_code)]
+mod following {
+    mod log {
+        use sagui::prelude::*;
+
+        fn log(lines: RwSignal<Vec<(u64, String)>>) -> impl View {
+            let at = scroll_handle();
+            col![
+                list(lines, |line| line.0)
+                    .label(|line| &line.1)
+                    .follow_end(true)
+                    .scroll_handle(at)
+                    .flex(1),
+                button(move || format!("{} new messages", at.unseen()))
+                    .on_click(move || at.scroll_to_bottom())
+                    .visible(move || at.unseen() > 0),
+            ]
+        }
+    }
+
+    mod trimmed {
+        use sagui::prelude::*;
+
+        fn add(lines: RwSignal<Vec<(u64, String)>>, more: Vec<(u64, String)>) {
+            lines.update(|lines| {
+                lines.extend(more);
+                let extra = lines.len().saturating_sub(10_000);
+                lines.drain(..extra);
+            });
+        }
+    }
+}
+
 /// The Rust in these files is copied above, so that it compiles. A change to one
 /// of the two without the other fails here. Spaces and line breaks do not count.
 #[test]
@@ -1516,17 +1856,40 @@ fn the_snippets_are_the_ones_compiled() {
     };
     let here = squeeze(include_str!("guides.rs"));
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    for file in [
-        "../../README.md",
-        "docs/controls.md",
-        "docs/custom-widgets.md",
-        "docs/navigation.md",
+    // Of the longer guides, only the sections named.
+    for (file, sections) in [
+        ("../../README.md", &[][..]),
+        ("docs/controls.md", &[]),
+        ("docs/custom-widgets.md", &[]),
+        ("docs/async-work.md", &[]),
+        ("docs/navigation.md", &[]),
+        (
+            "docs/navigation-and-feedback.md",
+            &[
+                "### Sections, header and footer",
+                "## A list and its details",
+                "## Info bar",
+                "## Status dot",
+            ],
+        ),
+        ("docs/data-controls.md", &["## Live data"]),
     ] {
         // The README is outside the package.
         let Ok(text) = std::fs::read_to_string(root.join(file)) else {
             continue;
         };
-        let mut rest = text.replace('\r', "");
+        let text = text.replace('\r', "");
+        let mut rest = if sections.is_empty() {
+            text
+        } else {
+            let section = |heading: &&str| {
+                let (_, after) = text
+                    .split_once(&format!("\n{heading}\n"))
+                    .unwrap_or_else(|| panic!("{file}: no {heading}"));
+                after.split("\n## ").next().unwrap_or(after)
+            };
+            sections.iter().map(section).collect()
+        };
         while let Some(start) = rest.find("```rust\n") {
             let code = rest.split_off(start + 8);
             let (code, after) = code.split_once("```").expect("a closed block");
