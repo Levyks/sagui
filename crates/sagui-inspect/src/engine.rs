@@ -243,6 +243,16 @@ fn states(tree: &UiTree, n: &SemanticNode) -> Vec<String> {
         tree.focused() == Some(n.owner) && (n.key.is_none() || n.current),
         "focused",
     );
+    // The field that opened a list keeps the focus, while the arrows move in the list.
+    let popup = || {
+        let roots = tree.roots();
+        let mut above = roots.iter().skip(1);
+        above.any(|root| n.owner == *root || tree.is_descendant_of(n.owner, *root))
+    };
+    add(
+        n.key.is_some() && n.current && tree.focused() != Some(n.owner) && popup(),
+        "highlighted",
+    );
     match node.toggled() {
         Some(Toggled::True) => add(true, "checked"),
         Some(Toggled::False) => add(true, "unchecked"),
@@ -262,6 +272,11 @@ fn states(tree: &UiTree, n: &SemanticNode) -> Vec<String> {
                 short(node.description().unwrap_or("invalid"))
             ),
         );
+    }
+    if node.invalid().is_none()
+        && let Some(hint) = node.description().filter(|d| !n.name().contains(d.trim()))
+    {
+        add(true, &format!("hint: {:?}", short(hint)));
     }
     let seen = n.visible_bounds();
     add(seen.width() <= 0.0 || seen.height() <= 0.0, "out of view");
@@ -316,6 +331,35 @@ struct Reader<'a> {
     tree: &'a UiTree,
     own: HashMap<NodeId, SemanticNode>,
     drawn: HashMap<NodeId, Vec<SemanticNode>>,
+    /// What fields draw, such as a counter or a placeholder.
+    texts: HashMap<NodeId, Vec<String>>,
+}
+
+/// What a field shows besides what it is called and what is in it.
+fn also_shows(n: &SemanticNode, item: &Item, texts: &[String]) -> Option<String> {
+    let one_line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let value = one_line(n.node.value().unwrap_or(""));
+    let told = |text: &str| {
+        value.contains(text)
+            || n.name().contains(text)
+            || n.node.description().is_some_and(|d| d.contains(text))
+            || item.value.as_ref().is_some_and(|v| v.contains(text))
+    };
+    let mut extra: Vec<String> = Vec::new();
+    for text in texts {
+        let text = one_line(text);
+        // Icons are letters of a font of their own.
+        let icon = text.chars().any(|c| matches!(c, '\u{e000}'..='\u{f8ff}'));
+        // The mark of a required field, in whatever language.
+        let mark =
+            text == "*" || n.node.is_required() && text.starts_with('(') && text.ends_with(')');
+        if !text.is_empty() && !mark && !icon && !told(&text) && !extra.contains(&text) {
+            extra.push(text);
+        }
+    }
+    extra.truncate(3);
+    let extra: Vec<String> = extra.iter().map(|t| format!("{:?}", short(t))).collect();
+    (!extra.is_empty()).then(|| format!("shows {}", extra.join(" ")))
 }
 
 /// An item with the items inside it.
@@ -334,6 +378,25 @@ impl<'a> Reader<'a> {
     /// Reading what all widgets mean takes most of the time, so it is done once.
     fn of(tree: &'a UiTree, nodes: Vec<SemanticNode>) -> Self {
         let (mut own, mut drawn) = (HashMap::new(), HashMap::<_, Vec<_>>::new());
+        let mut texts = HashMap::<_, Vec<_>>::new();
+        for n in &nodes {
+            // Never of a password, which may be on show.
+            let field = matches!(kind_of(n.node.role()), "input" | "number" | "select");
+            if field && n.key.is_none() {
+                texts.insert(n.owner, Vec::new());
+            }
+        }
+        if !texts.is_empty() {
+            for run in tree.text_runs() {
+                let seen = run.visible_bounds();
+                if let Some(texts) = texts.get_mut(&run.owner)
+                    && seen.width() > 0.0
+                    && seen.height() > 0.0
+                {
+                    texts.push(run.text);
+                }
+            }
+        }
         for n in nodes {
             if n.key.is_some() {
                 drawn.entry(n.owner).or_default().push(n);
@@ -341,13 +404,21 @@ impl<'a> Reader<'a> {
                 own.insert(n.owner, n);
             }
         }
-        Self { tree, own, drawn }
+        Self {
+            tree,
+            own,
+            drawn,
+            texts,
+        }
     }
 
     fn branch(&self, id: NodeId) -> Option<Branch> {
         let info = self.tree.node_info(id)?;
         let semantic = self.own.get(&id);
-        let item = describe(self.tree, &info, semantic);
+        let mut item = describe(self.tree, &info, semantic);
+        if let (Some(n), Some(texts)) = (semantic, self.texts.get(&id)) {
+            item.state.extend(also_shows(n, &item, texts));
+        }
         let mut children = self.virtual_children(id, node_id_to_a11y(id), &item);
         children.extend(
             self.tree
@@ -433,7 +504,17 @@ fn flatten(branches: Vec<Branch>, depth: usize, out: &mut Vec<Item>) {
 
 /// The tree as a list, parents first.
 pub fn outline(tree: &UiTree, under: Option<NodeId>, full: bool) -> Vec<Item> {
-    let reader = Reader::new(tree);
+    list(&Reader::new(tree), under, full)
+}
+
+/// The tree to compare with another one. What is behind a dialog is there as well, since it
+/// is not gone.
+pub fn everything(tree: &UiTree) -> Vec<Item> {
+    list(&Reader::of(tree, tree.semantics_of_all()), None, false)
+}
+
+fn list(reader: &Reader<'_>, under: Option<NodeId>, full: bool) -> Vec<Item> {
+    let tree = reader.tree;
     let roots = under.map_or_else(|| tree.roots(), |id| vec![id]);
     let branches = roots.into_iter().filter_map(|id| reader.branch(id));
     let branches: Vec<Branch> = if full {
@@ -618,8 +699,7 @@ fn find_in(
             _ => {
                 let mut message = format!("{} widgets match {target:?}:\n", found.len());
                 for n in found.iter().take(8) {
-                    let s = spot(n);
-                    message += &format!("  {}  {}\n", s.target(), s.text);
+                    message += &format!("  {}  {}\n", spot(n).target(), place(tree, nodes, n));
                 }
                 return Err(message
                     + "Give the id, or a widget around it: \"dialog Delete > button Delete\".");
@@ -638,6 +718,44 @@ fn find_in(
         message += &format!("  {}  {}\n", s.target(), s.text);
     }
     Err(message.trim_end().to_owned())
+}
+
+/// A widget with what tells it from others of the same name.
+fn place(tree: &UiTree, nodes: &[SemanticNode], n: &SemanticNode) -> String {
+    let mut item = Item {
+        kind: kind_of(n.node.role()).into(),
+        ..Item::default()
+    };
+    speak(tree, n, &mut item);
+    let mut out = item.line();
+    let mut parent = n.parent;
+    let around = std::iter::from_fn(|| {
+        let up = nodes.iter().find(|o| o.id == parent)?;
+        parent = up.parent;
+        Some(up)
+    })
+    .take(100)
+    .find(|o| !o.name().is_empty());
+    let at = nodes.iter().position(|o| o.id == n.id).unwrap_or(0);
+    let before = || {
+        nodes[..at].iter().rev().take(200).find(|o| {
+            let control = nodes
+                .iter()
+                .any(|p| p.id == o.parent && interactive(p.node.role()));
+            matches!(o.node.role(), Role::Label | Role::Heading)
+                && !o.name().trim().is_empty()
+                && !control
+        })
+    };
+    if let Some(o) = around {
+        out += &format!(", in {} {:?}", kind_of(o.node.role()), short(o.name()));
+    } else if let Some(o) = before() {
+        out += &format!(", after {:?}", short(o.name()));
+    }
+    if let Some(source) = source_of(tree, n.owner) {
+        out += &format!("  {source}");
+    }
+    out
 }
 
 /// Letters to change to get from one text to the other.
@@ -1000,6 +1118,9 @@ fn change(was: &Item, now: &Item) -> String {
         ]
         .iter()
         .any(|(a, b)| *a == s && now.state.iter().any(|n| n == b))
+            // A hint gives way to an error, and a placeholder to what is typed.
+            || s.starts_with("hint: ")
+            || s.starts_with("shows ")
             || s.starts_with("error") && now.state.iter().any(|n| n.starts_with("error"))
     };
     for s in was
@@ -1025,16 +1146,41 @@ fn change(was: &Item, now: &Item) -> String {
 pub fn differences(before: &[Item], after: &[Item]) -> Vec<String> {
     let old: HashMap<&str, &Item> = before.iter().map(|i| (i.id.as_str(), i)).collect();
     let new: HashMap<&str, &Item> = after.iter().map(|i| (i.id.as_str(), i)).collect();
+    // What is numbered by its place gets the id of another one when that goes.
+    let mates = |a: &Item, b: &Item| {
+        let owner = |i: &Item| i.id.split_once('/').map(|(owner, _)| owner.to_owned());
+        a.id != b.id && a.kind == b.kind && a.name == b.name && owner(a) == owner(b)
+    };
+    let renamed = |other: Option<&&Item>, i: &Item| other.is_none_or(|o| o.name != i.name);
+    let moved: std::collections::HashSet<&str> = after
+        .iter()
+        .filter(|i| i.id.contains('/'))
+        .filter(|i| {
+            old.get(i.id.as_str()).is_some_and(|was| {
+                was.name != i.name
+                    && (before
+                        .iter()
+                        .any(|o| mates(o, i) && renamed(new.get(o.id.as_str()), o))
+                        || after
+                            .iter()
+                            .any(|o| mates(o, was) && renamed(old.get(o.id.as_str()), o)))
+            })
+        })
+        .map(|i| i.id.as_str())
+        .collect();
+    let stays = |there: &HashMap<&str, &Item>, i: &Item| {
+        there.contains_key(i.id.as_str()) && !moved.contains(i.id.as_str())
+    };
     // Containers say nothing by themselves.
     let tells = |i: &&Item| !i.name.is_empty() || i.value.is_some() || !i.state.is_empty();
     let gone: Vec<&Item> = before
         .iter()
-        .filter(|i| !new.contains_key(i.id.as_str()))
+        .filter(|i| !stays(&new, i))
         .filter(tells)
         .collect();
     let came: Vec<&Item> = after
         .iter()
-        .filter(|i| !old.contains_key(i.id.as_str()))
+        .filter(|i| !stays(&old, i))
         .filter(tells)
         .collect();
     let mut out = Vec::new();
@@ -1043,6 +1189,7 @@ pub fn differences(before: &[Item], after: &[Item]) -> Vec<String> {
     for i in after {
         if let Some(was) = old.get(i.id.as_str())
             && was.line() != i.line()
+            && !moved.contains(i.id.as_str())
         {
             out.push(change(was, i));
         }

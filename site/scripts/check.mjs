@@ -90,7 +90,7 @@ try {
   if (!paths.length) {
     const index = await (await fetch(new URL('search.json', root))).json();
     const home = new URL(root).pathname;
-    paths = [...new Set(['', 'components/', 'showcase/', 'performance/', ...index.map((e) => e.href.split('#')[0].slice(home.length))])];
+    paths = [...new Set(['', 'components/', 'showcase/', 'inspector/', 'performance/', ...index.map((e) => e.href.split('#')[0].slice(home.length))])];
   }
   const sizes = [['wide', 1360, 900], ['phone', 390, 844]];
   const jobs = sizes.flatMap((size) => paths.map((path) => [path, ...size]));

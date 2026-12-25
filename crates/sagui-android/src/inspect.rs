@@ -39,6 +39,7 @@ impl Host {
             dark: self.tree.theme().dark,
             focused: true,
             maximized: false,
+            minimized: false,
             renderer: self.tree.backend_name().unwrap_or("").to_owned(),
         };
         let picture = move |tree: &mut UiTree, marks: &[RenderCommand]| {

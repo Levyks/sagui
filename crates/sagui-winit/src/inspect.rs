@@ -5,7 +5,13 @@ use crate::{RenderBackend, TrayUserEvent, WinitAppHandler, map_key};
 use sagui_core::color::Color;
 use sagui_core::event::Key;
 use sagui_core::geometry::Point;
-use sagui_core::render::{Frame, FrameRenderer, RenderCommand, RenderList};
+#[cfg(any(
+    feature = "sw",
+    all(feature = "gdi", windows),
+    all(feature = "canvas", target_arch = "wasm32")
+))]
+use sagui_core::render::FrameRenderer;
+use sagui_core::render::{Frame, RenderCommand, RenderList};
 use sagui_core::tree::UiTree;
 use sagui_inspect::problems::Pixels;
 use sagui_inspect::protocol::WindowInfo;
@@ -118,9 +124,12 @@ impl Painter {
         let own = |backend: RenderBackend| {
             (backend != self.backend).then(|| {
                 format!(
-                    "Drawn with {} because {} cannot be read. Text may differ slightly.",
-                    backend.name(),
-                    self.backend.name()
+                    "The window draws with {0}, whose picture cannot be read back, so {1} drew \
+                     this one anew. Widgets, places and colours are those of the window, and \
+                     letters may look slightly different. A mistake of {0} itself would not \
+                     show here.",
+                    self.backend.name(),
+                    backend.name()
                 )
             })
         };
@@ -181,6 +190,24 @@ impl Painter {
     }
 }
 
+/// Shows a minimized window again, which keeps its size otherwise. Without the keyboard
+/// focus where the system can do that, since somebody may be typing elsewhere.
+fn restore(window: &Window) {
+    #[cfg(windows)]
+    {
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if let Ok(handle) = window.window_handle()
+            && let RawWindowHandle::Win32(handle) = handle.as_raw()
+        {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{SW_SHOWNOACTIVATE, ShowWindow};
+            // SAFETY: the handle is that of a window which is borrowed here.
+            unsafe { ShowWindow(handle.hwnd.get() as _, SW_SHOWNOACTIVATE) };
+            return;
+        }
+    }
+    window.set_minimized(false);
+}
+
 fn info(window: &Window, tree: &UiTree) -> WindowInfo {
     let view = tree.viewport();
     WindowInfo {
@@ -191,6 +218,7 @@ fn info(window: &Window, tree: &UiTree) -> WindowInfo {
         dark: tree.theme().dark,
         focused: window.has_focus(),
         maximized: window.is_maximized(),
+        minimized: window.is_minimized() == Some(true),
         renderer: tree.backend_name().unwrap_or("").to_owned(),
     }
 }
@@ -261,6 +289,9 @@ impl WinitAppHandler {
         if let Some((index, width, height)) = after.resize
             && let Some(window) = self.nth_window(index)
         {
+            if window.is_minimized() == Some(true) {
+                restore(window);
+            }
             window.set_maximized(false);
             let _ = window.request_inner_size(LogicalSize::new(width, height));
             window.request_redraw();

@@ -56,6 +56,11 @@ impl UiTree {
         self.viewport
     }
 
+    /// The topmost popup that keeps what is behind it from being used.
+    pub fn modal(&self) -> Option<NodeId> {
+        super::overlay::modal_floor(&self.overlays).map(|at| self.overlays[at].node)
+    }
+
     /// The root view, then what is open above it, lowest first.
     pub fn roots(&self) -> Vec<NodeId> {
         self.root

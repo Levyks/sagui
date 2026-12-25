@@ -22,6 +22,8 @@ It needs the `wasm32-unknown-unknown` target and `wasm-bindgen` in the version o
   The page shows that same file as its source. `scripts/stills.mjs` photographs it for the
   component overview.
 - `src/data/controls.ts` lists the component pages.
+- `src/data/inspected` and `public/inspected` are what the inspector answered and showed for
+  `demos/examples/settings.rs`. Record them again when its output changes.
 - `src/data/measures.ts` repeats numbers of `docs/benchmarks.md` and the guides. `null` shows
   "Not measured yet".
 

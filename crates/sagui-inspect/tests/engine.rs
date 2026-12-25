@@ -98,9 +98,22 @@ fn a_widget_is_found_by_name_kind_place_and_id() {
 
 #[test]
 fn several_matches_are_listed_and_not_guessed() {
-    let ui = app(600., 400., || col![button("Go"), button("Go")]);
+    let ui = app(600., 400., || {
+        col![
+            text("First"),
+            button("Go"),
+            text("Second"),
+            button("Go").enabled(false),
+        ]
+    });
     let wrong = find(&ui.tree, "Go").unwrap_err();
     assert!(wrong.starts_with("2 widgets match"), "{wrong}");
+    // With what tells them apart.
+    let lines: Vec<&str> = wrong.lines().collect();
+    assert!(lines[1].contains("after \"First\""), "{wrong}");
+    assert!(lines[2].contains("disabled"), "{wrong}");
+    assert!(lines[2].contains("after \"Second\""), "{wrong}");
+    assert!(lines[2].contains("engine.rs:"), "{wrong}");
 }
 
 #[test]
@@ -257,7 +270,18 @@ fn text_that_the_window_cuts_off_is_a_problem() {
         col![text("A sentence that is far too long for so little room")]
     });
     let found = problems::all(&ui.tree, None);
-    assert!(kinds(&found).contains(&"cut_off"), "{found:#?}");
+    let cut = found.iter().find(|p| p.kind == "cut_off");
+    let what = &cut.unwrap_or_else(|| panic!("{found:#?}")).what;
+    // Says what is left of it, which can look whole.
+    let (_, part) = what.split_once("shows only ").expect(what);
+    let part = part.trim_matches('"');
+    let whole = "A sentence that is far too long for so little room";
+    assert!(
+        whole.starts_with(part) && part.len() < whole.len(),
+        "{what}"
+    );
+    let width = |text: &str| ui.tree.measure_plain(text, 14.0).width;
+    assert!((100.0..=205.0).contains(&width(part)), "{what}");
 }
 
 #[test]
@@ -326,4 +350,70 @@ fn contrast_is_measured_against_what_is_drawn() {
     };
     assert_eq!(on(ground(255, 255, 255)), ["contrast"]);
     assert!(on(ground(20, 20, 20)).is_empty());
+}
+
+#[test]
+fn a_part_that_only_moved_up_is_not_called_another() {
+    let part = |id: &str, name: &str| Item {
+        id: id.into(),
+        kind: "button".into(),
+        name: name.into(),
+        ..Item::default()
+    };
+    let three = [
+        part("#1/chip:0", "Remove a"),
+        part("#1/chip:1", "Remove b"),
+        part("#1/chip:2", "Remove c"),
+    ];
+    let two = [part("#1/chip:0", "Remove b"), part("#1/chip:1", "Remove c")];
+    assert_eq!(differences(&three, &two), ["gone: button \"Remove a\""]);
+    assert_eq!(
+        differences(&two, &three),
+        ["new: button \"Remove a\"  #1/chip:0"]
+    );
+    // One that has another name now is the same one.
+    let other = [part("#1/chip:0", "Remove b"), part("#1/chip:1", "Remove d")];
+    assert_eq!(
+        differences(&two, &other),
+        ["button \"Remove d\" #1/chip:1: was button \"Remove c\""]
+    );
+}
+
+#[test]
+fn what_a_field_shows_beside_its_text_is_told_but_no_password() {
+    let ui = app(600., 400., || {
+        col![
+            text_input(signal(String::from("Ada")))
+                .label("Name")
+                .hint("As in the passport")
+                .max_length(12)
+                .show_count(),
+            text_input(signal(String::new()))
+                .label("City")
+                .placeholder("Anywhere")
+                .required(),
+            password_box(signal(String::from("hunter2"))).label("Secret"),
+        ]
+    });
+    let mut tree = ui.tree;
+    settle(&mut tree);
+    let items = outline(&tree, None, false);
+    let line = |name: &str| named(&items, name).line();
+    assert!(
+        line("Name").contains("hint: \"As in the passport\""),
+        "{}",
+        line("Name")
+    );
+    assert!(line("Name").contains("shows \"3/12\""), "{}", line("Name"));
+    assert!(
+        line("City").ends_with("shows \"Anywhere\")"),
+        "{}",
+        line("City")
+    );
+    act(&mut tree, Some("Show password"), &Action::Click)
+        .or_else(|_| act(&mut tree, Some("button Show"), &Action::Click))
+        .unwrap();
+    settle(&mut tree);
+    let all = format!("{:?}", outline(&tree, None, true));
+    assert!(!all.contains("hunter"), "{all}");
 }
