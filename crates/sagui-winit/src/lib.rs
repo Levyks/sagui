@@ -118,6 +118,8 @@ mod inspect_page;
 mod languages;
 #[cfg(any(target_arch = "wasm32", test))]
 mod mirror;
+#[cfg(windows)]
+mod modal;
 mod motion;
 #[cfg(target_arch = "wasm32")]
 mod page_share;
@@ -529,6 +531,9 @@ impl FrameSchedule {
     fn presented(&mut self, animating: bool) {
         self.failures = 0;
         self.deadline = animating.then(|| Instant::now() + Duration::from_millis(8));
+        // A frame drawn while a window is dragged may have set a deadline.
+        #[cfg(windows)]
+        modal::poke();
     }
 
     /// Whether the renderer gave up: it is out of retries, or has none.
@@ -595,6 +600,8 @@ impl WinitAppHandler {
             }
         });
         // Set before the root is built, so views can ask for it while mounting.
+        #[cfg(windows)]
+        modal::install(proxy.clone());
         let dispatcher = {
             let proxy = proxy.clone();
             let shutdown = proxy.clone();
@@ -1082,6 +1089,66 @@ impl WinitAppHandler {
         popup.tree.take_dirty_region();
         popup.tree.finish_frame(Default::default());
         self.frame_presented();
+    }
+
+    /// The window at `index`, of all there are, if it is to be drawn now: it
+    /// has something new, or its frame due by `soon`, which is then taken.
+    #[cfg(windows)]
+    #[inline(never)]
+    fn take_frame(&mut self, index: usize, soon: Instant) -> Option<WindowId> {
+        let secondary = self.secondary_windows.len();
+        let (schedule, window, tree) = if index == 0 {
+            (&mut self.schedule, self.window.as_ref()?, &self.tree)
+        } else if index <= secondary {
+            let w = self.secondary_windows.get_mut(index - 1)?;
+            (&mut w.schedule, &w.window, &w.tree)
+        } else {
+            let w = self.tray_popups.get_mut(index - 1 - secondary)?;
+            (&mut w.schedule, &w.window, &w.tree)
+        };
+        let due = schedule.deadline.is_some_and(|at| at <= soon);
+        if due {
+            schedule.deadline = None;
+        }
+        (due || tree.needs_redraw() && schedule.ready()).then(|| window.id())
+    }
+
+    /// What `about_to_wait` does, in a loop of Windows, which never calls it.
+    #[cfg(windows)]
+    #[inline(never)]
+    fn modal_pass(&mut self, event_loop: &ActiveEventLoop) {
+        if !modal::active() {
+            return;
+        }
+        // Frames are drawn when the timer fires, and from here: a menu loop
+        // does not deliver the redraws winit asks for.
+        let fired = modal::answer();
+        // The timer is too coarse to wait for a frame that is nearly due. No
+        // frame is due at the start.
+        let soon = if fired {
+            Instant::now() + modal::FRAME
+        } else {
+            self.start_time
+        };
+        let mut new = false;
+        for index in 0..1 + self.secondary_windows.len() + self.tray_popups.len() {
+            if let Some(id) = self.take_frame(index, soon) {
+                if fired {
+                    self.window_event(event_loop, id, WindowEvent::RedrawRequested);
+                } else {
+                    // Something new to show is for the next firing.
+                    new = true;
+                }
+            }
+        }
+        modal::pass(true);
+        self.about_to_wait(event_loop);
+        modal::pass(false);
+        modal::wait(match event_loop.control_flow() {
+            _ if new => Some(Duration::ZERO),
+            ControlFlow::WaitUntil(at) => Some(at.saturating_duration_since(Instant::now())),
+            _ => None,
+        });
     }
 
     /// Tells a new window's tree which backend draws it. It was given the
@@ -1589,6 +1656,8 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(windows)]
+        modal::leave();
         // What ran may have written what the tree shows.
         #[cfg(all(x11, feature = "gtk-loop"))]
         if gtk_loop::turn() {
@@ -1625,6 +1694,15 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             return;
         }
         let now = Instant::now();
+        let frames = now;
+        // In a loop of Windows the timer draws them. None is due at the start,
+        // so none is asked for by then.
+        #[cfg(windows)]
+        let frames = if modal::active() {
+            self.start_time
+        } else {
+            frames
+        };
         let mut next: Option<Instant> = None;
         let mut sooner = |at: Instant| next = Some(next.map_or(at, |old| old.min(at)));
         if let Some(window) = &self.window
@@ -1638,15 +1716,17 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             }
         }
         if let Some(window) = &self.window {
-            self.schedule.wake(window, now, &mut next);
+            self.schedule.wake(window, frames, &mut next);
         }
         #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
         extra::tell(&mut self.identity, &mut Moment::Idle(&mut next));
         for popup in &mut self.tray_popups {
-            popup.schedule.wake(&popup.window, now, &mut next);
+            popup.schedule.wake(&popup.window, frames, &mut next);
         }
         for secondary in &mut self.secondary_windows {
-            secondary.schedule.wake(&secondary.window, now, &mut next);
+            secondary
+                .schedule
+                .wake(&secondary.window, frames, &mut next);
         }
         // Debounced callbacks. Their writes wake the loop through the observer.
         // A long press that picks something up writes nothing, so look for it.
@@ -1700,10 +1780,14 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     live.sync_live_model();
                 }
                 self.request_reactive_redraws();
+                #[cfg(windows)]
+                self.modal_pass(event_loop);
             }
             TrayUserEvent::Dispatch(task) => {
                 task();
                 self.request_reactive_redraws();
+                #[cfg(windows)]
+                self.modal_pass(event_loop);
             }
             #[cfg(feature = "a11y")]
             TrayUserEvent::AccessKit(a11y_event) => {
