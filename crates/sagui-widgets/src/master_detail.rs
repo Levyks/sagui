@@ -24,10 +24,11 @@ const STEP: f64 = 16.0;
 
 /// The children, in order.
 const LIST: usize = 0;
-const DETAIL: usize = 1;
-const EMPTY: usize = 2;
-const DIVIDER: usize = 3;
-const BACK: usize = 4;
+/// Before the details, so that Tab reaches the way back where it is seen.
+const BACK: usize = 1;
+const DETAIL: usize = 2;
+const EMPTY: usize = 3;
+const DIVIDER: usize = 4;
 
 /// The view made by [`master_detail`].
 pub struct MasterDetail {
@@ -46,7 +47,8 @@ pub struct MasterDetail {
 /// A list beside the details of what is chosen in it.
 ///
 /// `chosen` says whether something is chosen, and is written with `false` when
-/// the user goes back. Pass a pair of closures over the selection of your list.
+/// the user goes back. Over the selection of your list, pass
+/// `Binding::new(get, set)`.
 /// Both views stay alive, so `detail` has to follow the selection itself.
 ///
 /// Where there is no room for both, one side shows at a time: the list, or the
@@ -90,7 +92,7 @@ impl MasterDetail {
     }
 
     /// The width of the list in DIPs, to keep it between runs: a signal, or a
-    /// pair of closures. It is written when the user moves the divider. Without
+    /// `Binding::new(get, set)`. It is written when the user moves the divider. Without
     /// it the width is 320 and lasts as long as the view.
     pub fn list_width(mut self, width: impl Bind<f64>) -> Self {
         self.width = Some(width.bind());
@@ -180,7 +182,7 @@ impl View for MasterDetail {
                 covered: None,
                 bar: 0.0,
             },
-            smallvec![list, detail, empty, divider, back],
+            smallvec![list, back, detail, empty, divider],
         );
         let active = chosen.clone();
         tree.on_back(

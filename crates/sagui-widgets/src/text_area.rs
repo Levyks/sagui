@@ -1320,6 +1320,12 @@ impl Widget for TextAreaWidget {
             }
         }
 
+        // A box to read without a frame, as in `details`, still shows where the
+        // keyboard is.
+        if self.bare && read_only && state.contains(NodeFlags::FOCUS_VISIBLE) {
+            crate::chrome::focus_ring(cx, bounds, theme.row.radius);
+        }
+
         // Content rect: bounds minus padding (rows never paint over the border/padding).
         let content = Rect::new(
             bounds.x0 + self.padding.x0,

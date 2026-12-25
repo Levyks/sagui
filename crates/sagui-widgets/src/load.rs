@@ -467,6 +467,8 @@ impl View for LoadView {
                 error: None,
                 phase: 0.0,
                 name: String::new(),
+                failed_name: String::new(),
+                lost: None,
             },
             SmallVec::new(),
         );
@@ -484,6 +486,10 @@ struct Loaded {
     phase: f64,
     #[cfg_attr(not(feature = "a11y"), allow(dead_code))]
     name: String,
+    failed_name: String,
+    /// The focus was on something that was taken away, such as Retry, and
+    /// waits for what comes in its place. Whether it showed.
+    lost: Option<bool>,
 }
 
 impl Drop for Loaded {
@@ -512,6 +518,9 @@ impl Widget for Loaded {
         localization
             .message(Message::Loading)
             .clone_into(&mut self.name);
+        localization
+            .message(Message::LoadFailed)
+            .clone_into(&mut self.failed_name);
     }
 
     fn hit_test_visible(&self) -> bool {
@@ -531,6 +540,7 @@ impl Widget for Loaded {
         };
         let looks = self.view.looks.get_untracked();
         let mut changed = false;
+        let focus = tree.focus_now().filter(|_| tree.may_move_focus_in(self_id));
         if self.error.as_ref().map(|(message, _)| message) != key.error.as_ref() {
             changed = true;
             self.error = key.error.map(|message| {
@@ -540,6 +550,11 @@ impl Widget for Loaded {
                 let id = tree.mount(|tree| match &looks.failed {
                     Some(make) => make(shown, retry).build(tree),
                     None => crate::status::default_failed(shown, retry, gap).build(tree),
+                });
+                // Screen readers would not learn of it otherwise: nothing moves.
+                tree.announce(match message.is_empty() {
+                    true => self.failed_name.clone(),
+                    false => message.clone(),
                 });
                 (message, id)
             });
@@ -565,6 +580,19 @@ impl Widget for Loaded {
                 .chain(self.body.iter().map(|(_, id)| *id))
                 .collect();
             tree.replace_children(self_id, children);
+        }
+        if changed {
+            if let Some((_, visible)) = focus
+                && tree.focus_now().is_none()
+            {
+                self.lost = Some(visible);
+            }
+            // Unless the user has gone elsewhere meanwhile.
+            if let Some(visible) = self.lost
+                && (tree.focus_now().is_some() || tree.focus_into(self_id, visible))
+            {
+                self.lost = None;
+            }
         }
         changed
     }
