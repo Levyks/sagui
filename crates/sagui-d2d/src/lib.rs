@@ -42,7 +42,7 @@ mod win32 {
         D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
         D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2, D2D1_HWND_RENDER_TARGET_PROPERTIES,
         D2D1_LINE_JOIN_BEVEL, D2D1_LINE_JOIN_MITER_OR_BEVEL, D2D1_LINE_JOIN_ROUND,
-        D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
+        D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_PRESENT_OPTIONS_RETAIN_CONTENTS,
         D2D1_QUADRATIC_BEZIER_SEGMENT, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
         D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT,
         D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE,
@@ -465,6 +465,7 @@ mod win32 {
         height: u32,
         dpi_scale: f64,
         failure: Option<FrameError>,
+        kept: Kept,
     }
 
     impl D2dRenderer {
@@ -510,6 +511,7 @@ mod win32 {
                 height: height.max(1),
                 dpi_scale: 1.0,
                 failure: None,
+                kept: Kept::default(),
             };
             renderer.ensure_target()?;
             Ok(renderer)
@@ -545,6 +547,7 @@ mod win32 {
             if language_tag != self.language_tag {
                 self.language_tag = language_tag.to_owned();
                 self.formats.clear();
+                self.kept = Kept::default();
             }
         }
 
@@ -574,7 +577,8 @@ mod win32 {
                     width: self.width.max(1),
                     height: self.height.max(1),
                 },
-                presentOptions: D2D1_PRESENT_OPTIONS_NONE,
+                // So that a frame can redraw only what changed.
+                presentOptions: D2D1_PRESENT_OPTIONS_RETAIN_CONTENTS,
             };
             let window_target =
                 || -> Result<windows::Win32::Graphics::Direct2D::ID2D1RenderTarget, String> {
@@ -617,6 +621,7 @@ mod win32 {
             let brush = unsafe { rt.CreateSolidColorBrush(&to_d2d_color(Color::WHITE), None) }
                 .map_err(|e| format!("CreateSolidColorBrush failed: {e}"))?;
             self.emoji.clear();
+            self.kept = Kept::default();
             self.rt = Some(rt);
             self.brush = Some(brush);
             Ok(())
@@ -951,9 +956,14 @@ mod win32 {
             height: u32,
             dpi_scale: f64,
             clear: Color,
-            _dirty: Option<Rect>,
+            dirty: Option<Rect>,
         ) {
             let (w, h) = (width.max(1), height.max(1));
+            // The target holds the last frame only as long as nothing about it
+            // changed.
+            let same = (self.width, self.height) == (w, h)
+                && self.dpi_scale == dpi_scale.max(0.5)
+                && self.kept.clear == Some(clear);
             self.dpi_scale = dpi_scale.max(0.5);
             self.failure = None;
             if (self.width, self.height) != (w, h) {
@@ -984,17 +994,78 @@ mod win32 {
             unsafe {
                 rt.SetDpi(dpi, dpi);
                 rt.BeginDraw();
-                // The HWND target has no RETAIN_CONTENTS guarantee. Always
-                // clear and replay the full scene, including after occlusion.
-                rt.Clear(Some(&to_d2d_color(clear)));
+            }
+            // A part of the frame is cleared once the changes are known.
+            self.kept.damage = dirty.filter(|_| same && self.kept.complete);
+            self.kept.complete = false;
+            self.kept.replays = 0;
+            self.kept.clear = Some(clear);
+            if self.kept.damage.is_none() {
+                unsafe { rt.Clear(Some(&to_d2d_color(clear))) };
             }
         }
 
         fn replay(&mut self, list: &RenderList) {
+            let Some(rt) = self.rt.clone() else {
+                return;
+            };
+            self.kept.replays += 1;
+            let Some(damage) = self.kept.damage.take() else {
+                self.draw(list.commands(), None);
+                self.kept.remember(list.commands());
+                return;
+            };
+            let clear = self.kept.clear.unwrap_or(Color::WHITE);
+            let scale = self.dpi_scale;
+            for part in self.kept.changes(list.commands(), damage) {
+                // Outwards to whole pixels, which an aliased clip cuts exactly.
+                let part = Rect::new(
+                    (part.x0 * scale).floor() / scale,
+                    (part.y0 * scale).floor() / scale,
+                    (part.x1 * scale).ceil() / scale,
+                    (part.y1 * scale).ceil() / scale,
+                );
+                unsafe {
+                    rt.PushAxisAlignedClip(&to_d2d_rect(part), D2D1_ANTIALIAS_MODE_ALIASED);
+                    rt.Clear(Some(&to_d2d_color(clear)));
+                }
+                self.draw(list.commands(), Some(part));
+                unsafe { rt.PopAxisAlignedClip() };
+            }
+            self.kept.remember(list.commands());
+        }
+
+        fn frame_status(&self) -> Result<(), FrameError> {
+            self.failure.clone().map_or(Ok(()), Err)
+        }
+
+        fn end_frame(&mut self) {
+            let Some(rt) = &self.rt else {
+                return;
+            };
+            if unsafe { rt.EndDraw(None, None) }.is_err() {
+                self.failure = Some(FrameError::Retry("Direct2D EndDraw"));
+                self.rt = None;
+                self.brush = None;
+                return;
+            }
+            // A list drawn over another, or one that failed, is no record.
+            self.kept.complete = self.failure.is_none() && self.kept.replays == 1;
+        }
+    }
+
+    impl D2dRenderer {
+        /// Draws the commands, or with `part` those that can touch it.
+        fn draw(&mut self, commands: &[RenderCommand], part: Option<Rect>) {
             let (Some(rt), Some(brush)) = (self.rt.clone(), self.brush.clone()) else {
                 return;
             };
-            for cmd in list.commands() {
+            for cmd in commands {
+                if let (Some(part), Some(reach)) = (part, part.and_then(|_| cmd.reach()))
+                    && !overlaps(part, reach)
+                {
+                    continue;
+                }
                 // handles every RenderCommand
                 match cmd {
                     RenderCommand::PushClip(rect) => unsafe {
@@ -1305,19 +1376,68 @@ mod win32 {
                 }
             }
         }
+    }
 
-        fn frame_status(&self) -> Result<(), FrameError> {
-            self.failure.clone().map_or(Ok(()), Err)
+    /// What the target holds from the last frame, to redraw only what changed.
+    #[derive(Default)]
+    struct Kept {
+        commands: Vec<RenderCommand>,
+        clear: Option<Color>,
+        /// The last frame reached the target whole.
+        complete: bool,
+        /// The damage of the frame being drawn, if only that is redrawn.
+        damage: Option<Rect>,
+        replays: u32,
+    }
+
+    /// More changes than this are redrawn as the one damaged rectangle.
+    const PARTS: usize = 8;
+
+    fn overlaps(a: Rect, b: Rect) -> bool {
+        a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0
+    }
+
+    impl Kept {
+        /// What to redraw. The damage is one rectangle, which for two small
+        /// changes far apart is most of the window. Where the lists differ only
+        /// in a few drawings, those alone are it.
+        fn changes(&self, next: &[RenderCommand], damage: Rect) -> Vec<Rect> {
+            let whole = vec![damage];
+            if self.commands.len() != next.len() {
+                return whole;
+            }
+            let mut parts: Vec<Rect> = Vec::new();
+            for (old, new) in self.commands.iter().zip(next) {
+                if old == new {
+                    continue;
+                }
+                let (Some(old), Some(new)) = (old.reach(), new.reach()) else {
+                    return whole;
+                };
+                let mut part = old.union(new);
+                // Parts that touch are one, so that nothing is drawn twice.
+                while let Some(i) = parts.iter().position(|&other| overlaps(part, other)) {
+                    part = part.union(parts.swap_remove(i));
+                }
+                parts.push(part);
+                if parts.len() > PARTS {
+                    return whole;
+                }
+            }
+            // Nothing to see in the lists: trust the damage.
+            if parts.is_empty() { whole } else { parts }
         }
 
-        fn end_frame(&mut self) {
-            let Some(rt) = &self.rt else {
+        fn remember(&mut self, next: &[RenderCommand]) {
+            if self.commands.len() != next.len() {
+                self.commands.clear();
+                self.commands.extend_from_slice(next);
                 return;
-            };
-            if unsafe { rt.EndDraw(None, None) }.is_err() {
-                self.failure = Some(FrameError::Retry("Direct2D EndDraw"));
-                self.rt = None;
-                self.brush = None;
+            }
+            for (old, new) in self.commands.iter_mut().zip(next) {
+                if old != new {
+                    old.clone_from(new);
+                }
             }
         }
     }

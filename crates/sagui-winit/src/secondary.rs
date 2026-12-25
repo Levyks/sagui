@@ -195,7 +195,8 @@ impl WinitAppHandler {
             self.frame_failed(Slot::Secondary(idx), &error, gave_up);
             return;
         }
-        sec.schedule.presented(animating || sec.tree.is_animating());
+        sec.schedule
+            .presented(crate::frame_wait(animating, &sec.tree));
         sec.tree.take_dirty_region();
         sec.tree
             .finish_frame(sagui_core::diagnostics::HostFrameTimings {

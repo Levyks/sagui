@@ -131,6 +131,11 @@ impl TestHarness {
     pub fn is_animating(&self) -> bool {
         self.tree.is_animating()
     }
+    /// How soon a real window would draw the frame after the last one, or
+    /// `None` when nothing in view moves. See `UiTree::next_frame_in`.
+    pub fn next_frame_in(&self) -> Option<Duration> {
+        self.tree.next_frame_in()
+    }
     /// Mount pending secondary windows with their requested logical size,
     /// inheriting locale, scale and the current theme from the opener.
     pub fn take_windows(&mut self) -> Vec<TestApp> {

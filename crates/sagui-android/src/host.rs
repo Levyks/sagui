@@ -133,6 +133,8 @@ pub struct Host {
     reveal: bool,
     /// A widget moves by itself, such as a spinner.
     ticking: bool,
+    /// When a slow movement, such as a pulse, wants its next frame.
+    frame_due: Option<Duration>,
     closing: bool,
     field: Option<(NodeId, TextInputKind)>,
     field_changes: u8,
@@ -216,6 +218,7 @@ impl Host {
             show_keyboard: false,
             reveal: false,
             ticking: false,
+            frame_due: None,
             closing: false,
             field: None,
             field_changes: 0,
@@ -327,6 +330,12 @@ impl Host {
         self.mark();
         self.edge = self.find_edge();
         self.tree.take_dirty_region();
+        // A wait longer than a screen's frame is slept through on a timer.
+        self.frame_due = self
+            .tree
+            .next_frame_in()
+            .filter(|wait| *wait > Duration::from_millis(16))
+            .map(|wait| now + wait);
         self.tree.finish_frame(Default::default());
         self.encoder
             .encode(&self.list, scale, self.tree.overscroll())
@@ -334,7 +343,8 @@ impl Host {
 
     /// Whether the last frame must be followed by another.
     fn moving(&self) -> bool {
-        self.ticking || self.touch.is_flinging() || self.tree.is_animating()
+        let soon = |wait| wait <= Duration::from_millis(16);
+        self.ticking || self.touch.is_flinging() || self.tree.next_frame_in().is_some_and(soon)
     }
 
     fn typing(&self) -> Option<(NodeId, TextInputKind)> {
@@ -364,7 +374,14 @@ impl Host {
             }
         }
         set(self.closing, State::CLOSE);
-        set(self.tree.needs_redraw() || self.moving(), State::REDRAW);
+        let due = self.frame_due.is_some_and(|at| at <= now);
+        if !due {
+            self.deadline = [self.deadline, self.frame_due].into_iter().flatten().min();
+        }
+        set(
+            self.tree.needs_redraw() || self.moving() || due,
+            State::REDRAW,
+        );
         set(self.takes_back(), State::TAKES_BACK);
         set(self.tree.theme().dark, State::DARK);
         let field = self.typing();

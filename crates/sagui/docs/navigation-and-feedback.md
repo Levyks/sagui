@@ -237,7 +237,8 @@ col![
 A small dot in the colour of a tone. The name is required: it is what a screen
 reader says. Show it in text beside the dot too, or as a tooltip, for people who
 cannot tell the colours apart. `pulse` sends rings out of the dot while something
-is going on. With reduced motion it holds still.
+is going on. With reduced motion it holds still. The rings ask for 20 frames a
+second, and none while the dot is hidden or scrolled away.
 
 ## Empty states
 

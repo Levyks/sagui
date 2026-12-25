@@ -458,6 +458,71 @@ pub enum RenderCommand {
 }
 
 impl RenderCommand {
+    /// The most that drawing this can touch, generously, for a renderer that
+    /// redraws part of a frame. `None` for the clips.
+    #[doc(hidden)]
+    pub fn reach(&self) -> Option<Rect> {
+        let circle = |c: Point, r: f64| Rect::new(c.x - r, c.y - r, c.x + r, c.y + r);
+        let points = |ops: &[PathOp]| {
+            let mut all: Option<Rect> = None;
+            let mut add = |p: Point| {
+                let p = Rect::from_points(p, p);
+                all = Some(all.map_or(p, |all| all.union(p)));
+            };
+            for op in ops {
+                match *op {
+                    PathOp::MoveTo(a) | PathOp::LineTo(a) => add(a),
+                    PathOp::QuadTo(a, b) => [a, b].into_iter().for_each(&mut add),
+                    PathOp::CubicTo(a, b, c) => [a, b, c].into_iter().for_each(&mut add),
+                    PathOp::Close => {}
+                }
+            }
+            all.unwrap_or(Rect::ZERO)
+        };
+        Some(match self {
+            Self::PushClip(_) | Self::PopClip => return None,
+            Self::FillRect { rect, .. } | Self::DrawImage { rect, .. } => rect.inflate(1., 1.),
+            Self::FillRoundedRect { rect, .. } => rect.rect().inflate(1., 1.),
+            Self::StrokeRect { rect, width, .. } => rect.inflate(width + 1., width + 1.),
+            Self::StrokeRoundedRect { rect, width, .. } => {
+                rect.rect().inflate(width + 1., width + 1.)
+            }
+            Self::DrawLine { p0, p1, width, .. } => {
+                Rect::from_points(*p0, *p1).inflate(width + 1., width + 1.)
+            }
+            Self::FillCircle { center, radius, .. } => circle(*center, radius + 1.),
+            Self::StrokeCircle {
+                center,
+                radius,
+                width,
+                ..
+            } => circle(*center, radius + width + 1.),
+            Self::FillPath { path, .. } => points(&path.ops).inflate(1., 1.),
+            // A sharp corner reaches far past its point.
+            Self::StrokePath { path, style, .. } => {
+                let by = style.width * 10. + 1.;
+                points(&path.ops).inflate(by, by)
+            }
+            Self::DrawText {
+                text,
+                origin,
+                font_size,
+                font,
+                ..
+            } => {
+                let size = *font_size;
+                let each = size * (2. + f64::from(font.spacing.max(0)) / 1000.);
+                let lines = text.split('\n').count() as f64;
+                Rect::new(
+                    origin.x - size,
+                    origin.y - size,
+                    origin.x + (text.len() as f64 + 1.) * each,
+                    origin.y + (lines + 1.) * size * 2.,
+                )
+            }
+        })
+    }
+
     /// Makes the command `alpha` as opaque. Images are left as they are.
     fn fade(&mut self, alpha: f64) {
         let color = |c: &mut Color| c.a = (f64::from(c.a) * alpha.clamp(0.0, 1.0)).round() as u8;
@@ -719,7 +784,8 @@ pub struct PaintCx<'a> {
     diagnostics: &'a crate::diagnostics::FramePerformanceStats,
     /// The tree's time, or `None` where nothing moves.
     clock: Option<web_time::Duration>,
-    moving: bool,
+    /// How soon another frame was asked for.
+    moving: Option<web_time::Duration>,
     move_children: Option<MoveChild>,
     /// The tree's, lent for the time of a paint.
     measurer: Option<&'a dyn TextMeasurer>,
@@ -758,7 +824,7 @@ impl<'a> PaintCx<'a> {
             theme: &DEFAULT_THEME,
             diagnostics: &EMPTY_STATS,
             clock: None,
-            moving: false,
+            moving: None,
             move_children: None,
             measurer: None,
         }
@@ -795,9 +861,28 @@ impl<'a> PaintCx<'a> {
         self
     }
 
-    /// Whether this paint asked for another frame.
-    pub(crate) fn is_moving(&self) -> bool {
+    /// How soon this paint asked for another frame, if it did.
+    pub(crate) fn frame_wait(&self) -> Option<web_time::Duration> {
         self.moving
+    }
+
+    /// Asks to be painted again in about `wait`, for a movement too slow to
+    /// need every frame, such as a pulse: the window wakes no sooner than the
+    /// shortest wait that anything in view asks for. It is `false`, and asks
+    /// for nothing, where nothing moves (reduced motion): hold still then.
+    /// Movement by [`progress`](Self::progress) is drawn on every frame.
+    ///
+    /// ```ignore
+    /// if cx.repaint_after(Duration::from_millis(50)) {
+    ///     let phase = cx.now().as_secs_f64().fract();
+    /// }
+    /// ```
+    pub fn repaint_after(&mut self, wait: web_time::Duration) -> bool {
+        if self.clock.is_none() {
+            return false;
+        }
+        self.moving = Some(self.moving.map_or(wait, |other| other.min(wait)));
+        true
     }
 
     /// Says that some children are to be drawn away from where they were laid
@@ -837,7 +922,7 @@ impl<'a> PaintCx<'a> {
         if elapsed >= duration {
             return 1.0;
         }
-        self.moving = true;
+        self.moving = Some(web_time::Duration::ZERO);
         elapsed.as_secs_f64() / duration.as_secs_f64()
     }
 
@@ -849,7 +934,7 @@ impl<'a> PaintCx<'a> {
             theme,
             diagnostics: &EMPTY_STATS,
             clock: None,
-            moving: false,
+            moving: None,
             move_children: None,
             measurer: None,
         }
