@@ -140,7 +140,8 @@ pub(crate) fn leave() {
     }
 }
 
-#[cfg(test)]
+// Asked by the tests with hidden windows, which need the software renderer.
+#[cfg(all(test, has_sw))]
 pub(crate) fn timer_runs() -> bool {
     STATE.get().timer != 0
 }

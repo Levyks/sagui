@@ -627,11 +627,12 @@ impl Shared {
 
 /// The texts the list and the dialog say, in the current language.
 #[derive(Default)]
-#[cfg_attr(not(feature = "a11y"), allow(dead_code))]
 struct Texts {
+    #[cfg(feature = "a11y")]
     results: String,
     more: String,
     loading: String,
+    #[cfg(feature = "a11y")]
     failed: String,
 }
 
@@ -639,9 +640,11 @@ impl Texts {
     fn new(localization: &Localization) -> Self {
         let text = |message| localization.message(message).to_owned();
         Self {
+            #[cfg(feature = "a11y")]
             results: text(Message::PaletteResults),
             more: text(Message::PaletteShowMore),
             loading: text(Message::Loading),
+            #[cfg(feature = "a11y")]
             failed: text(Message::LoadFailed),
         }
     }
