@@ -552,7 +552,10 @@ fn widgets(state: State) -> impl View {
     // come. The application's selection stays.
     let row = signal(state.selected.get_untracked());
     let chosen = state.selected;
+    let nodes = state.nodes;
     Effect::new(move || {
+        // Again with each new tree: it may list the widget only now.
+        nodes.with(|_| ());
         row.set_if_changed(chosen.get());
     });
     Effect::new(move || {

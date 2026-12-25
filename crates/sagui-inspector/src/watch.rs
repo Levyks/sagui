@@ -204,7 +204,8 @@ impl Watch {
         }
         let started = Instant::now();
         let first = self.revision.is_none();
-        let moved = self.revision != Some(status.revision) && (first || started >= self.next);
+        let moved =
+            self.revision != Some(status.revision) && (first || picked || started >= self.next);
         if moved {
             self.revision = Some(status.revision);
             self.stale = true;
