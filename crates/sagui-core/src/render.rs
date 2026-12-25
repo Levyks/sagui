@@ -645,7 +645,7 @@ pub trait TextMeasurer {
     fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
         let size = match font.family {
             FontFamily::Monospace => Size::new(
-                text.chars().count() as f64 * font_size * 0.6,
+                char_count(text) * font_size * 0.6,
                 self.measure_text("Ag", font_size).height,
             ),
             _ => self.measure_text(text, font_size),
@@ -656,7 +656,7 @@ pub trait TextMeasurer {
             550..650 => 1.03,
             _ => 1.06,
         };
-        let spacing = text.chars().count() as f64 * font.spacing_at(font_size);
+        let spacing = char_count(text) * font.spacing_at(font_size);
         Size::new(size.width * widen + spacing, size.height)
     }
 
@@ -690,14 +690,19 @@ impl TextMeasurer for Box<dyn TextMeasurer> {
     }
 }
 
+/// One copy of the count, which is long when it is inlined.
+#[inline(never)]
+fn char_count(text: &str) -> f64 {
+    text.chars().count() as f64
+}
+
 /// Fast approximate text measurer used as a default when no font engine is plugged in.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ApproximateTextMeasurer;
 
 impl TextMeasurer for ApproximateTextMeasurer {
     fn measure_text(&self, text: &str, font_size: f64) -> Size {
-        let char_count = text.chars().count() as f64;
-        Size::new(char_count * font_size * 0.56, font_size * 1.25)
+        Size::new(char_count(text) * font_size * 0.56, font_size * 1.25)
     }
 }
 

@@ -434,11 +434,17 @@ pub struct LocaleFormats {
 
 /// The formats of US English: the start of a locale of your own, to be changed
 /// field by field. A built-in pack gives them too, as `packs::...().formats().clone()`.
+/// A loop in place of a copy of the allocation for each name.
+#[inline(never)]
+fn owned<const N: usize>(names: &[&str; N]) -> [String; N] {
+    std::array::from_fn(|i| names[i].to_owned())
+}
+
 impl Default for LocaleFormats {
     fn default() -> Self {
         Self {
             language_tag: "en-US".into(),
-            months: [
+            months: owned(&[
                 "January",
                 "February",
                 "March",
@@ -451,19 +457,17 @@ impl Default for LocaleFormats {
                 "October",
                 "November",
                 "December",
-            ]
-            .map(str::to_owned),
-            abbreviated_months: [
+            ]),
+            abbreviated_months: owned(&[
                 "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-            ]
-            .map(str::to_owned),
-            weekdays: ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map(str::to_owned),
+            ]),
+            weekdays: owned(&["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]),
             first_weekday: Weekday::Sunday,
             date_order: DateOrder::MonthDayYear,
             date_separator: '/',
             month_year: "{month} {year}".into(),
             decimal_separator: '.',
-            weekday_names: [
+            weekday_names: owned(&[
                 "Sunday",
                 "Monday",
                 "Tuesday",
@@ -471,11 +475,10 @@ impl Default for LocaleFormats {
                 "Thursday",
                 "Friday",
                 "Saturday",
-            ]
-            .map(str::to_owned),
+            ]),
             long_date: "{weekday}, {day} {month} {year}".into(),
             hour12: true,
-            day_periods: ["AM", "PM"].map(str::to_owned),
+            day_periods: owned(&["AM", "PM"]),
         }
     }
 }
