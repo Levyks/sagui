@@ -1,7 +1,7 @@
 # Navigation and feedback
 
-Pages behind a side pane, notifications, status pills, empty places, a choice of
-a few and a range of dates.
+Pages behind a side pane or tabs, notifications, status pills, empty places, a
+choice of a few and a range of dates.
 
 Everything here is in the prelude. The icons come from `sagui::icons`, with the
 `icons` feature.
@@ -34,6 +34,45 @@ is built once and kept while another is shown, so what was typed in it stays.
 
 A pane that is open over the page closes after a choice, on Escape, on a press
 beside it and when focus leaves it. Meanwhile the page is out of reach.
+
+## Tabs
+
+`tab_control` takes the index of the selected tab and a list of `tab_item`s. For
+tabs that come and go, such as open files, use `keyed_tabs` with your own list
+and a key:
+
+```rust
+fn files(open: RwSignal<Vec<u32>>, current: RwSignal<Option<u32>>) -> impl View {
+    keyed_tabs(
+        open,
+        current,
+        |id| *id,
+        |id| format!("File {id}"),
+        |id| text(format!("Contents of file {id}")),
+    )
+    .on_close(move |index| {
+        open.update(|files| {
+            files.remove(index);
+        })
+    })
+}
+```
+
+- `on_close` turns closing on: a close button on each tab, a middle click, Delete
+  on the strip and an entry in the overflow menu. It only asks; remove the tab
+  from your list, or keep it to refuse, for example with unsaved changes.
+  `closable(true)` without `on_close` closes nothing.
+- All pages are built when the strip is, and are kept while another is shown, so
+  what was typed stays. In `keyed_tabs` the key decides which page is which.
+- Tabs that do not fit are listed in an overflow menu, and the strip scrolls.
+- `tab_item(..).icon(..)`, `.badge(..)` and `.enabled(..)` decorate one tab.
+  `.placement(..)` puts the strip on another side and `.style(..)` changes its
+  shape.
+- `on_reorder` lets the user move tabs, by dragging or with
+  Ctrl+Shift+PageUp and PageDown. `linked(..)` with a `tab_link` moves them
+  between strips, also with Ctrl+Alt+PageUp and PageDown. Both report the move
+  and you change your list; a fixed `vec![tab_item(..)]` cannot be reordered.
+  See [drag and drop](drag-and-drop.md).
 
 ## Notifications
 

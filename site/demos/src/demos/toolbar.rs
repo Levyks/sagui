@@ -20,7 +20,7 @@ pub fn view() -> impl View {
             vseparator(),
             toggle_button("Pin", pinned),
         )),
-        text("Tab enters the bar once. The arrow keys walk it.").muted(),
+        text("Tab and the arrow keys both walk the bar.").muted(),
     ]
     .gap(14)
     .padding(24)

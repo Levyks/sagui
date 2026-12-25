@@ -40,7 +40,7 @@ fn save_a_contact() {
 }
 ```
 
-The [isolated consumer](../../../tests/consumer/tests/guide.rs) runs this example. The builder establishes the size, scale, locale, theme, clipboard, virtual clock and text service before the first mount. Set any subset. The default viewport is 400 × 300 logical units at scale 1. Recording uses approximate text metrics by default. For raster comparisons use the same renderer for measurement and drawing.
+The [isolated consumer](https://github.com/Levyks/sagui/blob/main/tests/consumer/tests/guide.rs) runs this example. The builder establishes the size, scale, locale, theme, clipboard, virtual clock and text service before the first mount. Set any subset. The default viewport is 400 × 300 logical units at scale 1. Recording uses approximate text metrics by default. For raster comparisons use the same renderer for measurement and drawing.
 
 Calendars and date fields mark today, which by default is the system date in UTC. Fix it with `.today(2026, 12, 24)` on the builder so that a test reads the same on any day.
 
@@ -85,6 +85,55 @@ fn pick_a_person() {
 }
 ```
 
+## Row menus, form errors and repeated text
+
+```rust
+use sagui::{headless::TestApp, prelude::*};
+
+#[test]
+fn a_row_menu_and_a_form_error() {
+    let name = signal(String::new());
+    let rows = signal(vec![(1u32, "Ada")]);
+    let mut ui = TestApp::builder().size(400, 400).mount(move || {
+        col![
+            text_input(name).label("Name").required(),
+            button("Go"),
+            table(rows, |r| r.0)
+                .columns([
+                    Column::check(),
+                    Column::text("Name", |r: &(u32, &str)| r.1),
+                ])
+                .row_menu(move |r| {
+                    let id = r.0;
+                    vec![MenuItem::action("Delete", move |_| {
+                        rows.update(|rows| rows.retain(|r| r.0 != id))
+                    })]
+                }),
+        ]
+    });
+
+    // A required field says so once it was visited.
+    ui.input("Name").click();
+    ui.button("Go").click();
+    ui.by_text("This field is required").expect_visible();
+
+    // The check box of the row has its name too, so ask for the cell.
+    ui.by_text("Ada").expect_count(2);
+    let at = ui.cell("Ada").bounds().center();
+    ui.right_click_at(at);
+    ui.menu_item("Delete").click();
+    assert!(rows.get_untracked().is_empty());
+}
+```
+
+- **A row menu** opens with a right click on a cell: `right_click_at` at its centre.
+  Then choose with `menu_item`.
+- **A field's error** is its description for assistive technology, not a label, so
+  `expect_text` does not find it. `by_text` finds it as painted text.
+- **`expect_text` needs one match.** With a `Column::check()` the check box of a
+  row is named like the row, so the text is there twice. Ask for the `cell`, the
+  `row` or the `checkbox`, or count with `expect_count(2)`.
+
 ## Assertions and time
 
 Use `expect_checked()`, `expect_mixed()`, `expect_value("…")`, `expect_count(n)` and the other state assertions. To compare geometry, first save a rectangle with `let left = ui.button("Back").bounds();`, then call `ui.button("Next").expect_right_of(left)`. Use `expect_unclipped()` to compare a control with its clip. `expect_no_overflow()` checks the latest layout's escaping children. Intentional scroll clips and text truncation need their own assertions. `assert_accessible()` checks names on common controls, parent links, duplicate identities and invalid focus. It is a starting point for [accessibility testing](accessibility.md).
@@ -93,7 +142,7 @@ Input helpers pump updates. Call `pump_frame()` for direct model writes. `run_un
 
 ## Pixel snapshots
 
-Enable `pixels` on the facade. Use `TestApp::builder().pixels().mount(my_view)` for a local software capture, then `ui.save_png("screen.png").unwrap()`. For CI, provide a fixed face to `SoftwareRenderer::pinned` through `.software(renderer)`. See the [runnable tree fixtures](../../../tests/consumer/tests/tree_pixels.rs) and [font license](../../../tests/consumer/fonts/Inter-LICENSE).
+Enable `pixels` on the facade. Use `TestApp::builder().pixels().mount(my_view)` for a local software capture, then `ui.save_png("screen.png").unwrap()`. For CI, provide a fixed face to `SoftwareRenderer::pinned` through `.software(renderer)`. See the [runnable tree fixtures](https://github.com/Levyks/sagui/blob/main/tests/consumer/tests/tree_pixels.rs) and [font license](https://github.com/Levyks/sagui/blob/main/tests/consumer/fonts/Inter-LICENSE).
 
 ```powershell
 cargo test --manifest-path tests/consumer/Cargo.toml --no-default-features --features pixels
