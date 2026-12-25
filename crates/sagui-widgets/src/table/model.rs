@@ -43,6 +43,8 @@ pub(crate) trait Model {
     /// `None` for a row that is not loaded.
     fn token(&self, row: usize) -> Option<u64>;
     fn row_of(&self, token: u64) -> Option<usize>;
+    /// How many rows are at or before the row's, shown or not.
+    fn through(&self, token: u64) -> Option<usize>;
     fn enabled(&self, row: usize) -> bool;
     fn cell(&self, row: usize, column: usize) -> Option<String>;
     /// What the row is called.
@@ -324,6 +326,11 @@ impl<K: Clone + Eq + Hash + 'static> Model for Items<K> {
             removed,
             updated: changed.updated,
         }
+    }
+
+    fn through(&self, token: u64) -> Option<usize> {
+        let tokens = self.tokens.borrow();
+        self.engine.rows_through(tokens.keys.get(&token)?)
     }
 
     fn token(&self, row: usize) -> Option<u64> {

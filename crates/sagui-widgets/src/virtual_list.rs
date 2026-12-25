@@ -8,7 +8,7 @@ use crate::{
     status::{Retry, StatusArea, StatusViews},
     virtual_rows::{Built, RowViews, VirtualRows},
 };
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::{
     event::{Event, Key, Propagation},
     geometry::{BoxConstraints, Point, Rect, Size},
@@ -76,7 +76,12 @@ struct Counted {
     key: Option<KeyHash<usize>>,
     view: ViewOf<usize>,
     last: usize,
+    held: Held,
 }
+
+/// The items the view is held by, and those new rows are counted from, with the
+/// place each had.
+type Held = [Vec<(u64, usize)>; 2];
 
 impl RowViews for Counted {
     fn id(&self, item: usize) -> u64 {
@@ -88,6 +93,41 @@ impl RowViews for Counted {
         Some(Built {
             node: cx.mount_child(|| view(item)),
             touch: None,
+        })
+    }
+
+    fn hold(&mut self, newest: bool, items: &[usize]) {
+        let held = items.iter().map(|&item| (self.id(item), item)).collect();
+        self.held[usize::from(newest)] = held;
+    }
+
+    /// Looked for around where they were, so that the cost follows how far the
+    /// items moved and not how many there are.
+    fn held(&self, newest: bool) -> Option<(usize, usize)> {
+        let held = &self.held[usize::from(newest)];
+        let len = self.last;
+        let found = |nth: usize, item: usize| (nth, item + usize::from(newest));
+        if self.key.is_none() {
+            // Places are all there is: the items stay where they are.
+            let &(_, item) = held.first()?;
+            return (len > 0).then(|| found(0, item.min(len - 1)));
+        }
+        let &(first, at) = held.first()?;
+        let ids: FxHashMap<u64, usize> = held
+            .iter()
+            .enumerate()
+            .map(|(nth, &(id, _))| (id, nth))
+            .collect();
+        if at < len && self.id(at) == first {
+            return Some(found(0, at));
+        }
+        (0..len.max(at + 1)).find_map(|far| {
+            let below = at.checked_sub(far).filter(|&item| item < len);
+            let above = Some(at + far).filter(|&item| item < len);
+            below
+                .into_iter()
+                .chain(above)
+                .find_map(|item| ids.get(&self.id(item)).map(|&nth| found(nth, item)))
         })
     }
 }
@@ -121,6 +161,7 @@ macro_rules! counted {
                     key: key.map(|key| key.0),
                     view: view.0,
                     last: 0,
+                    held: Default::default(),
                 }))
             }
         }
@@ -157,6 +198,7 @@ struct Keyed<T: 'static> {
     engine: Engine<T, u64>,
     view: ViewOf<Row<T>>,
     revision: u64,
+    held: [Vec<u64>; 2],
 }
 
 impl<T: 'static> RowViews for Keyed<T> {
@@ -170,6 +212,27 @@ impl<T: 'static> RowViews for Keyed<T> {
         let key = self.engine.with(|rows| rows.key(item).copied())?;
         let engine = self.engine.clone();
         Some(built(cx, &self.view, move || engine.row(key)))
+    }
+
+    fn hold(&mut self, newest: bool, items: &[usize]) {
+        let keys = self.engine.with(|rows| {
+            let keys = items.iter().filter_map(|&item| rows.key(item).copied());
+            keys.collect()
+        });
+        self.held[usize::from(newest)] = keys;
+    }
+
+    fn held(&self, newest: bool) -> Option<(usize, usize)> {
+        let held = &self.held[usize::from(newest)];
+        let mut held = held.iter().enumerate();
+        held.find_map(|(nth, key)| {
+            let at = if newest {
+                self.engine.rows_through(key)
+            } else {
+                self.engine.with(|rows| rows.position(key))
+            };
+            Some((nth, at?))
+        })
     }
 }
 
@@ -214,6 +277,7 @@ fn keyed<T: 'static>(
         engine,
         view,
         revision: 0,
+        held: Default::default(),
     }))
 }
 
@@ -338,6 +402,14 @@ impl RowViews for Items {
     fn find(&self, key: RowKey<'_>) -> Option<usize> {
         self.model.position(self.find.as_ref()?(key)?)
     }
+
+    fn hold(&mut self, newest: bool, items: &[usize]) {
+        self.model.hold(newest, items);
+    }
+
+    fn held(&self, newest: bool) -> Option<(usize, usize)> {
+        self.model.held(newest)
+    }
 }
 
 struct VirtualPane {
@@ -381,6 +453,8 @@ impl Widget for VirtualPane {
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         let (_, mut dependencies) = self.rows.poll();
+        // A key of a counted list can move with the count unchanged.
+        self.rows.changed = true;
         let (_, more) = reactive::track_reads(|| {
             let (count, removed) = self.items.model.sync();
             self.count = count;
@@ -554,11 +628,17 @@ struct Options {
     handle: Option<ScrollHandle>,
     status: StatusViews,
     find: Option<Find>,
+    follow_end: bool,
 }
 
 fn build_pane(tree: &mut UiTree, model: Model, options: Options) -> NodeId {
     let mut rows = VirtualRows::new(options.horizontal, options.handle);
     rows.lanes = 1;
+    // Without keys an item is its place, and there is nothing to hold on to.
+    rows.holds = !model.0.by_place();
+    if options.follow_end {
+        rows.follow_end();
+    }
     let mut status = StatusArea::new(options.status, tree);
     status.show_empty = model.0.is_remote();
     let places = model.0.by_place().then(|| reactive::signal(1));
@@ -631,6 +711,7 @@ pub fn virtual_list<S: VirtualItems, V: View + 'static>(
             handle: None,
             status: StatusViews::default(),
             find: None,
+            follow_end: false,
         },
     }
 }
@@ -697,6 +778,22 @@ impl<S: VirtualItems> VirtualList<S> {
         f: impl Fn(String, Rc<dyn Fn()>) -> V + 'static,
     ) -> Self {
         self.options.status.failed = Some(Rc::new(move |message, retry| f(message, retry).boxed()));
+        self
+    }
+
+    /// Stays at the end while new items arrive, as a log does. It stops when
+    /// the user scrolls back, and starts again when they come back to the end
+    /// or [`scroll_to_bottom`](ScrollHandle::scroll_to_bottom) is called.
+    ///
+    /// ```
+    /// use sagui_core::reactive::signal;
+    /// use sagui_widgets::{label, virtual_list};
+    /// let lines = signal(vec!["started".to_owned()]);
+    /// let view = virtual_list(lines, |line| label(move || line.with(String::clone)))
+    ///     .follow_end(true);
+    /// ```
+    pub fn follow_end(mut self, follow: bool) -> Self {
+        self.options.follow_end = follow;
         self
     }
 

@@ -99,12 +99,6 @@ pub(crate) trait ListModel: RowViews {
     /// The row the keyboard is on.
     fn cursor(&self) -> Option<usize>;
     fn set_cursor(&mut self, row: usize);
-    /// Remembers the item at the top of the view, to find it after a change.
-    fn hold(&mut self, _row: usize) {}
-    /// Where that item is now.
-    fn held(&self) -> Option<usize> {
-        None
-    }
     /// A click or key on a row, with Ctrl (`toggle`) and Shift (`range`).
     fn choose(&mut self, row: usize, toggle: bool, range: bool);
     fn select_all(&mut self) {}
@@ -223,6 +217,12 @@ pub(crate) struct PaneStyle {
     pub separators: bool,
     /// A dropdown that is part of a larger surface and draws none of its own.
     pub bare: bool,
+    /// As tall as its rows, up to this many.
+    pub max_rows: Option<usize>,
+    /// No border, background or corners.
+    pub frameless: bool,
+    /// Stays at the end while rows arrive.
+    pub follow_end: bool,
 }
 
 #[derive(Clone)]
@@ -339,37 +339,9 @@ pub(crate) struct ListPane {
     opened: bool,
     /// Set for collapsible groups.
     fold: Option<Box<dyn PaneFold>>,
-    /// Where the held item starts, from the top of the view.
-    held_at: f64,
-    /// The items changed: put the held item back where it was.
-    reanchor: bool,
 }
 
 impl ListPane {
-    /// Items added or removed above the view do not move what is being read.
-    /// Returns whether it scrolled.
-    fn hold_position(&mut self, viewport: Rect) -> bool {
-        let top = |rows: &VirtualRows, row| rows.item_rect(row).y0 - viewport.y0;
-        let moved = std::mem::take(&mut self.reanchor)
-            && self.rows.offset() > 0.
-            && self.model.held().is_some_and(|row| {
-                let shift = top(&self.rows, row) - self.held_at;
-                self.rows.scroll_to(self.rows.offset() + shift)
-            });
-        if !moved {
-            let first = self
-                .rows
-                .realized
-                .clone()
-                .find(|&row| self.rows.item_rect(row).y1 > viewport.y0);
-            if let Some(row) = first {
-                self.model.hold(row);
-                self.held_at = top(&self.rows, row);
-            }
-        }
-        moved
-    }
-
     /// Inserts the pane. Call inside a mounted view, which owns the type-ahead.
     pub fn insert(
         tree: &mut UiTree,
@@ -380,7 +352,7 @@ impl ListPane {
     ) -> NodeId {
         let mut model = model;
         let resized = style.picker.is_some().then(|| reactive::signal(0));
-        let pane = ListPane {
+        let mut pane = ListPane {
             resized,
             fold: model.take_fold(),
             reorder: model.take_reorder(),
@@ -393,8 +365,6 @@ impl ListPane {
             version: 1,
             hover: None,
             clicks: Default::default(),
-            held_at: 0.,
-            reanchor: false,
             keyboard: false,
             type_ahead: TypeAhead::new(),
             fitted: FxHashMap::default(),
@@ -404,6 +374,12 @@ impl ListPane {
             typed_seen: 0,
             opened: false,
         };
+        // Not where the user moves rows: the view would go along with a row
+        // taken from the top.
+        pane.rows.holds = pane.style.picker.is_none() && pane.reorder.is_none();
+        if pane.style.follow_end {
+            pane.rows.follow_end();
+        }
         tree.insert_widget(pane, Default::default())
     }
 
@@ -412,8 +388,28 @@ impl ListPane {
         f64::from(theme.check.size + theme.check.gap)
     }
 
-    fn frame_padding(theme: &Theme) -> f64 {
-        f64::from(theme.floating.padding)
+    fn frame_padding(&self, theme: &Theme) -> f64 {
+        if self.style.frameless {
+            0.
+        } else {
+            f64::from(theme.floating.padding)
+        }
+    }
+
+    /// The height of a list that is as tall as its rows, inside its frame.
+    fn fitting(&self) -> f64 {
+        let picker = self.style.picker.as_ref().map(|picker| picker.max_rows);
+        let most = picker.or(self.style.max_rows).unwrap_or(usize::MAX);
+        if picker.is_some() && self.model.len() == 0 {
+            self.status.height().max(self.row_height)
+        } else if self.model.len() == 0 && self.groups.is_empty() {
+            // Tall enough for what an empty list says.
+            self.status.height().max(2. * self.row_height)
+        } else if picker.is_some() {
+            self.rows.content().min(most as f64 * self.row_height)
+        } else {
+            self.rows.span(most)
+        }
     }
 
     /// Sizes from the theme and the items.
@@ -930,11 +926,13 @@ impl Widget for ListPane {
                 self.groups = self.model.groups();
                 self.rows.groups = self.groups.iter().map(|(row, _)| *row).collect();
                 self.hover = self.hover.filter(|&row| row < self.model.len());
-                // A new search starts where the list was, not at an item.
-                self.reanchor = !synced.requery && !toggled;
+                // A new search and a heading that was toggled keep the view
+                // where it is rather than at an item.
+                self.rows.changed = !synced.requery && !toggled;
+                self.wanted = None;
             }
             // A new search text starts from the top.
-            if synced.requery && self.style.picker.is_none() {
+            if synced.requery && self.style.picker.is_none() && !self.rows.following() {
                 self.rows.reveal(0);
             }
             // A dropdown highlights a row for Enter to take, and opens at it.
@@ -980,27 +978,19 @@ impl Widget for ListPane {
         constraints: BoxConstraints,
     ) -> Size {
         let theme = *cx.theme();
-        let height = match &self.style.picker {
-            Some(picker) => {
-                let max_rows = picker.max_rows;
-                self.configure(&theme);
-                let rows = self.wanted.unwrap_or_else(|| {
-                    if self.model.len() == 0 {
-                        self.row_height
-                    } else {
-                        self.rows.content().min(max_rows as f64 * self.row_height)
-                    }
-                });
-                rows + 2. * Self::frame_padding(&theme)
-            }
-            None => 200.,
+        let height = if self.style.picker.is_some() || self.style.max_rows.is_some() {
+            self.configure(&theme);
+            let rows = self.wanted.unwrap_or_else(|| self.fitting());
+            rows + 2. * self.frame_padding(&theme)
+        } else {
+            200.
         };
         constraints.constrain(Size::new(220., height))
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, _: &[NodeId], bounds: Rect) {
         let theme = *cx.theme();
-        let padding = Self::frame_padding(&theme);
+        let padding = self.frame_padding(&theme);
         let viewport = bounds.inset(-padding);
         self.configure(&theme);
         let model = &self.model;
@@ -1012,26 +1002,16 @@ impl Widget for ListPane {
             });
         let model: &mut dyn ListModel = &mut *self.model;
         let mut ids = self.rows.layout(cx, viewport, model);
-        // Not where the user moves rows: the view would go along with a row
-        // taken from the top.
-        if self.style.picker.is_none() && self.reorder.is_none() && self.hold_position(viewport) {
-            ids = self.rows.layout(cx, viewport, &mut *self.model);
-        }
         self.status.place(cx, &self.rows, &mut ids);
         if let Some(mut fold) = self.fold.take() {
             fold.arranged(self, &mut ids);
             self.fold = Some(fold);
         }
         cx.realize(ids);
-        if let Some(picker) = &self.style.picker {
+        if self.style.picker.is_some() || self.style.max_rows.is_some() {
             // Views, a footer or a failure are only measured here: ask for the
             // height they turned out to need.
-            let most = picker.max_rows as f64 * self.row_height;
-            let wanted = if self.model.len() == 0 {
-                self.status.height().max(self.row_height)
-            } else {
-                self.rows.content().min(most)
-            };
+            let wanted = self.fitting();
             if (wanted - viewport.height()).abs() > 0.5 && self.wanted != Some(wanted) {
                 self.wanted = Some(wanted);
                 if let Some(resized) = self.resized {
@@ -1114,6 +1094,14 @@ impl Widget for ListPane {
         if picker {
             if !self.style.bare {
                 crate::chrome::floating(cx, bounds);
+            }
+        } else if self.style.frameless {
+            if state.contains(NodeFlags::FOCUS_VISIBLE) {
+                cx.stroke_rounded_rect(
+                    RoundedRect::from_rect(bounds.inset(-0.5), 0.),
+                    colors.focus_ring,
+                    1.,
+                );
             }
         } else {
             let frame = RoundedRect::from_rect(bounds, f64::from(theme.container.radius));
@@ -1464,8 +1452,8 @@ pub(crate) struct ListData<K: 'static> {
     pub(crate) mark: Option<Mark>,
     pub(crate) reorder: Option<Box<dyn PaneReorder>>,
     pub(crate) fold: Option<Box<dyn PaneFold>>,
-    /// The item at the top of the view.
-    top: Option<K>,
+    /// The items the view is held by, and those new rows are counted from.
+    held: [Vec<Option<K>>; 2],
 }
 
 impl<K: Clone + Eq + Hash + 'static> ListData<K> {
@@ -1502,7 +1490,7 @@ impl<K: Clone + Eq + Hash + 'static> ListData<K> {
             mark: None,
             reorder: None,
             fold: None,
-            top: None,
+            held: Default::default(),
         }
     }
 
@@ -1583,18 +1571,18 @@ impl<K: Clone + Eq + Hash + 'static> RowViews for ListData<K> {
         let key = key.get::<K>()?;
         self.engine.position(key)
     }
+
+    fn hold(&mut self, newest: bool, rows: &[usize]) {
+        let keys = rows.iter().map(|&row| self.engine.key(row));
+        self.held[usize::from(newest)] = keys.collect();
+    }
+
+    fn held(&self, newest: bool) -> Option<(usize, usize)> {
+        self.engine.held(&self.held[usize::from(newest)], newest)
+    }
 }
 
 impl<K: Clone + Eq + Hash + 'static> ListModel for ListData<K> {
-    fn hold(&mut self, row: usize) {
-        self.top = self.engine.key(row);
-    }
-
-    fn held(&self) -> Option<usize> {
-        let top = self.top.as_ref()?;
-        self.engine.position(top)
-    }
-
     fn sync(&mut self) -> Synced {
         let mut synced = Synced::default();
         let revision = self.engine.revision();
@@ -1801,6 +1789,9 @@ pub struct List<T: 'static, K: 'static> {
     handle: Option<ScrollHandle>,
     reorder: Option<list_reorder::Make<K>>,
     reorder_any_view: bool,
+    follow_end: bool,
+    max_rows: Option<usize>,
+    frameless: bool,
 }
 
 /// A keyed list over `source`: a `Vec` signal or memo, or a
@@ -1854,6 +1845,9 @@ pub fn list<T: 'static, K: Clone + Eq + Hash + 'static>(
         handle: None,
         reorder: None,
         reorder_any_view: false,
+        follow_end: false,
+        max_rows: None,
+        frameless: false,
     }
 }
 
@@ -2054,6 +2048,53 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
         self
     }
 
+    /// Stays at the end while new rows arrive, as a log does. It stops when the
+    /// user scrolls up, and starts again when they come back to the end or
+    /// [`scroll_to_bottom`](ScrollHandle::scroll_to_bottom) is called.
+    ///
+    /// ```
+    /// use sagui_core::reactive::signal;
+    /// use sagui_widgets::list;
+    /// let lines = signal(vec![(1u64, "started".to_owned())]);
+    /// let view = list(lines, |line| line.0)
+    ///     .label(|line| &line.1)
+    ///     .follow_end(true);
+    /// ```
+    pub fn follow_end(mut self, follow: bool) -> Self {
+        self.follow_end = follow;
+        self
+    }
+
+    /// As tall as its rows, up to `rows` of them, instead of a height of its
+    /// own. More rows scroll. A group header counts as a row, and an empty list
+    /// is tall enough for what it says. A height the list is given, or a lower
+    /// limit of its parent, still wins.
+    ///
+    /// ```
+    /// use sagui_core::reactive::signal;
+    /// use sagui_widgets::list;
+    /// let few = signal(vec![1u32, 2]);
+    /// let view = list(few, |n| *n).format_label(u32::to_string).max_rows(8);
+    /// ```
+    pub fn max_rows(mut self, rows: usize) -> Self {
+        self.max_rows = Some(rows);
+        self
+    }
+
+    /// Removes the border, background and rounded corners, for a list inside a
+    /// card. A focus ring still shows for the keyboard.
+    ///
+    /// ```
+    /// use sagui_core::reactive::signal;
+    /// use sagui_widgets::list;
+    /// let few = signal(vec![1u32, 2]);
+    /// let view = list(few, |n| *n).format_label(u32::to_string).frameless();
+    /// ```
+    pub fn frameless(mut self) -> Self {
+        self.frameless = true;
+        self
+    }
+
     /// Lets the app read and move the position, and
     /// [`scroll_to_key`](ScrollHandle::scroll_to_key).
     pub fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
@@ -2098,6 +2139,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
             picker: None,
             separators: self.separators,
             bare: false,
+            max_rows: self.max_rows,
+            frameless: self.frameless,
+            follow_end: self.follow_end,
         };
         let (modifiers, status, handle) = (self.modifiers, self.status, self.handle);
         let make = move |tree: &mut UiTree| -> Box<dyn ListModel> {
@@ -2185,6 +2229,7 @@ mod tests {
                 picker: Some(Picker::new(8)),
                 separators: false,
                 bare: false,
+                ..PaneStyle::default()
             };
             ListPane::insert(tree, Box::new(data), style, StatusViews::default(), None)
         });
@@ -2247,6 +2292,7 @@ mod tests {
                 picker: Some(Picker::new(8)),
                 separators: false,
                 bare: false,
+                ..PaneStyle::default()
             };
             ListPane::insert(tree, Box::new(data), style, StatusViews::default(), None)
         });

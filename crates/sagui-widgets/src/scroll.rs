@@ -9,6 +9,7 @@ use smallvec::smallvec;
 use std::any::Any;
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::OnceLock;
 
 /// Reads and moves the position of a scroll view. Create one with [`scroll_handle`].
 ///
@@ -40,6 +41,8 @@ pub struct ScrollHandle {
     request: RwSignal<Request>,
     /// Id of the last request some view carried out, so a new view does not repeat it.
     done: RwSignal<u64>,
+    at_end: RwSignal<bool>,
+    unseen: RwSignal<usize>,
 }
 
 /// Creates a [`ScrollHandle`] at the top left.
@@ -49,7 +52,58 @@ pub fn scroll_handle() -> ScrollHandle {
         max: signal(Point::ZERO),
         request: signal(Request::default()),
         done: signal(0),
+        at_end: signal(true),
+        unseen: signal(0),
     }
+}
+
+/// How many rows are below what the user has seen.
+type Count = fn(&mut dyn Arrivals, &mut bool, usize, usize, bool) -> usize;
+
+/// Set by [`ScrollHandle::unseen`], so that an application that never asks
+/// links none of the counting.
+static COUNT: OnceLock<Count> = OnceLock::new();
+
+/// The rows of a data widget, as far as counting new ones goes.
+pub(crate) trait Arrivals {
+    /// Remembers these rows, the newest first.
+    fn mark(&mut self, rows: &[usize]);
+    /// How many rows are at or before the newest remembered one that is still
+    /// there. `None` when none is.
+    fn through(&self) -> Option<usize>;
+}
+
+/// `seen` is the last row in sight.
+fn count(
+    rows: &mut dyn Arrivals,
+    marked: &mut bool,
+    len: usize,
+    seen: usize,
+    at_end: bool,
+) -> usize {
+    let known = if *marked { rows.through() } else { None };
+    // What was there when the view first showed rows is not new.
+    let through = if at_end || !*marked {
+        len
+    } else {
+        known.unwrap_or(0).max(seen + 1).min(len)
+    };
+    // Only when it advances: a filter that hides the newest rows seen must not
+    // make them new again.
+    if at_end || known.is_none_or(|known| through > known) {
+        let last = through - 1;
+        // Some way back, in case rows are removed: one of these survives.
+        let mut marks = vec![last];
+        let mut back = 1;
+        while back <= last {
+            marks.push(last - back);
+            back *= 2;
+        }
+        marks.push(0);
+        rows.mark(&marks);
+    }
+    *marked = true;
+    len - through
 }
 
 #[derive(Default)]
@@ -88,8 +142,40 @@ impl ScrollHandle {
         self.ask(Target::Top);
     }
 
+    /// Whether the view is at the end of its content: the bottom, or the right
+    /// end of a horizontal list. Tracked.
+    ///
+    /// ```
+    /// use sagui_widgets::{label, scroll_handle};
+    /// let log = scroll_handle();
+    /// let status = label(move || if log.at_end() { "Live" } else { "Paused" });
+    /// ```
+    pub fn at_end(self) -> bool {
+        self.at_end.get()
+    }
+
+    /// The number of rows of a list, table or virtual list that arrived below
+    /// what the user has seen: 0 at the end, and fewer as they scroll down.
+    /// Rows removed from the front at the same time do not disturb it. Tracked.
+    ///
+    /// Rows are told apart by their key, so a virtual list of a count without
+    /// `key` cannot see rows that were dropped from the front. In a sorted or
+    /// grouped table it counts the rows below the last one seen.
+    ///
+    /// ```
+    /// use sagui_widgets::{button, scroll_handle};
+    /// let log = scroll_handle();
+    /// let jump = button(move || format!("{} new messages", log.unseen()))
+    ///     .on_click(move || log.scroll_to_bottom());
+    /// ```
+    pub fn unseen(self) -> usize {
+        COUNT.get_or_init(|| count);
+        self.unseen.get()
+    }
+
     /// Scrolls to the current end, keeping the horizontal position. It does not stick
-    /// there when more content arrives later.
+    /// there when more content arrives later, unless the widget has `follow_end`,
+    /// which this makes follow again.
     pub fn scroll_to_bottom(self) {
         self.ask(Target::Bottom);
     }
@@ -181,6 +267,14 @@ pub(crate) struct ScrollLink {
     published: Option<(Point, Point)>,
     /// The waiting key was already reported as having the wrong type.
     warned: bool,
+    /// The end is along x.
+    sideways: bool,
+    /// The widget was asked to stay at the end.
+    follows: bool,
+    /// And the user has not left it.
+    following: bool,
+    /// Rows were remembered for [`Arrivals`].
+    marked: bool,
 }
 
 impl ScrollLink {
@@ -189,6 +283,60 @@ impl ScrollLink {
             handle,
             seen: handle.map_or(0, |h| h.done.get_untracked()),
             ..Self::default()
+        }
+    }
+
+    pub(crate) fn sideways(&mut self, sideways: bool) {
+        self.sideways = sideways;
+    }
+
+    /// Stays at the end while content arrives.
+    pub(crate) fn follow_end(&mut self) {
+        self.follows = true;
+        self.following = self.handle.is_none_or(|h| h.at_end.get_untracked());
+    }
+
+    /// Whether the widget should put itself at the end at this layout.
+    pub(crate) fn following(&self) -> bool {
+        self.follows && self.following
+    }
+
+    fn ends(&self, offset: Point, max: Point) -> bool {
+        if self.sideways {
+            offset.x >= max.x - 0.5
+        } else {
+            offset.y >= max.y - 0.5
+        }
+    }
+
+    /// The view was moved on purpose: it follows if that was to the end.
+    pub(crate) fn moved(&mut self, offset: Point, max: Point) {
+        self.following = self.ends(offset, max);
+    }
+
+    /// There are no rows: nothing is left to read or to count.
+    pub(crate) fn emptied(&mut self) {
+        self.following = true;
+        self.marked = false;
+        self.published = None;
+        if let Some(handle) = self.handle {
+            handle.at_end.set_if_changed(true);
+            handle.unseen.set_if_changed(0);
+        }
+    }
+
+    /// Counts new rows for [`ScrollHandle::unseen`]. Call after `publish`, with
+    /// the last row in sight.
+    pub(crate) fn arrivals(&mut self, rows: &mut dyn Arrivals, len: usize, seen: usize) {
+        let (Some(count), Some(handle), Some((offset, max))) =
+            (COUNT.get(), self.handle, self.published)
+        else {
+            return;
+        };
+        if len > 0 {
+            let at_end = self.ends(offset, max);
+            let unseen = count(rows, &mut self.marked, len, seen.min(len - 1), at_end);
+            handle.unseen.set_if_changed(unseen);
         }
     }
 
@@ -216,6 +364,7 @@ impl ScrollLink {
         let first = !std::mem::replace(&mut self.restored, true);
         if first && let Some(handle) = self.handle {
             *offset = handle.offset.get_untracked();
+            self.following = handle.at_end.get_untracked();
         }
         first
     }
@@ -249,6 +398,7 @@ impl ScrollLink {
             }))?,
         };
         self.finish();
+        self.moved(next, max);
         Some(next)
     }
 
@@ -262,12 +412,18 @@ impl ScrollLink {
     /// Tells the handle where the view is. Only writes when this view moved or resized, so
     /// an idle window stays idle and two views never answer each other.
     pub(crate) fn publish(&mut self, offset: Point, max: Point) {
+        // With everything in sight there is no place to lose.
+        let along = if self.sideways { max.x } else { max.y };
+        if along <= 0.5 {
+            self.following = true;
+        }
         let Some(handle) = self.handle else {
             return;
         };
         if self.published.replace((offset, max)) != Some((offset, max)) {
             handle.offset.set_if_changed(offset);
             handle.max.set_if_changed(max);
+            handle.at_end.set_if_changed(self.ends(offset, max));
         }
     }
 
@@ -275,6 +431,7 @@ impl ScrollLink {
         if self.pending.is_some() {
             self.finish();
         }
+        self.moved(offset, max);
         self.publish(offset, max);
     }
 }

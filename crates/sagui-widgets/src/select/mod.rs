@@ -480,6 +480,7 @@ fn build_pane<K: Clone + Eq + Hash + 'static>(
         picker: Some(picker),
         separators: false,
         bare: false,
+        ..PaneStyle::default()
     };
     let views = StatusViews {
         empty: rules.empty.clone(),

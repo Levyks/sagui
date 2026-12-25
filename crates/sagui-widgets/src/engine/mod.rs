@@ -502,6 +502,34 @@ impl<K: Clone + Eq + Hash + 'static> Keyed<K> {
         self.source.control().is_some()
     }
 
+    /// How many rows on screen are at or before the key's. With the source
+    /// order kept, a row the filter hides still says where it was.
+    pub fn rows_through(&self, key: &K) -> Option<usize> {
+        self.peek(|core| {
+            let slot = *core.keys.by_key.get(key)?;
+            let visible = &core.view.visible;
+            if core.items.borrow().plain() {
+                Some(visible.rows.partition_point(|&row| row <= slot))
+            } else {
+                Some(visible.row_of(slot as usize)? + 1)
+            }
+        })
+    }
+
+    /// For `RowViews::held`: the first of `keys` still here, and its row, or
+    /// with `newest` how many rows are at or before it.
+    pub fn held(&self, keys: &[Option<K>], newest: bool) -> Option<(usize, usize)> {
+        keys.iter().enumerate().find_map(|(nth, key)| {
+            let key = key.as_ref()?;
+            let at = if newest {
+                self.rows_through(key)
+            } else {
+                self.position(key)
+            };
+            Some((nth, at?))
+        })
+    }
+
     /// The signal behind a local source, to tell whether it was written since a
     /// request was made. `None` for a remote source.
     pub fn source_id(&self) -> Option<SignalId> {

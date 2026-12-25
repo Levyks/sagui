@@ -5,6 +5,7 @@
 //! `keyboard` and `semantics` its faces, and the rest are behaviours a table
 //! only links when it asks for them.
 
+mod arrivals;
 mod body;
 mod column;
 mod configure;
@@ -82,6 +83,7 @@ pub struct Table<T: 'static, K: 'static> {
     copy: Option<fn(bool) -> Box<dyn Plugin>>,
     reorder: Option<reorder::Make<K>>,
     reorder_any_view: bool,
+    follow_end: bool,
     copy_headers: bool,
     scroll: Option<ScrollHandle>,
     slots: Slots,
@@ -160,6 +162,7 @@ pub fn table<T: 'static, K: Clone + Eq + Hash + 'static>(
         copy: None,
         reorder: None,
         reorder_any_view: false,
+        follow_end: false,
         copy_headers: false,
         scroll: None,
         slots: Slots::default(),
@@ -464,6 +467,23 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
         self.copyable()
     }
 
+    /// Stays at the end while new rows arrive, as a log does. It stops when the
+    /// user scrolls up, and starts again when they come back to the end or
+    /// [`scroll_to_bottom`](ScrollHandle::scroll_to_bottom) is called.
+    ///
+    /// ```
+    /// use sagui_core::reactive::signal;
+    /// use sagui_widgets::{Column, table};
+    /// let lines = signal(vec![(1u64, "started".to_owned())]);
+    /// let view = table(lines, |line| line.0)
+    ///     .columns([Column::text("Message", |line: &(u64, String)| &line.1)])
+    ///     .follow_end(true);
+    /// ```
+    pub fn follow_end(mut self, follow: bool) -> Self {
+        self.follow_end = follow;
+        self
+    }
+
     /// Lets the application read and move the position, and scroll to a key.
     pub fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
         self.scroll = Some(handle);
@@ -522,6 +542,7 @@ struct Parts {
     menu: Option<fn() -> Box<dyn Plugin>>,
     configurable: Option<fn(usize) -> Box<dyn Plugin>>,
     scroll: Option<ScrollHandle>,
+    follow_end: bool,
     cell_navigation: bool,
     row_lines: bool,
     row_height: Option<f64>,
@@ -625,6 +646,9 @@ fn assemble(
         cell_padding: parts.cell_padding,
         tone: parts.tone,
     };
+    if parts.follow_end {
+        core.link.follow_end();
+    }
     core.saved = sagui_core::reactive::untracked(|| state.saved.with(|s| s.0.clone()));
     grid::apply_sort(&mut core, &mut *model);
     start();
@@ -634,6 +658,9 @@ fn assemble(
     plugins.extend(parts.search);
     if let Some(editing) = parts.editing {
         plugins.push(editing());
+    }
+    if parts.scroll.is_some() {
+        plugins.push(Box::<arrivals::Newest>::default());
     }
     if let Some(copy) = parts.copy {
         plugins.push(copy(parts.copy_headers));
@@ -735,6 +762,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
                 menu: menu_plugin,
                 configurable: self.configurable,
                 scroll: self.scroll,
+                follow_end: self.follow_end,
                 cell_navigation: self.cell_navigation,
                 row_lines: self.row_lines,
                 row_height: self.row_height,

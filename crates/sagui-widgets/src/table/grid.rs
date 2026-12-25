@@ -384,6 +384,9 @@ impl Core {
             .min(top)
             .max(top + height.min(visible) - visible);
         self.scroll = self.clamp(self.scroll);
+        // Following stops if that left the end.
+        let max = self.max_offset();
+        self.link.moved(self.scroll, max);
     }
 
     pub fn ensure_column(&mut self, column: usize) {
@@ -656,8 +659,8 @@ pub(crate) struct Inner {
     pub headings: Vec<Fitted>,
     pub frame: Vec<Shown>,
     text_probe: Size,
-    /// The first line on screen and how far into it the view starts.
-    anchor: Option<(u64, f64)>,
+    /// Rows the view is held by, with where each started.
+    anchor: Vec<(u64, f64)>,
     reanchor: bool,
     pub slots: Slots,
     /// Set by a search, to mark what it found.
@@ -688,7 +691,7 @@ impl Inner {
             headings: Vec::new(),
             frame: Vec::new(),
             text_probe: Size::ZERO,
-            anchor: None,
+            anchor: Vec::new(),
             reanchor: false,
             slots,
             highlight: None,
@@ -712,7 +715,7 @@ impl Inner {
             apply_sort(core, &mut *self.model);
             core.scroll.y = 0.;
             core.hover = Hover::None;
-            self.anchor = None;
+            self.anchor.clear();
             self.retained.clear();
         }
         core.arrange_order();
@@ -816,8 +819,6 @@ impl Inner {
         }
         self.core.scroll = next;
         self.core.hover = Hover::None;
-        self.anchor = None;
-        self.reanchor = false;
         self.retained.clear();
         let max = self.core.max_offset();
         self.core.link.user_scrolled(next, max);
@@ -859,26 +860,51 @@ impl Inner {
         core.lines.grow(extra.into_iter().collect());
     }
 
-    /// Keeps the first row on screen where it is when rows above it changed.
+    /// Keeps the first row on screen where it is when rows above it changed,
+    /// or the next one that is left.
     fn keep_position(&mut self) {
         if !std::mem::take(&mut self.reanchor) || self.core.scroll.y <= 0. {
             return;
         }
-        let Some((token, offset)) = self.anchor else {
-            return;
-        };
-        if let Some(line) = self.row_token_line(token) {
-            self.core.scroll.y = self.core.lines.top(line) + offset;
+        let found = self.anchor.iter().find_map(|&(token, start)| {
+            let top = self.core.lines.top(self.row_token_line(token)?);
+            Some((token, start, top))
+        });
+        if let Some((token, start, top)) = found {
+            self.core.scroll.y += top - start;
+            // A second round only adds what changed since.
+            self.anchor = vec![(token, top)];
         }
     }
 
     fn save_position(&mut self) {
-        self.anchor = self.frame.iter().find_map(|shown| {
-            Some((
-                shown.token?,
-                self.core.scroll.y - self.core.lines.top(shown.line),
-            ))
-        });
+        let lines = &self.core.lines;
+        let start = lines.at(self.core.scroll.y);
+        self.anchor = self
+            .frame
+            .iter()
+            .filter(|shown| shown.line >= start)
+            .filter_map(|shown| Some((shown.token?, lines.top(shown.line))))
+            .collect();
+        // Some far below, should all of those be removed.
+        let mut ahead = self.frame.len().max(1);
+        let count = self.core.line_count();
+        let mut far = Vec::new();
+        while start + ahead < count {
+            far.push(start + ahead);
+            ahead *= 2;
+        }
+        // And the last one, which outlives anything dropped from the front.
+        if count > start + self.frame.len() {
+            far.push(count - 1);
+        }
+        for line in far {
+            if let Line::Row(row) = self.core.line(line)
+                && let Some(token) = self.model.token(row)
+            {
+                self.anchor.push((token, self.core.lines.top(line)));
+            }
+        }
     }
 
     fn areas(&mut self, bounds: Rect, slot_height: f64) {
@@ -1338,6 +1364,9 @@ impl Inner {
             if round == 0 && !restored {
                 self.scroll_to_request(cx);
             }
+            if self.core.link.following() {
+                self.core.scroll.y = self.core.max_offset().y;
+            }
             self.reanchor = reanchor;
             let mut changed = self.realize(cx);
             self.reanchor = false;
@@ -1384,7 +1413,7 @@ impl Inner {
         self.core.link = link;
         if let Some(next) = next {
             self.core.scroll = self.core.clamp(next);
-            self.anchor = None;
+            self.anchor.clear();
             self.retained.clear();
         }
     }

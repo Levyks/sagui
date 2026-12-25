@@ -402,6 +402,52 @@ fn photos(names: Signal<Vec<(u64, String)>>) -> impl View {
 
 A view that scrolls out of sight is dropped, and its state goes with it: focus, a half typed draft, an open section. Keep what must last in your model, by key. Without `.key`, views are told apart by position, so set it when items are inserted or removed. `.item_size` fixes the length of every item, which is cheaper than measuring, and `.horizontal()` lays them side by side.
 
+## Live data
+
+For rows that keep arriving, such as a log or a message stream. `list`, `table` and `virtual_list` work the same way.
+
+**What is on screen stays.** Rows inserted above, or removed from the front, do not move what is being read. If the first row in sight is removed, the next one that is left stays where it was. A view at the very top stays at the top, so a feed with the newest rows first shows what came in. This needs keys: a `virtual_list` of a `Vec` signal or a count without `.key` tells rows apart by position and cannot hold them.
+
+**Following the end.** `.follow_end(true)` starts at the end and stays there while rows arrive. Scrolling up, by wheel, finger, keyboard or scroll bar, stops it. Coming back to the end, or `scroll_to_bottom()`, starts it again. It also starts again when everything fits in the view.
+
+**What is new.** A `ScrollHandle` tells whether the view is at its end with `at_end()`, and with `unseen()` how many rows arrived below what the user has seen.
+
+```rust
+use sagui::prelude::*;
+
+fn log(lines: RwSignal<Vec<(u64, String)>>) -> impl View {
+    let at = scroll_handle();
+    col![
+        list(lines, |line| line.0)
+            .label(|line| &line.1)
+            .follow_end(true)
+            .scroll_handle(at)
+            .flex(1),
+        button(move || format!("{} new messages", at.unseen()))
+            .on_click(move || at.scroll_to_bottom())
+            .visible(move || at.unseen() > 0),
+    ]
+}
+```
+
+To keep the last 10,000 lines, push and drain in the same update:
+
+```rust
+use sagui::prelude::*;
+
+fn add(lines: RwSignal<Vec<(u64, String)>>, more: Vec<(u64, String)>) {
+    lines.update(|lines| {
+        lines.extend(more);
+        let extra = lines.len().saturating_sub(10_000);
+        lines.drain(..extra);
+    });
+}
+```
+
+`unseen()` counts in the order of the source, so it means little in a sorted or grouped table.
+
+**A short list on a page.** `.max_rows(n)` makes a list as tall as its rows, up to `n` of them, and `.frameless()` removes its border, background and corners, as on a table. A group header counts as a row.
+
 ## Text, empty lists and cell helpers
 
 Plain cells and headers that do not fit their column end in an ellipsis. Sorting, accessible names and `by_text` in tests keep the whole string, while `drawn_texts()` reports the shortened one that was painted. Custom cell content starts where plain text starts and is centred vertically in the row. A list or dropdown with nothing to show says "No items", in the current language. A custom locale can change it with `Message::NoItems`.
