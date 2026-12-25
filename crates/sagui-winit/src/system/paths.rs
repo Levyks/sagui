@@ -17,6 +17,7 @@ pub(super) fn absolute(path: &Path) -> Result<PathBuf, SystemError> {
 
 /// Whether looking at `path` may wait for another computer, which the UI thread
 /// must not.
+#[cfg(any(windows, test))]
 pub(super) fn on_network(path: &Path) -> bool {
     cfg!(windows) && path.to_string_lossy().starts_with(r"\\")
 }

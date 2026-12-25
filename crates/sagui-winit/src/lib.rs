@@ -290,6 +290,8 @@ impl PlatformHost for WinitPlatformHost {
         if let Some(id) = &config.app_id {
             identity::name_process(id, config.icon_rgba.as_ref());
         }
+        #[cfg(x11)]
+        identity::keep_title(&config.title);
         let backend_chain = match self.backend {
             // Explicit selection is strict: exactly this backend, no fallback.
             Some(backend) => chosen_chain(backend, std::env::var("WGPU_BACKEND").ok().as_deref()),

@@ -31,17 +31,20 @@ enum Input {
 /// The thread that talks to the notification server, once one was needed.
 static WORKER: OnceLock<Sender<Input>> = OnceLock::new();
 
-fn worker(
-    window: &Window,
-    dispatcher: &UiDispatcher,
-) -> Result<&'static Sender<Input>, SystemError> {
+fn worker(dispatcher: &UiDispatcher) -> Result<&'static Sender<Input>, SystemError> {
     if let Some(sender) = WORKER.get() {
         return Ok(sender);
     }
     let mut bus = connect().ok_or(SystemError::Unsupported)?;
     let (sender, inputs) = channel();
     let heard = sender.clone();
-    let (name, dispatcher) = (window.title.clone(), dispatcher.clone());
+    let title = crate::identity::title();
+    let name = if title.is_empty() {
+        crate::identity::app_id().unwrap_or_default()
+    } else {
+        title
+    };
+    let (name, dispatcher) = (name.to_owned(), dispatcher.clone());
     std::thread::Builder::new()
         .name("sagui-notify".into())
         .spawn(move || {
@@ -261,11 +264,11 @@ pub(super) fn state() -> PermissionState {
 }
 
 pub(super) fn notify(
-    window: &Window,
+    _: &Window,
     dispatcher: &UiDispatcher,
     notification: Notification,
 ) -> Result<(), SystemError> {
-    worker(window, dispatcher)?
+    worker(dispatcher)?
         .send(Input::Notify(notification))
         .map_err(|_| SystemError::Unsupported)
 }

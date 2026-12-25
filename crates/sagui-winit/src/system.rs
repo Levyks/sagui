@@ -63,6 +63,7 @@ struct Notices {
 /// What a service needs of the focused window.
 #[cfg(any(windows, x11))]
 struct Window {
+    #[cfg(windows)]
     title: String,
     #[cfg(windows)]
     hwnd: Option<isize>,
@@ -99,8 +100,10 @@ pub(crate) fn parent() -> Option<Arc<WinitWindow>> {
 
 #[cfg(any(windows, x11))]
 fn window() -> Window {
+    #[cfg(windows)]
     let window = parent_window();
     Window {
+        #[cfg(windows)]
         title: window
             .as_ref()
             .map(|window| window.title())
