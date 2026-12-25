@@ -8,7 +8,7 @@ mod semantics;
 #[cfg(all(test, feature = "a11y"))]
 mod tests;
 
-use crate::badge::{BadgeTone, tone_colors};
+use crate::badge::BadgeTone;
 use geometry::{NavLook, Spot};
 use parts::{Backdrop, Section, Shade, Tip};
 
@@ -43,7 +43,7 @@ type NavBuilder = dyn Fn(&mut UiTree) -> NodeId;
 /// Builds the header or the footer, which is told whether the pane is folded.
 type PartBuilder = Box<dyn FnOnce(&mut UiTree, Memo<bool>) -> NodeId>;
 /// The fill and the ink of a badge with a tone.
-type ToneColors = fn(&Theme, BadgeTone) -> (Color, Color);
+type ToneColors = fn(BadgeTone, &Theme) -> (Color, Color);
 
 /// A keyed destination page in a `NavigationView`.
 pub struct NavItem {
@@ -138,7 +138,7 @@ impl NavItem {
     /// nav_item("Queue", label("...")).badge("12 late").badge_tone(BadgeTone::Warning);
     /// ```
     pub fn badge_tone(mut self, tone: impl IntoReactive<BadgeTone>) -> Self {
-        self.tone = Some((tone.into_reactive(), tone_colors));
+        self.tone = Some((tone.into_reactive(), BadgeTone::colors));
         self
     }
 

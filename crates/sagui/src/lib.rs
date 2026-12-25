@@ -608,7 +608,6 @@ pub mod prelude {
     pub use sagui_widgets::{CheckBehavior, CheckSet, CheckState, Tree, TreeLoad, TreeRow, tree};
     pub use sagui_widgets::{Choice, OptionState, Select, select, select_of};
     pub use sagui_widgets::{CodeBox, CodeMark, IntoCode, MarkTone, code_box, syntax};
-    pub use sagui_widgets::{CodeBox, IntoCode, code_box, syntax};
     pub use sagui_widgets::{Detail, Details, detail, detail_view, details};
     pub use sagui_widgets::{Dialog, bottom_sheet, dialog};
     pub use sagui_widgets::{DialogButtons, dialog_buttons};

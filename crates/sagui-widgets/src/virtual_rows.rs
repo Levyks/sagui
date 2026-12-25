@@ -687,6 +687,7 @@ impl VirtualRows {
         if self.count > 0 {
             self.link
                 .publish(self.point(self.scroll), self.point(self.snapped(f64::MAX)));
+            self.link.publish_viewport(self.viewport.size());
             let seen = self.last_seen();
             self.link.arrivals(&mut Newest(views), self.count, seen);
             self.save_position(views);

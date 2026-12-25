@@ -135,12 +135,14 @@ impl UiTree {
                     if let Some(widget) = &node.widget {
                         let mut pcx = PaintCx::with_theme(&mut node.cached_paint, dpi_scale, theme)
                             .with_diagnostics(diagnostics)
-                            .with_clock(now, motion);
+                            .with_clock(now, motion)
+                            .with_measurer(&*self.text_measurer);
                         widget.paint(&mut pcx, node.bounds, node.flags);
                         let mut ocx =
                             PaintCx::with_theme(&mut node.cached_overlay, dpi_scale, theme)
                                 .with_diagnostics(diagnostics)
-                                .with_clock(now, motion);
+                                .with_clock(now, motion)
+                                .with_measurer(&*self.text_measurer);
                         widget.paint_overlay(&mut ocx, node.bounds, node.flags);
                         moving = pcx.is_moving() || ocx.is_moving();
                         node.move_children = pcx.moves_children();

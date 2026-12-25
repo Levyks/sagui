@@ -6,14 +6,12 @@
 use crate::strings::{Strings, strings};
 use sagui::core::id::SignalId;
 use sagui::core::reactive::{self, FxHashSet, ReactiveProp};
-use sagui::core::timer::{Debounced, debounce};
 use sagui::localization::Localization;
 use sagui::widget_prelude::*;
 use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::Duration;
 
 /// Selected bytes: from the one the selection started at to the one it ends at,
 /// both included, in either order.
@@ -180,9 +178,6 @@ impl View for HexView {
             // The language, for the words of the menu.
             let words = signal(0usize);
             let shared = Rc::new(RefCell::new(Shared::default()));
-            let timer = Rc::new(RefCell::new(None));
-            let repeat = autoscroll(&shared, &timer, scroll, selection);
-            *timer.borrow_mut() = Some(repeat);
             let content = Content {
                 source: self.bytes,
                 highlight_source: self.highlights,
@@ -192,7 +187,6 @@ impl View for HexView {
                 scroll,
                 bytes_per_row: self.bytes_per_row,
                 shared: shared.clone(),
-                timer,
                 words,
                 strings: strings("en"),
                 grid: Grid::default(),
@@ -257,22 +251,10 @@ impl View for Menu {
     }
 }
 
-/// What the widget, its menu and its timer all read.
+/// What the widget and its menu both read.
 #[derive(Default)]
 struct Shared {
     bytes: Rc<[u8]>,
-    /// The drag, if one is under way past the top or bottom edge: how far, and
-    /// the column of the row it selects in.
-    beyond: Option<Beyond>,
-}
-
-#[derive(Clone, Copy)]
-struct Beyond {
-    /// Rows to move each time, negative upwards.
-    rows: isize,
-    in_row: usize,
-    bytes_per_row: usize,
-    row_height: f64,
 }
 
 impl Shared {
@@ -286,37 +268,6 @@ impl Shared {
             _ => format_hex(bytes),
         })
     }
-}
-
-/// Moves the selection while a drag rests outside the view.
-fn autoscroll(
-    shared: &Rc<RefCell<Shared>>,
-    timer: &Rc<RefCell<Option<Debounced>>>,
-    scroll: ScrollHandle,
-    selection: RwSignal<Option<HexSelection>>,
-) -> Debounced {
-    let shared = shared.clone();
-    let again = Rc::downgrade(timer);
-    debounce(Duration::from_millis(40), move || {
-        let shared = shared.borrow();
-        let (Some(beyond), Some(current)) = (shared.beyond, selection.get_untracked()) else {
-            return;
-        };
-        let last = shared.bytes.len().saturating_sub(1);
-        let row = (current.caret / beyond.bytes_per_row) as isize + beyond.rows;
-        let row = row.clamp(0, (last / beyond.bytes_per_row) as isize) as usize;
-        let caret = (row * beyond.bytes_per_row + beyond.in_row).min(last);
-        let offset = scroll.offset().y + beyond.rows as f64 * beyond.row_height;
-        scroll.set(Point::new(0., offset.max(0.)));
-        if caret != current.caret {
-            selection.set(Some(HexSelection::new(current.anchor, caret)));
-            if let Some(timer) = again.upgrade()
-                && let Some(timer) = timer.borrow().as_ref()
-            {
-                timer.call();
-            }
-        }
-    })
 }
 
 /// Where things are, in DIPs from the top left of the content.
@@ -394,18 +345,6 @@ impl Grid {
     }
 }
 
-/// Fill and ink of a tone, as badges have them.
-fn tone_colors(theme: &Theme, tone: BadgeTone) -> (Color, Color) {
-    let c = theme.colors;
-    match tone {
-        BadgeTone::Accent => (c.pill, c.on_pill),
-        BadgeTone::Success => (c.success_soft, c.success),
-        BadgeTone::Warning => (c.warning_soft, c.warning),
-        BadgeTone::Danger => (c.danger_soft, c.danger),
-        _ => (c.muted.with_alpha(36), c.text),
-    }
-}
-
 struct Content {
     source: ReactiveProp<Vec<u8>>,
     highlight_source: ReactiveProp<Vec<HexHighlight>>,
@@ -415,7 +354,6 @@ struct Content {
     scroll: ScrollHandle,
     bytes_per_row: Option<usize>,
     shared: Rc<RefCell<Shared>>,
-    timer: Rc<RefCell<Option<Debounced>>>,
     words: RwSignal<usize>,
     strings: &'static Strings,
     grid: Grid,
@@ -445,16 +383,15 @@ impl Content {
         (range.start < end).then_some(range.start..end)
     }
 
-    /// The height of the viewport, and the offset in it. The scroll view has no
-    /// way to ask for them; what it can scroll by gives the first.
-    fn view(&self, content_height: f64) -> (f64, f64) {
-        let height = content_height - self.scroll.max_offset().y;
+    /// The offset and the height of the part in sight.
+    fn view(&self) -> (f64, f64) {
+        let height = self.scroll.viewport().height;
         (self.scroll.offset().y, height.max(self.grid.row))
     }
 
     /// The rows in sight, for content `height` tall.
-    fn visible_rows(&self, height: f64) -> Range<usize> {
-        let (offset, view) = self.view(height);
+    fn visible_rows(&self) -> Range<usize> {
+        let (offset, view) = self.view();
         let first = (offset / self.grid.row).floor().max(0.) as usize;
         let end = ((offset + view) / self.grid.row).ceil() as usize;
         first.min(self.rows())..end.min(self.rows())
@@ -466,7 +403,7 @@ impl Content {
 
     /// Scrolls as little as needed to show the caret.
     fn show(&self, caret: usize) {
-        let (offset, view) = self.view(self.content_height());
+        let (offset, view) = self.view();
         let top = (caret / self.grid.bytes_per_row) as f64 * self.grid.row;
         let next = offset.min(top).max(top + self.grid.row - view);
         if next != offset {
@@ -512,38 +449,20 @@ impl Content {
         }
     }
 
+    /// Extends the selection to where a drag is, or to the nearest row in
+    /// sight. The scroll view does the scrolling.
     fn drag_to(&mut self, cx: &mut Cx<'_>, bounds: Rect, pos: Point) {
-        let (offset, view) = self.view(bounds.height());
+        let (offset, view) = self.view();
         let top = bounds.y0 + offset;
-        let beyond = if pos.y < top {
-            Some(((pos.y - top) / self.grid.row).floor())
-        } else if pos.y > top + view {
-            Some(((pos.y - top - view) / self.grid.row).ceil())
-        } else {
-            None
-        };
-        // Outside, the timer moves the selection, at a pace of its own.
         let inside = Point::new(pos.x, pos.y.clamp(top, top + view - 0.5));
-        let (in_row, _) = self.grid.across(pos.x - bounds.x0, Some(self.column));
-        let was = self.shared.borrow().beyond.is_some();
-        self.shared.borrow_mut().beyond = beyond.map(|rows| Beyond {
-            rows: (rows as isize).clamp(-8, 8),
-            in_row,
-            bytes_per_row: self.grid.bytes_per_row,
-            row_height: self.grid.row,
-        });
-        if beyond.is_none() {
-            let (at, _) = self.byte_at(bounds, inside, Some(self.column));
-            self.select(cx, at, true);
-        } else if !was && let Some(timer) = self.timer.borrow().as_ref() {
-            timer.call();
-        }
-    }
-
-    fn end_drag(&mut self) {
-        self.shared.borrow_mut().beyond = None;
-        if let Some(timer) = self.timer.borrow().as_ref() {
-            timer.cancel();
+        let (at, _) = self.byte_at(bounds, inside, Some(self.column));
+        if let Some(current) = self.selection.get_untracked()
+            && current.caret != at
+        {
+            let next = HexSelection::new(current.anchor, at);
+            self.selection.set(Some(next));
+            self.seen = Some(next);
+            cx.request_paint();
         }
     }
 
@@ -679,7 +598,7 @@ impl Widget for Content {
         } else {
             colors.selection_inactive
         };
-        for row in self.visible_rows(bounds.height()) {
+        for row in self.visible_rows() {
             let start = row * grid.bytes_per_row;
             let end = (start + grid.bytes_per_row).min(shared.bytes.len());
             let y = bounds.y0 + row as f64 * grid.row;
@@ -696,7 +615,7 @@ impl Widget for Content {
                 }
             };
             for highlight in self.highlights() {
-                mark(&highlight.range, tone_colors(theme, highlight.tone).0);
+                mark(&highlight.range, highlight.tone.colors(theme).0);
             }
             if let Some(selected) = &selected {
                 mark(selected, fill);
@@ -719,7 +638,11 @@ impl Widget for Content {
                 self.highlights()
                     .iter()
                     .rfind(|h| h.range.contains(&at))
-                    .map_or(colors.text, |h| tone_colors(theme, h.tone).1)
+                    .map_or(colors.text, |h| match h.tone {
+                        // Grey ink would read as disabled among the bytes.
+                        BadgeTone::Neutral => colors.text,
+                        tone => tone.colors(theme).1,
+                    })
             };
             let mut from = start;
             while from < end {
@@ -779,7 +702,7 @@ impl Widget for Content {
             } => {
                 let (at, column) = self.byte_at(bounds, pos, None);
                 self.column = column;
-                cx.keep_pointer();
+                cx.autoscroll_while_held();
                 self.select(cx, at, modifiers.contains(Modifiers::SHIFT));
                 cx.request_paint();
                 Propagation::Stop
@@ -801,8 +724,9 @@ impl Widget for Content {
                 self.drag_to(cx, bounds, pos);
                 Propagation::Stop
             }
-            Event::PointerUp { .. } | Event::PointerCancel | Event::FocusLost => {
-                self.end_drag();
+            // Passed on, for the scroll view to move near its edges.
+            Event::DragScroll { pos, .. } if state.contains(NodeFlags::PRESSED) => {
+                self.drag_to(cx, bounds, pos);
                 Propagation::Continue
             }
             Event::KeyDown { key, modifiers } => {
@@ -815,10 +739,7 @@ impl Widget for Content {
                 let width = self.grid.bytes_per_row;
                 let current = self.selection.get_untracked();
                 let at = current.map(|s| s.caret.min(last));
-                let page = (self.view(bounds.height()).1 / self.grid.row)
-                    .floor()
-                    .max(1.) as usize
-                    * width;
+                let page = (self.view().1 / self.grid.row).floor().max(1.) as usize * width;
                 let from = at.unwrap_or(0);
                 let next = match key {
                     Key::Char('c' | 'C') if command => {
@@ -900,7 +821,7 @@ impl Widget for Content {
     fn semantic_children(&self, bounds: Rect) -> Vec<sagui::core::tree::SemanticChild> {
         use sagui::core::accesskit::{Node, Role};
         let selected = self.selected();
-        self.visible_rows(bounds.height())
+        self.visible_rows()
             .map(|row| {
                 let mut node = Node::new(Role::ListBoxOption);
                 node.set_label(self.row_text(row));
