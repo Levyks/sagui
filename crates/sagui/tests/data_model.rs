@@ -68,6 +68,7 @@ impl Model {
     fn keep(&mut self, present: &[u32]) {
         self.picked.retain(|k| present.contains(k));
         self.cursor = self.cursor.filter(|k| present.contains(k));
+        self.anchor = self.anchor.filter(|k| present.contains(k));
     }
 }
 
@@ -524,9 +525,6 @@ fn tree_run(seed: u64) {
                     .flat_map(|r| std::iter::once(r.0).chain(r.2.iter().map(|c| c.0)))
                     .collect();
                 model.keep(&present);
-                // A tree forgets a removed anchor, and the next Shift+click
-                // leaves one.
-                model.anchor = model.anchor.filter(|k| present.contains(k));
                 ticked.retain(|k| present.contains(k));
                 model.cursor = None;
             }
