@@ -433,3 +433,56 @@ fn who_only_looks_does_not_scroll() {
     let said = app.ask(None, shot("Row 39")).unwrap_err();
     assert!(said.contains("not all in view"), "{said}");
 }
+
+fn said(reply: Result<Reply, String>) -> String {
+    match reply {
+        Ok(Reply::Changes { changes }) => changes.join("\n"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn what_is_behind_a_dialog_is_not_gone() {
+    let (open, count) = (signal(false), signal(0));
+    let mut app = App::new(vec![page(1, move || {
+        col![
+            button("Ask").on_click(move || open.set(true)),
+            text(move || format!("{} done", count.get())),
+            dialog(open, move || {
+                button("Yes").on_click(move || {
+                    count.update(|n| *n += 1);
+                    open.set(false);
+                })
+            }),
+        ]
+    })]);
+    let opened = said(app.click(None, "Ask"));
+    assert!(opened.contains("new: button \"Yes\""), "{opened}");
+    assert!(!opened.contains("gone"), "{opened}");
+    assert!(opened.contains("behind this"), "{opened}");
+    // What happened behind it is told, and the page is not new.
+    let closed = said(app.click(None, "Yes"));
+    assert!(closed.contains("1 done"), "{closed}");
+    assert!(!closed.contains("new: button \"Ask\""), "{closed}");
+    assert!(!closed.contains("behind this"), "{closed}");
+}
+
+#[test]
+fn the_row_that_the_arrows_highlight_is_told() {
+    let picked = signal(None::<&str>);
+    let mut app = App::new(vec![page(1, move || {
+        select(signal(vec!["Brazil", "Portugal", "Spain"]), |s| *s)
+            .selected(picked)
+            .accessible_label("Country")
+    })]);
+    app.click(None, "select Country").unwrap();
+    let press = |keys: &str| Op::Act {
+        target: None,
+        action: Action::Press { keys: keys.into() },
+    };
+    let moved = said(app.ask(None, press("Down")));
+    assert!(moved.contains(": highlighted"), "{moved}");
+    assert!(moved.contains("no longer highlighted"), "{moved}");
+    let closed = said(app.ask(None, press("Escape")));
+    assert!(closed.contains("closed"), "{closed}");
+}

@@ -24,12 +24,40 @@ pub fn is_odd(c: char) -> bool {
 
 fn is_hidden(c: char) -> bool {
     matches!(c,
-        '\u{200b}'..='\u{200f}'
+        '\u{ad}'
+        | '\u{34f}'
+        | '\u{61c}'
+        | '\u{115f}'
+        | '\u{1160}'
+        | '\u{180e}'
+        | '\u{200b}'..='\u{200f}'
         | '\u{202a}'..='\u{202e}'
         | '\u{2060}'..='\u{2069}'
+        | '\u{3164}'
         | '\u{feff}'
-        | '\u{e0000}'..='\u{e007f}')
+        | '\u{ffa0}'
+        | '\u{fff9}'..='\u{fffb}'
+        | '\u{e0000}'..='\u{e007f}'
+        | '\u{e0100}'..='\u{e01ef}')
 }
+
+/// Letters of Arabic, Persian and the scripts of India, which are written differently
+/// with a joiner or a non-joiner between them.
+fn is_joining(c: char) -> bool {
+    matches!(c,
+        '\u{620}'..='\u{6ff}'
+        | '\u{750}'..='\u{77f}'
+        | '\u{8a0}'..='\u{dff}'
+        | '\u{fb50}'..='\u{fdff}'
+        | '\u{fe70}'..='\u{fefc}')
+}
+
+/// The flags of England, Scotland and Wales: a black flag, then letters nobody sees.
+const FLAGS: [&str; 3] = [
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073}\u{e007f}",
+];
 
 fn is_emoji(c: char) -> bool {
     matches!(c, '\u{fe0f}' | '\u{2190}'..='\u{2bff}' | '\u{1f000}'..='\u{1faff}')
@@ -42,12 +70,22 @@ pub fn clean(text: &mut String, most: usize) {
     }
     let mut out = String::new();
     let mut before = None;
-    let mut chars = text.chars().peekable();
+    let mut chars = text.chars();
     let mut count = 0;
-    while let Some(c) = chars.next() {
-        let joins = c == '\u{200d}'
-            && before.is_some_and(is_emoji)
-            && chars.peek().is_some_and(|next| is_emoji(*next));
+    loop {
+        let flag = FLAGS.iter().find(|f| chars.as_str().starts_with(**f));
+        if let Some(flag) = flag.filter(|_| count < most) {
+            out.push_str(flag);
+            chars = chars.as_str()[flag.len()..].chars();
+            before = None;
+            count += 1;
+            continue;
+        }
+        let Some(c) = chars.next() else { break };
+        let next = chars.clone().next();
+        let between = |kind: fn(char) -> bool| before.is_some_and(kind) && next.is_some_and(kind);
+        let joins = c == '\u{200d}' && between(is_emoji)
+            || matches!(c, '\u{200c}' | '\u{200d}') && between(is_joining);
         if is_hidden(c) && !joins {
             continue;
         }
@@ -211,6 +249,24 @@ mod tests {
         // An emoji of several parts stays whole.
         assert_eq!(items[2].name, "\u{1f469}\u{200d}\u{1f680}");
         assert_eq!(items[3].name, "Delete!");
+        let cleaned = |text: &str| {
+            let mut text = text.to_owned();
+            clean(&mut text, 100);
+            text
+        };
+        for c in "\u{61c}\u{e0100}\u{e01ef}\u{ad}\u{34f}\u{115f}\u{1160}\u{3164}\u{ffa0}\u{180e}\u{fff9}\u{fffb}\u{200c}".chars() {
+            assert_eq!(cleaned(&format!("De{c}lete")), "Delete", "{c:?}");
+        }
+        // What belongs to a word or a flag stays.
+        let persian = "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}";
+        assert_eq!(cleaned(persian), persian);
+        assert_eq!(cleaned(&format!("{persian}\u{200c}")), persian);
+        for flag in FLAGS {
+            assert_eq!(cleaned(&format!("a {flag} b")), format!("a {flag} b"));
+        }
+        // Not the same letters behind anything else, nor other letters behind the flag.
+        assert_eq!(cleaned(&FLAGS[0].replace('\u{1f3f4}', "a")), "a");
+        assert_eq!(cleaned("\u{1f3f4}\u{e0068}\u{e0069}\u{e007f}"), "\u{1f3f4}");
         // An id is whole or not there.
         let with = |id: &str| Item {
             id: id.into(),

@@ -89,7 +89,9 @@ pub fn handle(pick: &Pick, may: May, message: &Value) -> Option<Value> {
                     look: may == May::Look,
                     ..pick.clone()
                 };
+                // The words of the command line mean nothing here.
                 call(&pick, name, arguments)
+                    .map_err(|e| e.replace("--app or --pid", "`app`, a name or a pid"))
             };
             match result {
                 Ok(content) => json!({"content": content}),
@@ -361,7 +363,20 @@ fn call(pick: &Pick, name: &str, a: &Value) -> Result<Vec<Value>, String> {
             }
             match (a["width"].as_f64(), a["height"].as_f64()) {
                 (Some(w), Some(h)) => {
-                    s.resize(w, h)?;
+                    let index = s.window.unwrap_or(0);
+                    let before = s.status()?;
+                    let minimized = before.windows.get(index).is_some_and(|w| w.minimized);
+                    let got = s.resize(w, h)?;
+                    if minimized {
+                        out += "The window was minimized, and is open now.\n";
+                    }
+                    if (got.0 - w).abs() > 1.5 || (got.1 - h).abs() > 1.5 {
+                        out += &format!(
+                            "NOT the size asked for: {w:.0}x{h:.0} is not possible, and the window \
+                             is {:.0}x{:.0}. The system or its own limits do not allow it.\n",
+                            got.0, got.1
+                        );
+                    }
                 }
                 (None, None) => {}
                 _ => return Err("Give both width and height.".into()),
@@ -370,11 +385,18 @@ fn call(pick: &Pick, name: &str, a: &Value) -> Result<Vec<Value>, String> {
             out += &format!("{}  pid {}\n", status.app, status.pid);
             for (i, w) in status.windows.iter().enumerate() {
                 out += &format!(
-                    "window {i}: {:?}, {:.0}x{:.0}, {}\n",
+                    "window {i}: {:?}, {:.0}x{:.0}, {}{}\n",
                     w.title,
                     w.width,
                     w.height,
-                    if w.dark { "dark" } else { "light" }
+                    if w.dark { "dark" } else { "light" },
+                    if w.minimized {
+                        ", minimized"
+                    } else if w.maximized {
+                        ", maximized"
+                    } else {
+                        ""
+                    }
                 );
             }
             Ok(vec![text(&out)])

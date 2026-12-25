@@ -190,6 +190,8 @@ pub(super) struct TreeWidget {
     leaving: usize,
     /// Set while the shortened labels are up to date.
     placed: Option<Placed>,
+    /// A sample as last measured. It differs under another text measurer.
+    text_probe: Size,
     /// Shortened labels of the realized rows.
     pub(super) fitted: HashMap<usize, Fitted>,
     /// The row under the pointer, and whether it is on the check box.
@@ -248,6 +250,7 @@ pub(super) fn insert(
             geo: Geo::default(),
             strings,
             retry_width: 0.,
+            text_probe: Size::ZERO,
             retry_size: 0.,
         },
         Default::default(),
@@ -1184,6 +1187,13 @@ impl Widget for TreeWidget {
         self.geo = Geo::new(cx.theme(), self.options.row_height);
         self.height = bounds.height();
         let size = f64::from(cx.theme().typography.body.size);
+        let probe = cx.measure_text("Ag... 0123456789", size);
+        if self.text_probe != probe {
+            self.text_probe = probe;
+            self.fitted.clear();
+            self.placed = None;
+            self.retry_size = 0.;
+        }
         if self.retry_size != size {
             self.retry_size = size;
             self.retry_width = cx.measure_text(&self.strings.retry, size).width;
