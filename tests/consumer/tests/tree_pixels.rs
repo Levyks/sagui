@@ -35,7 +35,10 @@ fn lazy(id: &'static str, label: &'static str) -> Node {
 
 #[test]
 fn permission_states() {
-    for (mode, t, scale) in [("light", Theme::sagui(), 1.), ("dark", Theme::sagui().dark(), 1.25)] {
+    for (mode, t, scale) in [
+        ("light", Theme::sagui(), 1.),
+        ("dark", Theme::sagui().dark(), 1.25),
+    ] {
         let font =
             FontData::from_bytes(include_bytes!("../fonts/Inter-Regular.ttf").to_vec()).unwrap();
         let mut ui = TestApp::builder()
@@ -55,11 +58,7 @@ fn permission_states() {
                             lazy("busy", "Advanced settings"),
                         ],
                     ),
-                    group(
-                        "odin",
-                        "Odin F40",
-                        vec![leaf("logs", "Read logs")],
-                    ),
+                    group("odin", "Odin F40", vec![leaf("logs", "Read logs")]),
                     leaf(
                         "long",
                         "Long label cropped at the edge of the scroll viewport",

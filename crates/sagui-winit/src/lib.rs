@@ -1671,10 +1671,11 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             }
             #[cfg(feature = "a11y")]
             TrayUserEvent::AccessKit(a11y_event) => {
-                if let Some(index) = self
-                    .secondary_windows
-                    .iter()
-                    .position(|secondary| secondary.window.id() == a11y_event.window_id)
+                if !cfg!(target_arch = "wasm32")
+                    && let Some(index) = self
+                        .secondary_windows
+                        .iter()
+                        .position(|secondary| secondary.window.id() == a11y_event.window_id)
                 {
                     let secondary = &mut self.secondary_windows[index];
                     if handle_auxiliary_a11y_event(
@@ -1930,10 +1931,11 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         }
 
         // Handle events directed at any secondary top-level window opened via `Cx::open_window`.
-        if let Some(idx) = self
-            .secondary_windows
-            .iter()
-            .position(|w| w.window.id() == window_id)
+        if !cfg!(target_arch = "wasm32")
+            && let Some(idx) = self
+                .secondary_windows
+                .iter()
+                .position(|w| w.window.id() == window_id)
         {
             self.handle_secondary_window_event(event_loop, idx, event);
             return;

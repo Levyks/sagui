@@ -418,7 +418,7 @@ In tests:
 - `expect_text` fails for text that is only painted, as by `custom_paint`, and carried by no semantic node.
 - Headless tests run with reduced motion; `TestApp::builder().reduced_motion(false)` to step through a transition.
 
-**A custom `Localization` made for 0.4 still builds, and shows two languages.** `Message` has 71 more keys, all with an English default, so nothing fails: a new message is just in English among yours. See [localization](localization.md#custom-catalogs-and-overrides) for finding them. Translate them all; among them are the name of a splitter and the actions that move and resize (`SplitterName`, `MoveUp`, `MoveDown`, `MoveIntoAbove`, `MoveOut`, `MoveLeft`, `MoveRight`, `MoveToNextTabs`, `MoveToPreviousTabs`, `WidenColumn`, `NarrowColumn`).
+**A custom `Localization` made for 0.4 still builds, and shows two languages.** `Message` has 72 more keys, all with an English default, so nothing fails: a new message is just in English among yours. See [localization](localization.md#custom-catalogs-and-overrides) for finding them. Translate them all; among them are the name of a splitter and the actions that move and resize (`SplitterName`, `MoveUp`, `MoveDown`, `MoveIntoAbove`, `MoveOut`, `MoveLeft`, `MoveRight`, `MoveToNextTabs`, `MoveToPreviousTabs`, `WidenColumn`, `NarrowColumn`).
 
 ## Coming from 0.4.0
 
