@@ -776,6 +776,7 @@ impl<S: VirtualItems> VirtualGrid<S> {
         self
     }
 
+    /// A fixed height in DIPs, instead of the height the parent gives.
     pub fn height(mut self, h: impl sagui_core::reactive::IntoReactive<f64>) -> Self {
         self.list = self.list.height(h);
         self

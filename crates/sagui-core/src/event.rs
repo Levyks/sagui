@@ -200,11 +200,13 @@ pub enum Event {
     /// [`Propagation::Stop`] to be their target. Sent again as they move.
     FilesHovered {
         pos: Point,
+        /// The full path of each file.
         paths: Rc<[std::path::PathBuf]>,
     },
     /// The files of one drop, all together. Return [`Propagation::Stop`] to take them.
     FilesDropped {
         pos: Point,
+        /// The full path of each file.
         paths: Rc<[std::path::PathBuf]>,
     },
     /// A drag started by this widget ([`Cx::start_drag`](crate::tree::Cx::start_drag))
@@ -222,12 +224,14 @@ pub enum Event {
     /// A drag started by this widget is over: the effect of the drop, or `None` if it
     /// was cancelled or nothing took it.
     DragEnd {
+        /// What the target did with the value, such as a copy or a move.
         effect: Option<DragDropEffects>,
     },
     /// A drag rests at `pos` while `seconds` pass. A scrolling widget near the pointer
     /// scrolls with [`Event::drag_scroll`] and returns [`Propagation::Stop`].
     DragScroll {
         pos: Point,
+        /// The time since the last of these events, to scroll at the same speed at any frame rate.
         seconds: f64,
     },
     /// A finger has rested in one place. A widget may start a drag from it.
@@ -244,6 +248,7 @@ pub struct DragData {
 }
 
 impl DragData {
+    /// Wraps `value` to be dragged; only a target that asks for the type `T` can read it.
     pub fn new<T: 'static>(value: T) -> Self {
         Self {
             kind: TypeId::of::<T>(),
@@ -256,6 +261,7 @@ impl DragData {
         self.kind
     }
 
+    /// Whether the value dragged is a `T`.
     pub fn is<T: 'static>(&self) -> bool {
         self.kind == TypeId::of::<T>()
     }
@@ -297,6 +303,7 @@ pub struct DragEvent {
     pub allowed: DragDropEffects,
     /// The one effect the keys held ask for. In [`Event::Drop`], the one allowed.
     pub effect: DragDropEffects,
+    /// The value being dragged.
     pub data: DragData,
 }
 

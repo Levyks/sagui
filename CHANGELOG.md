@@ -16,6 +16,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
   files dropped on X11 reach the view under the pointer.
 - Linux: the window follows the light or dark setting of the desktop, `sagui-webview` shows pages on X11, and the
   tray icon works, with a native menu. An application with a web view or a tray needs GTK 3 to start.
+- When the compositor or display server stops, `run` returns with a message instead of a panic on Wayland.
 - Following a press while layout moves, closing tabs from the overflow menu, lining up controls and moving
   between renderers are linked only where they can be used or cost much less than before.
 - The component catalog draws with Canvas 2D.
@@ -60,6 +61,13 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - An application with only the `winit` and `canvas` features also compiles for desktop targets, so its tests and rust-analyzer work.
 - Moving over the rows of a table, tree or list redraws two rows instead of the window, and in the software renderer a small redraw no longer costs more than a full one. `Cx::request_paint_in` does the same for your own widgets. Full redraws can differ from 0.4 by one-pixel rows or columns at clip edges.
 - Sliders have `on_change`, called while the thumb is dragged.
+- Sliders, switches, progress bars, badges, toasts and tooltips have theme tokens of their own: `theme.slider`, `toggle`, `progress`, `badge`, `toast` and `motion.tooltip_delay`.
+- `.style(…)` on check boxes, radio buttons and groups, switches, sliders, range sliders, progress bars and badges changes the colours and shape of one control, as on buttons.
+- A link of a `markup_text_block` is a Tab stop and a link to screen readers, with a focus ring, Enter and the screen reader's click. It is followed when the mouse is released over it, not when pressed. The block's text is read, which it was not before.
+- A `selectable` text block can be copied from the keyboard with Ctrl+C and by a screen reader's Copy action.
+- `radio_button` has `on_change` and `on_change_with`.
+- In a browser the wheel scrolls what it is over, also when the pointer has not moved over the canvas since the page loaded or scrolled.
+- `calendar` and the splitters have `on_change` and `on_change_with`: the day the user chooses, and the size of the first pane when a drag ends or a key or screen reader moves the divider.
 - Check boxes, switches and radio buttons with a label are as tall as buttons and inputs, so they line up and are easier to hit. Row highlights stop before the scroll bar.
 - Pressing empty space or plain text takes the focus from a field, as in a browser. Tab goes on from there.
 - Outside a form, "required" shows only after the field was visited or changed.
@@ -84,6 +92,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - `FontSpec` has a new field: build it with `FontSpec::new`.
 - The theme, table column, popup, toast and drag APIs changed. `number_input` takes any number type and has no default range. Validators return any error that converts, so `Err("..".into())` becomes `Err("..")`.
 - Tooltips wait 500 ms, required fields say so in words, and buttons inside fields act on release.
+- `Run::on_click` is no longer a public field: make a link with `.link(..)`.
 
 **Tests**
 

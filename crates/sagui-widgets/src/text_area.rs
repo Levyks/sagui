@@ -183,6 +183,7 @@ impl Area {
 /// The builder methods that both boxes have, on a type with an `area` field.
 macro_rules! area_methods {
     () => {
+        /// A hint shown while the box is empty.
         pub fn placeholder(mut self, text: impl crate::label::IntoTextSource) -> Self {
             self.area.placeholder = text.into_text_source();
             self

@@ -22,7 +22,9 @@ use std::{
 /// One sorted column. The first entry of [`Query::sort`] is the main order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sort {
+    /// The id of the column sorted by.
     pub column: String,
+    /// Whether the order is from the largest value to the smallest.
     pub descending: bool,
 }
 
@@ -31,6 +33,7 @@ pub struct Sort {
 pub struct Query {
     /// The search text, empty when there is none.
     pub text: String,
+    /// The columns to sort by, the main one first; empty for the source's own order.
     pub sort: Vec<Sort>,
     /// Position of the first wanted row. For appended pages this is the number
     /// of rows received so far.

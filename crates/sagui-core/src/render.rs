@@ -777,6 +777,9 @@ impl<'a> PaintCx<'a> {
         self.move_children = Some(move_and_fade_child);
     }
 
+    /// Says that some children are to be drawn away from where they were laid out,
+    /// so that [`Widget::child_paint_offset`](crate::tree::Widget)
+    /// is asked for each of them. Holds until the widget is painted again.
     pub fn move_children(&mut self) {
         // Handed over as a function, so that a program without such a widget
         // does not carry the code that moves drawing commands.
@@ -805,6 +808,7 @@ impl<'a> PaintCx<'a> {
         elapsed.as_secs_f64() / duration.as_secs_f64()
     }
 
+    /// A context which draws into `list` with `theme`, at `dpi_scale` physical pixels per DIP.
     pub fn with_theme(list: &'a mut RenderList, dpi_scale: f64, theme: &'a Theme) -> Self {
         Self {
             list,
@@ -833,6 +837,7 @@ impl<'a> PaintCx<'a> {
         self.diagnostics
     }
 
+    /// The theme of the widget being painted.
     #[inline]
     pub fn theme(&self) -> &'a Theme {
         self.theme

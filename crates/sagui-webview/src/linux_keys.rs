@@ -5,6 +5,10 @@
 //! what is typed into a text box beside it. A passive grab of every key on the
 //! application's window sends it there instead. It is taken on winit's own
 //! connection, which is the one that has to receive the keys.
+//!
+//! The modifiers are left out. A grab holds the whole keyboard while its key is
+//! down, so one on Alt or Super would keep the window manager from seeing
+//! Alt+Tab and the like.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -87,10 +91,34 @@ impl Keys {
                     xlib::GrabModeAsync,
                     xlib::GrabModeAsync,
                 );
+                self.leave_modifiers();
             } else {
                 (self.x.XUngrabKey)(self.display, xlib::AnyKey, xlib::AnyModifier, window);
             }
             (self.x.XFlush)(self.display);
+        }
+    }
+
+    /// # Safety
+    /// As `grab`.
+    unsafe fn leave_modifiers(&self) {
+        // SAFETY: the mapping is read within its length of eight rows, and freed
+        // once.
+        unsafe {
+            let map = (self.x.XGetModifierMapping)(self.display);
+            if map.is_null() {
+                return;
+            }
+            let len = 8 * usize::try_from((*map).max_keypermod).unwrap_or(0);
+            for i in 0..len {
+                let code = *(*map).modifiermap.add(i);
+                // Zero is an empty place, and also `AnyKey`.
+                if code != 0 {
+                    let window = self.window.into();
+                    (self.x.XUngrabKey)(self.display, code.into(), xlib::AnyModifier, window);
+                }
+            }
+            (self.x.XFreeModifiermap)(map);
         }
     }
 }

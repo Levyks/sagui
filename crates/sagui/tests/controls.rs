@@ -495,6 +495,9 @@ fn sizes_come_from_the_theme() {
     let theme = Theme::sagui().configure(|t| {
         t.button.height = 70.0;
         t.check.size = 40.0;
+        t.toggle.height = 42.0;
+        t.slider.thumb = 40.0;
+        t.progress.height = 15.0;
         t.metrics.icon_size = 50.0;
         t.typography.caption.line_height = 36.0;
     });
@@ -850,4 +853,111 @@ fn a_labelled_box_takes_the_control_height_and_a_bare_one_does_not() {
             assert!(ui.by_test_id("bare").bounds().height() < control);
         }
     }
+}
+
+#[test]
+fn a_radio_button_reports_the_users_choice() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let picked = signal(1u32);
+    let said = Rc::new(RefCell::new(Vec::new()));
+    let log = said.clone();
+    let mut ui = sagui::headless::TestApp::builder()
+        .size(300, 200)
+        .mount(move || {
+            let (a, b) = (log.clone(), log.clone());
+            col![
+                radio_button("One", 1u32, picked).on_change(move |v| a.borrow_mut().push(v)),
+                radio_button("Two", 2u32, picked)
+                    .on_change_with(move |v, _| b.borrow_mut().push(v)),
+            ]
+        });
+    ui.radio("Two").click();
+    assert_eq!(*said.borrow(), [2]);
+    ui.radio("Two").click();
+    assert_eq!(*said.borrow(), [2], "it was chosen already");
+    ui.radio("One")
+        .perform(sagui::core::accesskit::Action::Click);
+    assert_eq!(*said.borrow(), [2, 1]);
+    picked.set(2);
+    ui.pump_frame();
+    assert_eq!(*said.borrow(), [2, 1], "not the application's own writes");
+}
+
+#[test]
+fn a_calendar_reports_the_users_choice() {
+    use sagui::core::accesskit::Action;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let picked = signal(SimpleDate::new(2026, 3, 10));
+    let said = Rc::new(RefCell::new(Vec::new()));
+    let log = said.clone();
+    let mut ui = sagui::headless::TestApp::builder()
+        .size(400, 400)
+        .mount(move || {
+            let log = log.clone();
+            calendar(picked).on_change(move |d| log.borrow_mut().push(d.day))
+        });
+    let day = |ui: &mut sagui::headless::TestApp, name: &str| {
+        ui.by_role(Role::GridCell).name(name).perform(Action::Click);
+    };
+    day(&mut ui, "Thursday, 12 March 2026");
+    assert_eq!(*said.borrow(), [12]);
+    day(&mut ui, "Thursday, 12 March 2026");
+    assert_eq!(*said.borrow(), [12], "it was chosen already");
+    ui.by_role(Role::GridCell)
+        .name("Thursday, 12 March 2026")
+        .perform(Action::Focus);
+    ui.press_key(Key::Right, Modifiers::empty());
+    ui.press_key(Key::Enter, Modifiers::empty());
+    assert_eq!(*said.borrow(), [12, 13]);
+    picked.set(SimpleDate::new(2026, 3, 20));
+    ui.pump_frame();
+    assert_eq!(*said.borrow(), [12, 13], "not the application's own writes");
+
+    let got = Rc::new(RefCell::new(None));
+    let log = got.clone();
+    let mut ui = sagui::headless::TestApp::builder()
+        .size(400, 400)
+        .mount(move || {
+            let log = log.clone();
+            calendar(picked).on_change_with(move |d, _| *log.borrow_mut() = Some(d))
+        });
+    day(&mut ui, "Monday, 2 March 2026");
+    assert_eq!(*got.borrow(), Some(SimpleDate::new(2026, 3, 2)));
+}
+
+#[test]
+fn a_splitter_reports_a_drag_when_it_ends_and_each_key() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let ratio = signal(0.5);
+    let said = Rc::new(RefCell::new(Vec::new()));
+    let log = said.clone();
+    let mut ui = sagui::headless::TestApp::builder()
+        .size(601, 200)
+        .mount(move || {
+            let log = log.clone();
+            hsplitter(ratio, label("a"), label("b"))
+                .on_change(move |first| log.borrow_mut().push(f64::round(first)))
+        });
+    ui.press_at(Point::new(300., 100.));
+    ui.move_to(Point::new(350., 100.));
+    ui.move_to(Point::new(400., 100.));
+    assert!(said.borrow().is_empty(), "not while it is dragged");
+    ui.release_at(Point::new(400., 100.));
+    assert_eq!(*said.borrow(), [400.]);
+    // A press which moves nothing changes nothing.
+    ui.click_at(Point::new(400., 100.));
+    assert_eq!(*said.borrow(), [400.]);
+    ui.press_key(Key::Tab, Modifiers::empty());
+    ui.press_key(Key::Right, Modifiers::empty());
+    assert_eq!(*said.borrow(), [400., 416.]);
+    ratio.set(0.3);
+    ui.pump_frame();
+    assert_eq!(
+        *said.borrow(),
+        [400., 416.],
+        "not the application's own writes"
+    );
 }

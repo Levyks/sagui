@@ -19,6 +19,15 @@ use smallvec::SmallVec;
 use std::cell::Cell;
 use std::rc::Rc;
 
+/// A field for a time of day. Made by [`time_input`].
+///
+/// ```
+/// use sagui_core::reactive::signal;
+/// use sagui_widgets::{SimpleTime, time_input};
+///
+/// let start = signal(Some(SimpleTime::new(9, 30)));
+/// let field = time_input(start).label("Starts at");
+/// ```
 pub struct TimeInput {
     modifiers: sagui_core::tree::Modifiers,
     options: crate::form::InputOptions<Option<SimpleTime>>,

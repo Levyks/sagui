@@ -104,6 +104,7 @@ pub struct DragSource {
 }
 
 impl DragSource {
+    /// A drag of `payload`, which only a target asking for the type `T` can read.
     pub fn new<T: 'static>(payload: T) -> Self {
         Self {
             data: DragData::new(payload),
