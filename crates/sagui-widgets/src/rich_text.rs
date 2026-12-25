@@ -1,6 +1,7 @@
 //! Rich text controls: [`TextBlock`] (wrapping, ellipsis trimming, alignment, mnemonic
 //! `AccessText`, selectable text) and [`MarkupTextBlock`] (inline styled/clickable [`Run`] spans).
 
+use crate::cut_tip::{CutTip, MakeCutTip};
 use crate::label::{IntoTextSource, TextSource};
 use crate::text_role::{TextRole, Tone, text_color};
 use rustc_hash::FxHashSet;
@@ -31,10 +32,70 @@ pub enum TextWrapping {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum TextTrimming {
+    /// Text that does not fit is clipped.
     #[default]
     None,
+    /// The end is cut after any character: `devices.produc...`
     CharacterEllipsis,
+    /// The end is cut after a word: `The quick...`
     WordEllipsis,
+    /// The middle is cut, so the start and the end stay: `devices.pr...request`.
+    ///
+    /// ```
+    /// use sagui_widgets::{TextTrimming, label};
+    ///
+    /// let topic = label("devices.production.very.long.rpc.request")
+    ///     .trimming(TextTrimming::MiddleEllipsis);
+    /// ```
+    MiddleEllipsis,
+}
+
+/// Cuts a line to a width. Widgets keep it as a function pointer, set by their
+/// `trimming`, so that an application which cuts no text links none of this.
+pub(crate) type Cutter = fn(&str, f64, TextTrimming, &dyn Fn(&str) -> f64) -> String;
+
+/// `line` cut as `trimming` says, to be no wider than `max_width`.
+pub(crate) fn shorten(
+    line: &str,
+    max_width: f64,
+    trimming: TextTrimming,
+    measure: &dyn Fn(&str) -> f64,
+) -> String {
+    match trimming {
+        TextTrimming::MiddleEllipsis => trim_middle(line, max_width, measure),
+        _ => trim_line(line, max_width, trimming, measure),
+    }
+}
+
+/// `line` with its middle replaced by an ellipsis so that it is no wider than
+/// `max_width`. Both sides keep the same number of graphemes, one more at the start.
+pub(crate) fn trim_middle(line: &str, max_width: f64, measure: &dyn Fn(&str) -> f64) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    let fits = |s: &str| measure(s) <= max_width + FIT_TOLERANCE;
+    if !max_width.is_finite() || fits(line) {
+        return line.to_string();
+    }
+    if !fits("...") {
+        return dots(&fits);
+    }
+    // Where each grapheme starts, and the end.
+    let at: Vec<usize> = line
+        .grapheme_indices(true)
+        .map(|(i, _)| i)
+        .chain([line.len()])
+        .collect();
+    let count = at.len() - 1;
+    let cut = |kept: usize| {
+        let head = &line[..at[kept.div_ceil(2)]];
+        let tail = &line[at[count - kept / 2]..];
+        format!("{head}...{tail}")
+    };
+    cut(largest_fit(count.saturating_sub(1), 16, |n| fits(&cut(n))))
+}
+
+/// What stands for a text where not even an ellipsis fits.
+fn dots(fits: &dyn Fn(&str) -> bool) -> String {
+    if fits("..") { ".." } else { "." }.to_string()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -76,6 +137,11 @@ pub struct TextBlock {
     /// never wrap links no line breaking.
     breaker: Option<Breaker>,
     trimming: ReactiveProp<TextTrimming>,
+    /// Set by [`trimming`](TextBlock::trimming).
+    cutter: Option<Cutter>,
+    /// Set by [`tooltip_when_cut`](TextBlock::tooltip_when_cut).
+    tip: Option<MakeCutTip>,
+    line_height: Option<ReactiveProp<f64>>,
     alignment: ReactiveProp<TextAlignment>,
     mnemonic: ReactiveProp<bool>,
     underline: ReactiveProp<bool>,
@@ -104,6 +170,9 @@ pub fn text_block(text: impl IntoTextSource) -> TextBlock {
         wrapping: ReactiveProp::Static(TextWrapping::NoWrap),
         breaker: None,
         trimming: ReactiveProp::Static(TextTrimming::None),
+        cutter: None,
+        tip: None,
+        line_height: None,
         alignment: ReactiveProp::Static(TextAlignment::Left),
         mnemonic: ReactiveProp::Static(false),
         underline: ReactiveProp::Static(false),
@@ -179,8 +248,37 @@ impl TextBlock {
         self
     }
 
+    /// How a line that does not fit is cut. Each line is cut on its own.
     pub fn trimming(mut self, trimming: impl IntoReactive<TextTrimming>) -> Self {
         self.trimming = trimming.into_reactive();
+        self.cutter = Some(shorten);
+        self
+    }
+
+    /// Shows the whole text in a tooltip while it is cut, shortened or clipped, and
+    /// not otherwise. A `.tooltip(..)` of your own wins over it.
+    ///
+    /// ```
+    /// use sagui_widgets::{TextTrimming, text_block};
+    ///
+    /// let path = text_block("C:/Users/maria/documents/report.pdf")
+    ///     .trimming(TextTrimming::MiddleEllipsis)
+    ///     .tooltip_when_cut();
+    /// ```
+    pub fn tooltip_when_cut(mut self) -> Self {
+        self.tip = Some(crate::cut_tip::cut_tip);
+        self
+    }
+
+    /// The height of each line, in place of the one of the theme.
+    ///
+    /// ```
+    /// use sagui_widgets::text_block;
+    ///
+    /// let notes = text_block("Two lines\nwith room to breathe").line_height(24.0);
+    /// ```
+    pub fn line_height(mut self, height: impl IntoReactive<f64>) -> Self {
+        self.line_height = Some(height.into_reactive().map(|height| height.max(1.0)));
         self
     }
 
@@ -320,13 +418,20 @@ pub(crate) fn trim_line(
         return line.to_string();
     }
     if !fits("...") {
-        return if fits("..") { ".." } else { "." }.to_string();
+        return dots(&fits);
     }
     let ends = char_ends(line);
     let keep = largest_fit(ends.len(), 16, |n| {
         fits(&format!("{}...", &line[..ends[n - 1]]))
     });
-    let mut prefix = &line[..keep.checked_sub(1).map_or(0, |last| ends[last])];
+    let mut end = keep.checked_sub(1).map_or(0, |last| ends[last]);
+    while line_break::inside_character(line, end) {
+        end -= 1;
+        while !line.is_char_boundary(end) {
+            end -= 1;
+        }
+    }
+    let mut prefix = &line[..end];
     if trimming == TextTrimming::WordEllipsis
         && let Some(pos) = prefix.rfind(' ')
     {
@@ -383,6 +488,11 @@ struct TextBlockWidget {
     cached_lines: Vec<TextLine>,
     /// Offset and width of the mnemonic underline within the first line.
     mnemonic_span: Option<(f64, f64)>,
+    /// The line height set on the block.
+    own_line_height: Option<f64>,
+    /// Whether any line was shortened at the last measure.
+    shortened: bool,
+    report: Option<CutTip>,
 }
 
 impl TextBlock {
@@ -399,6 +509,7 @@ impl View for TextBlock {
             ..Default::default()
         };
         let selectable = self.selectable.take();
+        let (report, attach) = self.tip.map(|make| make()).unzip();
         let id = {
             let widget = TextBlockWidget {
                 muted: false,
@@ -421,12 +532,18 @@ impl View for TextBlock {
                 layout_changed: false,
                 cached_lines: Vec::new(),
                 mnemonic_span: None,
+                own_line_height: None,
+                shortened: false,
+                report,
             };
             match selectable {
                 Some((on, mount)) => mount(tree, widget, on),
                 None => tree.insert_widget(widget, SmallVec::new()),
             }
         };
+        if let Some(attach) = attach {
+            attach(tree, id);
+        }
         modifiers.apply(tree, id)
     }
 }
@@ -471,7 +588,14 @@ impl Widget for TextBlockWidget {
                 | self.source.padding.update(&mut self.padding)
                 | self.source.wrapping.update(&mut self.wrapping)
                 | self.source.trimming.update(&mut self.trimming)
-                | self.source.alignment.update(&mut self.alignment);
+                | self.source.alignment.update(&mut self.alignment)
+                | self.source.line_height.as_ref().is_some_and(|height| {
+                    let mut next = self.own_line_height.unwrap_or_default();
+                    height.update(&mut next);
+                    let changed = self.own_line_height != Some(next);
+                    self.own_line_height = Some(next);
+                    changed
+                });
             self.layout_changed
                 | self.source.muted.update(&mut self.muted)
                 | self.source.color.update(&mut self.color)
@@ -493,17 +617,20 @@ impl Widget for TextBlockWidget {
         if self.source.font_weight.is_none() {
             self.font.weight = style.weight;
         }
-        self.line_height = if self.source.font_size.is_none() {
-            f64::from(style.line_height)
-        } else {
-            self.font_size * 1.38
-        };
+        self.line_height = self.own_line_height.unwrap_or_else(|| {
+            if self.source.font_size.is_none() {
+                f64::from(style.line_height)
+            } else {
+                self.font_size * 1.38
+            }
+        });
         self.glyph_height = cx
             .measure_text_styled("Ag", self.font_size, &self.font)
             .height;
         let max_width = (constraints.max.width - self.padding.x_value()).max(0.0);
         let advance = |s: &str| cx.measure_text_styled(s, self.font_size, &self.font).width;
         let measure = |s: &str| inked_width(advance(s), &self.font, self.font_size);
+        let mut shortened = false;
         self.cached_lines = wrap_lines(
             &self.display_text,
             max_width,
@@ -513,11 +640,16 @@ impl Widget for TextBlockWidget {
         )
         .into_iter()
         .map(|line| {
-            let text = trim_line(&line, max_width, self.trimming, &measure);
+            let text = match self.source.cutter {
+                Some(cut) => cut(&line, max_width, self.trimming, &measure),
+                None => line.clone(),
+            };
+            shortened |= text != line;
             let width = measure(&text);
             TextLine { text, width }
         })
         .collect();
+        self.shortened = shortened;
         self.mnemonic_span = self.mnemonic_idx.and_then(|idx| {
             let text = &self.cached_lines.first()?.text;
             let (start, ch) = text.char_indices().nth(idx)?;
@@ -536,8 +668,22 @@ impl Widget for TextBlockWidget {
         ))
     }
 
+    fn arrange(&mut self, _cx: &mut TreeLayoutCx<'_>, _children: &[NodeId], bounds: Rect) {
+        let Some(report) = &self.report else {
+            return;
+        };
+        let width = bounds.width() - self.padding.x_value() + 0.5;
+        let height = bounds.height() - self.padding.y_value() + 0.5;
+        let cut = self.shortened
+            || self.cached_lines.iter().any(|line| line.width > width)
+            || self.cached_lines.len() as f64 * self.line_height > height;
+        report(cut.then_some(self.display_text.as_str()));
+    }
+
     fn paint_bounds(&self, bounds: Rect) -> Rect {
-        bounds.inflate(4.0 + overhang(&self.font, self.font_size), 4.0)
+        // Lines set closer than their glyphs reach above and below the box.
+        let spill = ((self.glyph_height - self.line_height) * 0.5).max(0.0);
+        bounds.inflate(4.0 + overhang(&self.font, self.font_size), 4.0 + spill)
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
@@ -661,6 +807,10 @@ impl Widget for Selectable {
         constraints: BoxConstraints,
     ) -> Size {
         self.text.measure(cx, children, constraints)
+    }
+
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        self.text.arrange(cx, children, bounds);
     }
 
     fn paint_bounds(&self, bounds: Rect) -> Rect {

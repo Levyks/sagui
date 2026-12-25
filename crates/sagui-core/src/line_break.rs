@@ -200,6 +200,18 @@ fn glued(before: char, after: char) -> bool {
         || (tail(b) || syllable && !open) && tail(a)
 }
 
+/// Whether byte `at` of `text` is inside what is one character on screen, so that
+/// cutting there would split an emoji or a letter from its mark.
+#[doc(hidden)]
+pub fn inside_character(text: &str, at: usize) -> bool {
+    let (head, tail) = text.split_at(at);
+    let (Some(before), Some(after)) = (head.chars().next_back(), tail.chars().next()) else {
+        return false;
+    };
+    glued(before, after)
+        || regional(after) && head.chars().rev().take_while(|&c| regional(c)).count() % 2 == 1
+}
+
 /// The places where the lines of one paragraph may end.
 pub struct LineBreaks {
     ranks: Vec<u8>,

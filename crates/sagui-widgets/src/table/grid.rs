@@ -7,6 +7,7 @@ use super::model::{Model, Mounted};
 use super::state::{Saved, TableState};
 use crate::CheckState;
 use crate::engine::Status;
+use crate::rich_text::{Cutter, TextTrimming};
 use crate::scroll::{Reveal, ScrollLink, Scrollbar, ScrollbarOutcome, reveal_offset};
 use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::{
@@ -882,6 +883,7 @@ impl Inner {
         size: f64,
         font: &FontSpec,
         wrap: bool,
+        cut_as: Option<(TextTrimming, Cutter)>,
     ) -> Rc<Fitted> {
         if let Some(fitted) = previous
             && fitted.avail == avail
@@ -904,14 +906,18 @@ impl Inner {
         let lines = lines
             .into_iter()
             .map(|line| {
-                let shown = crate::rich_text::trim_line(
-                    &line,
-                    avail,
-                    crate::rich_text::TextTrimming::CharacterEllipsis,
-                    &measure,
-                );
-                cut |= shown != line;
+                let shown = match cut_as {
+                    Some((trimming, shorten)) => shorten(&line, avail, trimming, &measure),
+                    None => crate::rich_text::trim_line(
+                        &line,
+                        avail,
+                        TextTrimming::CharacterEllipsis,
+                        &measure,
+                    ),
+                };
                 let width = measure(&shown);
+                // Also what is only clipped, for the tip.
+                cut |= shown != line || cut_as.is_some() && width > avail + 0.5;
                 (shown, width)
             })
             .collect();
@@ -1051,6 +1057,7 @@ impl Inner {
                             look.font,
                             &FontSpec::default(),
                             spec.wrap,
+                            spec.cut,
                         );
                         if spec.wrap {
                             let extra = (look.row - look.line).max(0.);
@@ -1232,6 +1239,7 @@ impl Inner {
                     look.heading,
                     &SEMIBOLD,
                     false,
+                    None,
                 );
                 Rc::into_inner(fitted).expect("not shared yet")
             })

@@ -868,6 +868,16 @@ mod desktop {
 mod controls {
     use sagui::prelude::*;
 
+    #[allow(dead_code, reason = "compiled, as the guide has it")]
+    fn topic(name: RwSignal<String>, notes: RwSignal<String>) -> impl View {
+        col![
+            label(name)
+                .trimming(TextTrimming::MiddleEllipsis)
+                .tooltip_when_cut(),
+            text_block(notes).wrap().line_height(24.0),
+        ]
+    }
+
     fn note(title: RwSignal<String>, pinned: RwSignal<bool>) -> impl View {
         context_menu(
             button(move || title.get()),

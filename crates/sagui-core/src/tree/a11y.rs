@@ -216,6 +216,7 @@ impl UiTree {
                 && let Some(text) = n.props.tooltip_text.as_ref()
                 && !text.is_empty()
                 && node.label() != Some(text.as_str())
+                && node.value() != Some(text.as_str())
             {
                 node.set_description(text.clone());
             }

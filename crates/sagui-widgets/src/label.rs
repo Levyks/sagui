@@ -1,3 +1,4 @@
+use crate::cut_tip::{CutTip, MakeCutTip};
 use crate::rich_text::{inked_width, overhang};
 use crate::text_role::{TextRole, Tone, text_color};
 use rustc_hash::FxHashSet;
@@ -124,6 +125,10 @@ pub struct Label {
     color: ReactiveProp<Option<Color>>,
     muted: ReactiveProp<bool>,
     trimming: ReactiveProp<crate::rich_text::TextTrimming>,
+    /// Set by [`trimming`](Label::trimming).
+    cutter: Option<crate::rich_text::Cutter>,
+    /// Set by [`tooltip_when_cut`](Label::tooltip_when_cut).
+    tip: Option<MakeCutTip>,
     /// A built-in text that follows the language.
     message: Option<sagui_core::localization::Message>,
 }
@@ -151,6 +156,8 @@ pub fn label(text: impl IntoTextSource) -> Label {
         color: ReactiveProp::Static(None),
         muted: ReactiveProp::Static(false),
         trimming: ReactiveProp::Static(crate::rich_text::TextTrimming::None),
+        cutter: None,
+        tip: None,
         message: None,
     }
 }
@@ -207,9 +214,27 @@ impl Label {
 
     /// Text trimming when the label is arranged narrower than its desired width
     /// (MewUI `TextBlock.TextTrimming`). `CharacterEllipsis` ends overflowed text
-    /// with an ellipsis instead of a hard clip. Default `None` — clipping only.
+    /// with an ellipsis instead of a hard clip, and `MiddleEllipsis` keeps the
+    /// start and the end. Default `None`, clipping only. Screen readers are always
+    /// told the whole text.
     pub fn trimming(mut self, trimming: impl IntoReactive<crate::rich_text::TextTrimming>) -> Self {
         self.trimming = trimming.into_reactive();
+        self.cutter = Some(crate::rich_text::shorten);
+        self
+    }
+
+    /// Shows the whole text in a tooltip while it is cut, shortened or clipped, and
+    /// not otherwise. A `.tooltip(..)` of your own wins over it.
+    ///
+    /// ```
+    /// use sagui_widgets::{TextTrimming, label};
+    ///
+    /// let topic = label("devices.production.very.long.rpc.request")
+    ///     .trimming(TextTrimming::MiddleEllipsis)
+    ///     .tooltip_when_cut();
+    /// ```
+    pub fn tooltip_when_cut(mut self) -> Self {
+        self.tip = Some(crate::cut_tip::cut_tip);
         self
     }
 }
@@ -229,6 +254,7 @@ struct LabelWidget {
     trimming: crate::rich_text::TextTrimming,
     /// Arranged width and the ellipsized text for it, when trimming applies.
     trimmed: Option<(f64, String)>,
+    report: Option<CutTip>,
 }
 
 impl Label {
@@ -244,6 +270,7 @@ impl View for Label {
             italic: self.italic,
             ..Default::default()
         };
+        let (report, attach) = self.tip.map(|make| make()).unzip();
         let id = {
             tree.insert_widget(
                 LabelWidget {
@@ -258,10 +285,14 @@ impl View for Label {
                     text_size: Size::ZERO,
                     trimming: crate::rich_text::TextTrimming::None,
                     trimmed: None,
+                    report,
                 },
                 SmallVec::new(),
             )
         };
+        if let Some(attach) = attach {
+            attach(tree, id);
+        }
         modifiers.apply(tree, id)
     }
 }
@@ -353,18 +384,27 @@ impl Widget for LabelWidget {
     /// the overflow. Otherwise the full text is painted and clipping handles the rest.
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, _children: &[NodeId], bounds: Rect) {
         let width = bounds.width();
-        if self.trimming == crate::rich_text::TextTrimming::None
-            || self.text_size.width <= width + 0.5
-        {
+        let cutter = self
+            .source
+            .cutter
+            .filter(|_| self.trimming != crate::rich_text::TextTrimming::None)
+            .filter(|_| self.text_size.width > width + 0.5);
+        if cutter.is_none() {
             self.trimmed = None;
-        } else if self.trimmed.as_ref().is_none_or(|(w, _)| *w != width) {
+        } else if let Some(cut) = cutter
+            && self.trimmed.as_ref().is_none_or(|(w, _)| *w != width)
+        {
             let measure = |s: &str| {
                 let advance = cx.measure_text_styled(s, self.font_size, &self.font).width;
                 inked_width(advance, &self.font, self.font_size)
             };
-            let text =
-                crate::rich_text::trim_line(&self.cached_text, width, self.trimming, &measure);
+            let text = cut(&self.cached_text, width, self.trimming, &measure);
             self.trimmed = Some((width, text));
+        }
+        if let Some(report) = &self.report {
+            let cut =
+                self.text_size.width > width + 0.5 || self.text_size.height > bounds.height() + 0.5;
+            report(cut.then_some(self.cached_text.as_str()));
         }
     }
 

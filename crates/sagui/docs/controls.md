@@ -6,6 +6,36 @@ prelude.
 For a window that asks a question, see [popups](popups.md). For rows, see
 [data controls](data-controls.md).
 
+## Labels and text
+
+```rust
+fn topic(name: RwSignal<String>, notes: RwSignal<String>) -> impl View {
+    col![
+        label(name)
+            .trimming(TextTrimming::MiddleEllipsis)
+            .tooltip_when_cut(),
+        text_block(notes).wrap().line_height(24.0),
+    ]
+}
+```
+
+`label` is one line. `text_block` can also wrap, align and be copied.
+
+Text that does not fit is clipped. `.trimming(..)` ends it in an ellipsis after
+any character (`CharacterEllipsis`) or after a word (`WordEllipsis`), or takes
+out the middle (`MiddleEllipsis`): `devices.pr...request`. An emoji or an
+accented letter is never split. Screen readers are always told the whole text.
+A `text_block` cuts each of its lines on its own.
+
+`.tooltip_when_cut()` shows the whole text on hover, and only while it is cut.
+A `.tooltip(..)` of your own wins over it.
+
+`.line_height(..)` sets the height of each line of one `text_block`. Without it
+the theme decides.
+
+A text column of a table has `.trimming(..)` too. Its cut cells have a tooltip
+without asking.
+
 ## Context menu
 
 ```rust

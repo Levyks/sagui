@@ -4,6 +4,7 @@ use super::edit::{CellEditor, Editing, EditorFactory};
 use crate::date::SimpleDate;
 use crate::engine::{Row, SortValue};
 use crate::label::{IntoTextSource, TextSource};
+use crate::rich_text::{Cutter, TextTrimming};
 use sagui_core::localization::{DateOrder, Localization};
 use sagui_core::{
     style::Alignment,
@@ -55,6 +56,8 @@ pub(crate) struct Spec {
     pub movable: bool,
     pub resizable: bool,
     pub wrap: bool,
+    /// Set by [`Column::trimming`].
+    pub cut: Option<(TextTrimming, Cutter)>,
 }
 
 pub(crate) enum Value<T: 'static> {
@@ -230,6 +233,7 @@ impl<T: 'static> Column<T> {
                 movable: true,
                 resizable: true,
                 wrap: false,
+                cut: None,
             },
             data: Data {
                 value,
@@ -406,6 +410,20 @@ impl<T: 'static> Column<T> {
     /// Text that does not fit goes to more lines, and the row grows with it.
     pub fn wrap(mut self) -> Self {
         self.spec.wrap = true;
+        self
+    }
+
+    /// How text that does not fit is cut. Without this it ends in an ellipsis.
+    /// The whole text stays in the tooltip, in copies and for screen readers.
+    ///
+    /// ```
+    /// use sagui_widgets::{Column, TextTrimming};
+    ///
+    /// let topic = Column::text("Topic", |topic: &String| topic)
+    ///     .trimming(TextTrimming::MiddleEllipsis);
+    /// ```
+    pub fn trimming(mut self, trimming: TextTrimming) -> Self {
+        self.spec.cut = Some((trimming, crate::rich_text::shorten));
         self
     }
 

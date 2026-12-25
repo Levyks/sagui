@@ -315,6 +315,7 @@ mod collapse;
 pub mod colorpicker;
 mod control_line;
 pub mod custom_paint;
+mod cut_tip;
 mod fold;
 pub mod select;
 pub use engine::Row;
