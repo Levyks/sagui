@@ -1,4 +1,4 @@
-//! Desktop icons from [Lucide](https://lucide.dev), for
+//! Every icon of [Lucide](https://lucide.dev), for
 //! [`Icon`] views and `PaintCx::draw_icon`.
 //!
 //! Each icon is a constant named after its Lucide name: `circle-check` is
@@ -25,7 +25,7 @@ mod tests {
     #[test]
     fn every_icon_decodes_inside_its_square() {
         use sagui_core::render::{PathOp, RenderCommand};
-        assert!(super::ALL.len() > 150);
+        assert!(super::ALL.len() > 2000);
         for &(name, icon) in super::ALL {
             let mut list = RenderList::new();
             PaintCx::new(&mut list, 1.0).draw_icon(
