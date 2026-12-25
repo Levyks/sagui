@@ -57,7 +57,6 @@ impl<K: Clone + Eq + Hash> Keys<K> {
     /// Takes the keys of a local model. Call only when one of them changed: the
     /// caller scans for that itself, so the usual answer, no, costs one call
     /// per row and hashes nothing.
-    #[inline(never)]
     pub fn assign(&mut self, len: usize, key: &dyn Fn(usize) -> K, changed: &mut Changed<K>) {
         let mut slots = Vec::with_capacity(len);
         let mut by_key = FxHashMap::with_capacity_and_hasher(len, Default::default());
@@ -78,7 +77,6 @@ impl<K: Clone + Eq + Hash> Keys<K> {
 
     /// Places the keys of a page that starts at `offset`, and returns the slot
     /// of each of its items. `None` for one that falls past a known total.
-    #[inline(never)]
     pub fn place(
         &mut self,
         page: &Page,
@@ -138,7 +136,6 @@ impl<K: Clone + Eq + Hash> Keys<K> {
     }
 
     /// Records the keys that are new and gone compared with `old`.
-    #[inline(never)]
     pub fn note_changes(&self, old: Self, changed: &mut Changed<K>) {
         for key in self.slots.iter().flatten() {
             if !old.by_key.contains_key(key) {
