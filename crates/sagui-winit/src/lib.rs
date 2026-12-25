@@ -118,6 +118,8 @@ mod inspect_page;
 mod languages;
 #[cfg(any(target_arch = "wasm32", test))]
 mod mirror;
+#[cfg(windows)]
+mod modal;
 mod motion;
 #[cfg(target_arch = "wasm32")]
 mod page_share;
@@ -529,6 +531,9 @@ impl FrameSchedule {
     fn presented(&mut self, animating: bool) {
         self.failures = 0;
         self.deadline = animating.then(|| Instant::now() + Duration::from_millis(8));
+        // A frame drawn while a window is dragged may have set a deadline.
+        #[cfg(windows)]
+        modal::poke();
     }
 
     /// Whether the renderer gave up: it is out of retries, or has none.
@@ -553,6 +558,23 @@ impl FrameSchedule {
         }
         // A frame which is wrong in itself would be wrong for any renderer.
         matches!(error, FrameError::Failed(_))
+    }
+
+    /// Whether `tree` has something new to show that a frame could show now.
+    #[cfg(windows)]
+    fn dirty(&self, window: &Window, tree: &UiTree) -> bool {
+        tree.needs_redraw() && self.ready() && window.inner_size().width > 0
+    }
+
+    /// Whether to draw now: there is something new, or the frame due by `soon`
+    /// is taken.
+    #[cfg(windows)]
+    fn takes(&mut self, window: &Window, tree: &UiTree, soon: Instant) -> bool {
+        let due = self.deadline.is_some_and(|at| at <= soon);
+        if due {
+            self.deadline = None;
+        }
+        due || self.dirty(window, tree)
     }
 
     fn wake(&mut self, window: &Window, now: Instant, next: &mut Option<Instant>) {
@@ -595,6 +617,8 @@ impl WinitAppHandler {
             }
         });
         // Set before the root is built, so views can ask for it while mounting.
+        #[cfg(windows)]
+        modal::install(proxy.clone());
         let dispatcher = {
             let proxy = proxy.clone();
             let shutdown = proxy.clone();
@@ -1082,6 +1106,110 @@ impl WinitAppHandler {
         popup.tree.take_dirty_region();
         popup.tree.finish_frame(Default::default());
         self.frame_presented();
+    }
+
+    /// Runs the timers that are due, and what else waits for the loop to be
+    /// idle. When the next is due.
+    fn run_timers(&mut self, now: Instant) -> Option<Instant> {
+        let mut next: Option<Instant> = None;
+        let mut sooner = |at: Instant| next = Some(next.map_or(at, |old| old.min(at)));
+        if let Some(window) = &self.window
+            && let Some(wait) = files::flush(&mut self.tree, window, self.cursor_pos)
+        {
+            sooner(now + wait);
+        }
+        for sec in &mut self.secondary_windows {
+            if let Some(wait) = files::flush(&mut sec.tree, &sec.window, sec.cursor_pos) {
+                sooner(now + wait);
+            }
+        }
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        extra::tell(&mut self.identity, &mut Moment::Idle(&mut next));
+        // Debounced callbacks. Their writes wake the loop through the observer.
+        // A long press that picks something up writes nothing, so look for it.
+        let elapsed = self.start_time.elapsed();
+        let mut run = |tree: &mut UiTree, window: Option<&Window>| {
+            let idle = !tree.is_dragging();
+            if let Some(at) = tree.tick_timers(elapsed) {
+                let at = now + at.saturating_sub(elapsed);
+                next = Some(next.map_or(at, |old| old.min(at)));
+            }
+            if idle
+                && tree.is_dragging()
+                && let Some(w) = window
+            {
+                w.request_redraw();
+            }
+        };
+        run(&mut self.tree, self.window.as_deref());
+        for secondary in &mut self.secondary_windows {
+            run(&mut secondary.tree, Some(&secondary.window));
+        }
+        for popup in &mut self.tray_popups {
+            run(&mut popup.tree, Some(&popup.window));
+        }
+        next
+    }
+
+    /// What `about_to_wait` does for frames and timers, in a loop of Windows.
+    #[cfg(windows)]
+    fn modal_pass(&mut self) {
+        if !modal::active() {
+            return;
+        }
+        // Frames are drawn when the timer fires, and from here: a menu loop
+        // does not deliver the redraws winit asks for.
+        let fired = modal::answer();
+        if fired {
+            // The timer is too coarse to wait for a frame that is nearly due.
+            let soon = Instant::now() + modal::FRAME;
+            if self
+                .window
+                .as_ref()
+                .is_some_and(|w| self.schedule.takes(w, &self.tree, soon))
+            {
+                self.redraw();
+            }
+            // Backwards, as a renderer that fails for good may close a window.
+            for i in (0..self.secondary_windows.len()).rev() {
+                if let Some(w) = self.secondary_windows.get_mut(i)
+                    && w.schedule.takes(&w.window, &w.tree, soon)
+                {
+                    self.redraw_secondary_window(i);
+                }
+            }
+            for i in (0..self.tray_popups.len()).rev() {
+                if let Some(w) = self.tray_popups.get_mut(i)
+                    && w.schedule.takes(&w.window, &w.tree, soon)
+                {
+                    self.redraw_tray_popup(i);
+                }
+            }
+        }
+        let next = self.run_timers(Instant::now());
+        let main = self
+            .window
+            .as_ref()
+            .map(|w| (&self.schedule, w, &self.tree));
+        let secondary = self.secondary_windows.iter();
+        let popups = self.tray_popups.iter();
+        let mut windows = main
+            .into_iter()
+            .chain(secondary.map(|w| (&w.schedule, &w.window, &w.tree)))
+            .chain(popups.map(|w| (&w.schedule, &w.window, &w.tree)));
+        let mut after = next.map(|at| at.saturating_duration_since(Instant::now()));
+        for (schedule, window, tree) in &mut windows {
+            let frame = if schedule.dirty(window, tree) {
+                Some(Instant::now())
+            } else {
+                schedule.deadline
+            };
+            if let Some(at) = frame {
+                let wait = at.saturating_duration_since(Instant::now());
+                after = Some(after.map_or(wait, |old| old.min(wait)));
+            }
+        }
+        modal::wait(after, fired);
     }
 
     /// Tells a new window's tree which backend draws it. It was given the
@@ -1589,6 +1717,8 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(windows)]
+        modal::leave();
         // What ran may have written what the tree shows.
         #[cfg(all(x11, feature = "gtk-loop"))]
         if gtk_loop::turn() {
@@ -1625,51 +1755,15 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             return;
         }
         let now = Instant::now();
-        let mut next: Option<Instant> = None;
-        let mut sooner = |at: Instant| next = Some(next.map_or(at, |old| old.min(at)));
-        if let Some(window) = &self.window
-            && let Some(wait) = files::flush(&mut self.tree, window, self.cursor_pos)
-        {
-            sooner(now + wait);
-        }
-        for sec in &mut self.secondary_windows {
-            if let Some(wait) = files::flush(&mut sec.tree, &sec.window, sec.cursor_pos) {
-                sooner(now + wait);
-            }
-        }
+        let mut next = self.run_timers(now);
         if let Some(window) = &self.window {
             self.schedule.wake(window, now, &mut next);
         }
-        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-        extra::tell(&mut self.identity, &mut Moment::Idle(&mut next));
         for popup in &mut self.tray_popups {
             popup.schedule.wake(&popup.window, now, &mut next);
         }
         for secondary in &mut self.secondary_windows {
             secondary.schedule.wake(&secondary.window, now, &mut next);
-        }
-        // Debounced callbacks. Their writes wake the loop through the observer.
-        // A long press that picks something up writes nothing, so look for it.
-        let elapsed = self.start_time.elapsed();
-        let mut run = |tree: &mut UiTree, window: Option<&Window>| {
-            let idle = !tree.is_dragging();
-            if let Some(at) = tree.tick_timers(elapsed) {
-                let at = now + at.saturating_sub(elapsed);
-                next = Some(next.map_or(at, |old| old.min(at)));
-            }
-            if idle
-                && tree.is_dragging()
-                && let Some(w) = window
-            {
-                w.request_redraw();
-            }
-        };
-        run(&mut self.tree, self.window.as_deref());
-        for secondary in &mut self.secondary_windows {
-            run(&mut secondary.tree, Some(&secondary.window));
-        }
-        for popup in &mut self.tray_popups {
-            run(&mut popup.tree, Some(&popup.window));
         }
         event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
@@ -1700,10 +1794,14 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     live.sync_live_model();
                 }
                 self.request_reactive_redraws();
+                #[cfg(windows)]
+                self.modal_pass();
             }
             TrayUserEvent::Dispatch(task) => {
                 task();
                 self.request_reactive_redraws();
+                #[cfg(windows)]
+                self.modal_pass();
             }
             #[cfg(feature = "a11y")]
             TrayUserEvent::AccessKit(a11y_event) => {
