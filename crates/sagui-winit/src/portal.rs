@@ -172,13 +172,17 @@ impl<'a> Cursor<'a> {
         self.text(len.into())
     }
 
-    /// The number inside a variant, however many variants are around it.
+    /// The number inside a variant. `Read` puts one variant around another; a
+    /// message with more of them is not the portal's.
     fn number(&mut self) -> Option<u32> {
-        match self.signature()? {
-            "u" => self.u32(),
-            "v" => self.number(),
-            _ => None,
+        for _ in 0..4 {
+            match self.signature()? {
+                "u" => return self.u32(),
+                "v" => {}
+                _ => return None,
+            }
         }
+        None
     }
 }
 
@@ -339,7 +343,7 @@ fn watch(answered: mpsc::Sender<()>, wake: impl Fn()) -> Option<()> {
         ]
     };
     let rule = format!(
-        "type='signal',interface='{SETTINGS}',member='SettingChanged',\
+        "type='signal',sender='{PORTAL}',interface='{SETTINGS}',member='SettingChanged',\
          arg0='{APPEARANCE}',arg1='{SCHEME}'"
     );
     // Listened to before reading, so that no change falls between the two.
@@ -413,5 +417,21 @@ mod tests {
             [0, 1, 2, 3].map(dark_of),
             [None, Some(true), Some(false), None]
         );
+    }
+
+    /// Any program of the session can write to this one.
+    #[test]
+    fn variants_without_end_are_given_up() {
+        let mut body = Vec::new();
+        put_string(&mut body, APPEARANCE);
+        put_string(&mut body, SCHEME);
+        body.extend([1, b'v', 0].repeat(300_000));
+        let signal = Message {
+            kind: SIGNAL,
+            member: "SettingChanged".to_owned(),
+            body,
+            ..Message::default()
+        };
+        assert_eq!(signal.change(), None);
     }
 }
