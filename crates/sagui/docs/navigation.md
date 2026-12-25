@@ -191,8 +191,8 @@ page, and the paths are then under it:
 
 After a reload the pages before are built again when they are returned to.
 
-The back button of a mouse closes an open dialog, menu or `page_stack` page alone,
-without the browser leaving. The browser's own Back button moves through the routes
+The back button of a mouse over an open `page_stack` page closes that page alone,
+and while a dialog or menu is open it does not move the browser either. The browser's own Back button moves through the routes
 only: a `page_stack` page is not in its history.
 
 ## On Android
