@@ -2234,7 +2234,7 @@ impl UiTree {
             let Some(node) = self.nodes.get(id) else {
                 return false;
             };
-            let Some(signal) = node.props.bindings.outer_theme else {
+            let Some(signal) = node.props.bindings.outer_theme() else {
                 return false;
             };
             let mut at = node.parent;
