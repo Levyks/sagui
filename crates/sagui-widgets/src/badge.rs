@@ -204,8 +204,8 @@ impl Widget for BadgeWidget {
             Some(_) => icon_side(&theme) + f64::from(theme.metrics.gap_label),
             None => 0.0,
         };
-        let height = f64::from(caption.line_height + theme.metrics.gap_label);
-        let width = lead + self.text_size.width + f64::from(theme.metrics.gap_label) * 4.0;
+        let height = f64::from(caption.line_height + theme.badge.padding_y * 2.0);
+        let width = lead + self.text_size.width + f64::from(theme.badge.padding_x) * 2.0;
         constraints.constrain(Size::new(width.max(height), height))
     }
 
@@ -213,7 +213,8 @@ impl Widget for BadgeWidget {
         let theme = *cx.theme();
         let (fill, ink) = colors(&theme, self.tone(), state.contains(NodeFlags::DISABLED));
         if let Some(fill) = fill {
-            let radius = bounds.height() as f32 * 0.5;
+            let pill = bounds.height() as f32 * 0.5;
+            let radius = theme.badge.radius.map_or(pill, |r| r.clamp(0.0, pill));
             cx.fill_rounded_rect(crate::chrome::rounded(bounds, radius), fill);
         }
         let icon = icon_side(&theme);

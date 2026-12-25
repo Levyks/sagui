@@ -197,10 +197,10 @@ pub mod prelude {
         RenderPrimitiveStats, apply_image_filter,
     };
     pub use sagui_core::style::{
-        Accent, Alignment, ButtonTokens, CheckTokens, Colors, ContainerTokens, Density, Dock,
-        FloatingTokens, FontFamily, FontSpec, FontWeight, InputTokens, IntoThemeSource, Metrics,
-        MotionTokens, RowTokens, TextStyle, Theme, ThemeMode, ThemeSource, Typography,
-        WindowBackdrop,
+        Accent, Alignment, BadgeTokens, ButtonTokens, CheckTokens, Colors, ContainerTokens,
+        Density, Dock, FloatingTokens, FontFamily, FontSpec, FontWeight, InputTokens,
+        IntoThemeSource, Metrics, MotionTokens, ProgressTokens, RowTokens, SliderTokens, TextStyle,
+        Theme, ThemeMode, ThemeSource, ToastTokens, ToggleTokens, Typography, WindowBackdrop,
     };
     pub use sagui_core::timer::{Debounced, debounce};
     pub use sagui_core::tree::DragSource;

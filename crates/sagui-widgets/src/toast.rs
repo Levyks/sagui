@@ -398,7 +398,7 @@ impl Widget for Layer {
         constraints: BoxConstraints,
     ) -> Size {
         let theme = cx.theme();
-        let widest = f64::from(theme.typography.body.size) * 26.0;
+        let widest = f64::from(theme.toast.width);
         let margin = f64::from(theme.container.padding);
         let room = constraints.max.width - margin * 2.0 - self.inset.x_value();
         let width = widest.min(room.max(0.0));
@@ -416,7 +416,7 @@ impl Widget for Layer {
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
         let theme = cx.theme();
-        let widest = f64::from(theme.typography.body.size) * 26.0;
+        let widest = f64::from(theme.toast.width);
         let margin = f64::from(theme.container.padding);
         let gap = f64::from(theme.floating.padding) * 2.0;
         let inset = self.inset;

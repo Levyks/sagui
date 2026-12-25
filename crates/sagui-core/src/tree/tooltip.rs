@@ -17,8 +17,6 @@ use std::cell::Cell;
 use std::rc::Rc;
 use web_time::Duration;
 
-/// How long the pointer rests before a tooltip appears.
-const DELAY: Duration = Duration::from_millis(500);
 /// After a tooltip closes, a neighbour shows its own at once for this long.
 const WARM_FOR: Duration = Duration::from_millis(500);
 /// Where a tooltip that follows the pointer goes, past the pointer's own shape.
@@ -65,7 +63,8 @@ static DRIVER: Driver = Driver {
 pub struct Tooltip {
     content: Content,
     placement: TooltipPlacement,
-    delay: Duration,
+    /// `None` follows the theme.
+    delay: Option<Duration>,
     driver: &'static Driver,
 }
 
@@ -74,7 +73,7 @@ impl Tooltip {
         Self {
             content,
             placement: TooltipPlacement::default(),
-            delay: DELAY,
+            delay: None,
             driver: &DRIVER,
         }
     }
@@ -95,9 +94,10 @@ impl Tooltip {
         self
     }
 
-    /// How long the pointer rests before the card appears. Default 500 ms.
+    /// How long the pointer rests before the card appears. The default is
+    /// `theme.motion.tooltip_delay`, 500 ms.
     pub fn delay(mut self, delay: Duration) -> Self {
-        self.delay = delay;
+        self.delay = Some(delay);
         self
     }
 }
@@ -163,7 +163,8 @@ impl UiTree {
             return;
         };
         if let Some(tooltip) = &self.nodes[id].props.tooltip {
-            let (driver, delay) = (tooltip.driver, tooltip.delay);
+            let driver = tooltip.driver;
+            let delay = tooltip.delay.unwrap_or(self.theme.motion.tooltip_delay);
             self.tooltips.driver = Some(driver);
             (driver.start)(self, delay);
         }
@@ -191,7 +192,8 @@ impl UiTree {
         let bounds = self.nodes[id].bounds;
         self.tooltips.pointer = Point::new(bounds.x0, bounds.y1);
         if let Some(tooltip) = &self.nodes[id].props.tooltip {
-            let (driver, delay) = (tooltip.driver, tooltip.delay);
+            let driver = tooltip.driver;
+            let delay = tooltip.delay.unwrap_or(self.theme.motion.tooltip_delay);
             self.tooltips.driver = Some(driver);
             (driver.start)(self, delay);
         }

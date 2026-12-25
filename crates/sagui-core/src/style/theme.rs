@@ -116,12 +116,16 @@ pub struct Metrics {
 
 /// How long the short transitions take. Zero makes one instant.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct MotionTokens {
     /// A hover or press look fading out.
     pub fade: Duration,
     /// A switch thumb, tab underline or segment moving, and an expander,
     /// navigation pane or branch of rows opening and closing.
     pub slide: Duration,
+    /// How long the pointer rests before a tooltip appears.
+    /// [`Tooltip::delay`](crate::tree::Tooltip::delay) sets it for one.
+    pub tooltip_delay: Duration,
 }
 
 /// Size and weight of one text role.
@@ -154,6 +158,7 @@ pub struct Typography {
 
 /// Button sizes.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct ButtonTokens {
     /// Smallest height.
     pub height: f32,
@@ -171,6 +176,7 @@ pub struct ButtonTokens {
 
 /// Input sizes (text, password, number, select and date fields).
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct InputTokens {
     /// Smallest height of a single-line input.
     pub height: f32,
@@ -186,6 +192,7 @@ pub struct InputTokens {
 
 /// Checkbox, radio and switch sizes.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct CheckTokens {
     /// Side of the box or circle.
     pub size: f32,
@@ -197,6 +204,7 @@ pub struct CheckTokens {
 
 /// Card and group box sizes.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct ContainerTokens {
     /// Corner radius.
     pub radius: f32,
@@ -206,6 +214,7 @@ pub struct ContainerTokens {
 
 /// List, table and tree row sizes.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct RowTokens {
     /// Row height.
     pub height: f32,
@@ -219,6 +228,7 @@ pub struct RowTokens {
 
 /// Menu, popup and dialog sizes.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct FloatingTokens {
     /// Corner radius of the surface.
     pub radius: f32,
@@ -228,6 +238,56 @@ pub struct FloatingTokens {
     pub row_height: f32,
     /// Corner radius of the fill under a menu row.
     pub row_radius: f32,
+}
+
+/// Sizes of [`slider`] and [`range_slider`].
+///
+/// [`slider`]: https://docs.rs/sagui/latest/sagui/prelude/fn.slider.html
+/// [`range_slider`]: https://docs.rs/sagui/latest/sagui/widgets/fn.range_slider.html
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct SliderTokens {
+    /// Diameter of a thumb.
+    pub thumb: f32,
+    /// Thickness of the track, at most that of the thumb.
+    pub track: f32,
+}
+
+/// Sizes of the track of a switch. The knob follows the height.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct ToggleTokens {
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Sizes of a progress bar.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct ProgressTokens {
+    /// Height of a bar that was given none.
+    pub height: f32,
+}
+
+/// Geometry of badges and count pills. Their height is a line of caption text
+/// and the padding above and below it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct BadgeTokens {
+    /// Corner radius; `None` rounds the ends fully.
+    pub radius: Option<f32>,
+    /// Space left and right of the text.
+    pub padding_x: f32,
+    /// Space above and below the line of text.
+    pub padding_y: f32,
+}
+
+/// Geometry of toasts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct ToastTokens {
+    /// Width in a window with room for it.
+    pub width: f32,
 }
 
 /// Accent colour of a theme. `Indigo` and `Blue` are tuned by hand; the others
@@ -310,6 +370,11 @@ pub struct Theme {
     pub row: RowTokens,
     /// Menu, popup and dialog sizes.
     pub floating: FloatingTokens,
+    pub slider: SliderTokens,
+    pub toggle: ToggleTokens,
+    pub progress: ProgressTokens,
+    pub badge: BadgeTokens,
+    pub toast: ToastTokens,
     /// Transition times.
     pub motion: MotionTokens,
     preset: Preset,
@@ -336,6 +401,11 @@ impl PartialEq for Theme {
             container,
             row,
             floating,
+            slider,
+            toggle,
+            progress,
+            badge,
+            toast,
             motion,
             preset,
             accent_colors,
@@ -351,6 +421,11 @@ impl PartialEq for Theme {
             && container == other.container
             && row == other.row
             && floating == other.floating
+            && slider == other.slider
+            && toggle == other.toggle
+            && progress == other.progress
+            && badge == other.badge
+            && toast == other.toast
             && motion == other.motion
             && preset == other.preset
             && accent_colors == other.accent_colors
@@ -450,9 +525,25 @@ impl Theme {
                 row_height: 28.0,
                 row_radius: check_radius,
             },
+            slider: SliderTokens {
+                thumb: 16.0,
+                track: 4.0,
+            },
+            toggle: ToggleTokens {
+                width: 32.0,
+                height: 18.0,
+            },
+            progress: ProgressTokens { height: 6.0 },
+            badge: BadgeTokens {
+                radius: None,
+                padding_x: 8.0,
+                padding_y: 2.0,
+            },
+            toast: ToastTokens { width: 364.0 },
             motion: MotionTokens {
                 fade: Duration::from_millis(100),
                 slide: Duration::from_millis(150),
+                tooltip_delay: Duration::from_millis(500),
             },
             preset,
             accent_colors: None,

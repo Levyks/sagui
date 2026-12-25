@@ -101,10 +101,8 @@ impl ToggleSwitchWidget {
     }
 }
 
-/// The switch is two checkboxes long and a little taller than one.
 fn track_size(theme: &Theme) -> Size {
-    let side = f64::from(theme.check.size);
-    Size::new(side * 2.0, side + 2.0)
+    Size::new(theme.toggle.width.into(), theme.toggle.height.into())
 }
 
 /// Track and knob.

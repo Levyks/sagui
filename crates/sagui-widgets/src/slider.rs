@@ -63,7 +63,7 @@ impl Track {
     /// The bar with the part from `from` to `to` filled.
     fn paint(self, cx: &mut PaintCx<'_>, from: f64, to: f64, disabled: bool) {
         let colors = cx.theme().colors;
-        let width = self.thumb * 0.25;
+        let width = f64::from(cx.theme().slider.track).min(self.thumb);
         let bar = |a: Point, b: Point| {
             if self.vertical {
                 Rect::new(a.x - width * 0.5, b.y, a.x + width * 0.5, a.y)
@@ -132,7 +132,7 @@ fn measure_track(
     text_size: Size,
     constraints: BoxConstraints,
 ) -> (Size, Layout) {
-    let thumb = f64::from(theme.check.size);
+    let thumb = f64::from(theme.slider.thumb);
     let gap = f64::from(theme.metrics.gap_label);
     let across = crate::chrome::choice_height(theme, thumb + gap * 2.0);
     let mut track = Track {

@@ -142,10 +142,9 @@ impl Widget for ProgressBarWidget {
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        // Three eighths of a checkbox: 6 DIP at the default sizes.
         let height = self
             .height
-            .unwrap_or_else(|| f64::from(cx.theme().check.size) * 0.375);
+            .unwrap_or_else(|| f64::from(cx.theme().progress.height));
         Size::new(self.width.min(constraints.max.width), height)
     }
 
