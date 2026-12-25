@@ -14,6 +14,25 @@ struct Filter {
     text: Option<String>,
     input: bool,
 }
+/// What a failure says was looked for, such as `CheckBox "Ada"`.
+impl std::fmt::Display for Filter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.role {
+            Some(role) => write!(f, "{role:?}")?,
+            None if self.input => f.write_str("input")?,
+            None if self.test_id.is_some() => f.write_str("test id")?,
+            None if self.text.is_some() => f.write_str("text")?,
+            None => f.write_str("node")?,
+        }
+        for value in [&self.label, &self.test_id, &self.text]
+            .into_iter()
+            .flatten()
+        {
+            write!(f, " {value:?}")?;
+        }
+        Ok(())
+    }
+}
 impl Filter {
     fn matches(&self, n: &SemanticNode) -> bool {
         self.role.is_none_or(|role| role == n.node.role())
@@ -45,6 +64,14 @@ pub struct Locator<'a> {
 macro_rules! named {
     ($name:ident,$role:ident) => {
         pub fn $name(&mut self, label: &str) -> Locator<'_> {
+            self.by_role(Role::$role).name(label)
+        }
+    };
+}
+/// The same shortcuts inside what a locator finds, such as a button of a row.
+macro_rules! scoped {
+    ($name:ident,$role:ident) => {
+        pub fn $name(self, label: &str) -> Self {
             self.by_role(Role::$role).name(label)
         }
     };
@@ -286,14 +313,33 @@ impl<'a> Locator<'a> {
         self.filter.role = Some(role);
         self
     }
-    pub fn button(self, label: &str) -> Self {
-        self.by_role(Role::Button).name(label)
+    scoped!(button, Button);
+    scoped!(checkbox, CheckBox);
+    scoped!(radio, RadioButton);
+    scoped!(tab, Tab);
+    scoped!(tree_item, TreeItem);
+    scoped!(dialog, Dialog);
+    scoped!(option, ListBoxOption);
+    scoped!(row, Row);
+    scoped!(cell, GridCell);
+    scoped!(menu_item, MenuItem);
+    /// A text box, password box or number field inside this one.
+    pub fn input(mut self, label: &str) -> Self {
+        self.parents.push(std::mem::take(&mut self.filter));
+        self.filter.input = true;
+        self.name(label)
     }
-    pub fn tree_item(self, label: &str) -> Self {
-        self.by_role(Role::TreeItem).name(label)
+    /// What shows `text` inside this one.
+    pub fn by_text(mut self, text: &str) -> Self {
+        self.parents.push(std::mem::take(&mut self.filter));
+        self.filter.text = Some(text.into());
+        self
     }
-    pub fn cell(self, label: &str) -> Self {
-        self.by_role(Role::GridCell).name(label)
+    /// The view with this `test_id` inside this one.
+    pub fn by_test_id(mut self, id: &str) -> Self {
+        self.parents.push(std::mem::take(&mut self.filter));
+        self.filter.test_id = Some(id.into());
+        self
     }
     #[track_caller]
     fn matches(&mut self) -> Vec<SemanticNode> {
@@ -307,7 +353,7 @@ impl<'a> Locator<'a> {
                 .collect::<Vec<_>>();
             assert!(
                 candidates.len() == 1,
-                "expected one scope {p:?}, found {}\n{}",
+                "expected one scope {p}, found {}\n{}",
                 candidates.len(),
                 listing(&nodes, candidates.iter().copied())
             );
@@ -361,15 +407,11 @@ impl<'a> Locator<'a> {
     pub fn resolve(&mut self) -> SemanticNode {
         let mut found = self.matches();
         if found.is_empty() {
-            panic!(
-                "No match for {:?}. Nearest:\n{}",
-                self.filter,
-                self.nearest()
-            );
+            panic!("No match for {}. Nearest:\n{}", self.filter, self.nearest());
         }
         assert!(
             found.len() == 1,
-            "expected one {:?}, found {}\n{}",
+            "expected one {}, found {}\n{}",
             self.filter,
             found.len(),
             listing(&self.ui.semantics(), &found)
@@ -403,7 +445,7 @@ impl<'a> Locator<'a> {
         let bounds = part(&n).intersect(n.clip);
         assert!(
             visible(&n) && bounds.area() > 0. && !n.node.is_disabled(),
-            "hidden, clipped or disabled {:?}\n{}",
+            "hidden, clipped or disabled {}\n{}",
             self.filter,
             self.describe(&n)
         );
@@ -411,30 +453,65 @@ impl<'a> Locator<'a> {
         let hit = self.ui.hit_test(p);
         assert!(
             hit.is_some_and(|id| self.ui.tree.is_descendant_of(id, n.owner)),
-            "covered target {:?} at {p:?} by {}\n{}",
+            "covered target {} at {p:?} by {}\n{}",
             self.filter,
             hit.map_or_else(|| "nothing".into(), |id| self.ui.tree.node_path(id)),
             self.describe(&n)
         );
         p
     }
+    /// Scrolls a list or table to the row that `filter` names, unless it is
+    /// there already. `scopes` is how many of the parents it is inside.
+    #[track_caller]
+    fn reveal(&mut self, filter: &Filter, scopes: usize) {
+        self.ui.pump_frame();
+        let nodes = self.ui.semantics();
+        let mut root = WINDOW_ROOT_ID;
+        let mut owner = None;
+        for parent in &self.parents[..scopes] {
+            let found: Vec<_> = nodes
+                .iter()
+                .filter(|n| parent.matches(n) && within(&nodes, n, root))
+                .collect();
+            assert!(
+                found.len() == 1,
+                "expected one scope {parent}, found {}\n{}",
+                found.len(),
+                listing(&nodes, found.iter().copied())
+            );
+            root = found[0].id;
+            owner = Some(found[0].owner);
+        }
+        if nodes
+            .iter()
+            .any(|n| filter.matches(n) && within(&nodes, n, root))
+        {
+            return;
+        }
+        let (Some(role), Some(label)) = (filter.role, &filter.label) else {
+            return;
+        };
+        let mut found = self.ui.tree.reveal_virtual(role, label, owner);
+        // A cell is found by the name of its row.
+        if found == 0 && role == Role::GridCell {
+            found = self.ui.tree.reveal_virtual(Role::Row, label, owner);
+        }
+        assert_eq!(
+            found, 1,
+            "expected one virtual item {filter}, found {found}"
+        );
+    }
+
     #[track_caller]
     pub fn scroll_into_view(&mut self) {
-        if self.matches().is_empty()
-            && let (Some(role), Some(label)) = (self.filter.role, &self.filter.label)
-        {
-            let scope = self.parents.last().map(|filter| {
-                let nodes = self.ui.semantics();
-                let candidates: Vec<_> = nodes.iter().filter(|n| filter.matches(n)).collect();
-                assert!(
-                    candidates.len() == 1,
-                    "expected a unique parent\n{}",
-                    listing(&nodes, candidates.iter().copied())
-                );
-                candidates[0].owner
-            });
-            let n = self.ui.tree.reveal_virtual(role, label, scope);
-            assert_eq!(n, 1, "expected one virtual item named {label:?}, found {n}");
+        // The scopes first: a row has to be there before a cell of it can be.
+        for scope in 0..self.parents.len() {
+            let filter = self.parents[scope].clone();
+            self.reveal(&filter, scope);
+        }
+        if self.matches().is_empty() {
+            let filter = self.filter.clone();
+            self.reveal(&filter, self.parents.len());
         }
         for _ in 0..16 {
             let n = self.resolve();
@@ -458,6 +535,12 @@ impl<'a> Locator<'a> {
     pub fn double_click(&mut self) {
         let p = self.point(|n| n.bounds);
         self.ui.double_click_at(p);
+    }
+    /// A right click, which opens a context menu.
+    #[track_caller]
+    pub fn right_click(&mut self) {
+        let p = self.point(|n| n.bounds);
+        self.ui.right_click_at(p);
     }
     pub fn tap(&mut self) {
         let p = self.point(|n| n.bounds);
@@ -566,7 +649,7 @@ impl<'a> Locator<'a> {
         assert_eq!(
             found.len(),
             count,
-            "{:?}\n{}",
+            "{}\n{}",
             self.filter,
             listing(&self.ui.semantics(), &found)
         );
@@ -574,12 +657,7 @@ impl<'a> Locator<'a> {
     #[track_caller]
     pub fn expect_visible(&mut self) {
         let n = self.resolve();
-        assert!(
-            visible(&n),
-            "hidden {:?}\n{}",
-            self.filter,
-            self.describe(&n)
-        );
+        assert!(visible(&n), "hidden {}\n{}", self.filter, self.describe(&n));
     }
     pub fn expect_hidden(&mut self) {
         assert!(self.matches().iter().all(|n| !visible(n)));
@@ -605,6 +683,20 @@ impl<'a> Locator<'a> {
     pub fn expect_selected(&mut self) {
         assert_eq!(self.resolve().node.is_selected(), Some(true));
     }
+    /// Expects the field to be marked invalid, with `message` in its description,
+    /// which is how assistive technology says it.
+    #[track_caller]
+    pub fn expect_error(&mut self, message: &str) {
+        let n = self.resolve();
+        let described = n.node.description().unwrap_or_default();
+        assert!(
+            n.node.invalid().is_some() && described.contains(message),
+            "expected the error {message:?} on {}, described {described:?}\n{}",
+            self.filter,
+            self.describe(&n)
+        );
+    }
+    #[track_caller]
     pub fn expect_value(&mut self, value: &str) {
         let n = self.resolve();
         assert_ne!(n.node.role(), Role::PasswordInput);
