@@ -57,6 +57,8 @@ $symbols = [ordered]@{
     'two fingers'         = 'touch', 'TouchGesture', 'pinch_touch'
     'system services'     = 'system', 'Desktop'
     'theme scopes'        = 'tree', 'UiTree', 'sync_scopes'
+    'window memory'       = 'memory', 'Keeper'
+    'single instance'     = 'instance', 'windows'
 }
 
 $flags = $env:RUSTFLAGS

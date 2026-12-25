@@ -762,3 +762,30 @@ mod look {
         ui.assert_accessible();
     }
 }
+
+/// docs/desktop.md
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+mod desktop {
+    use sagui::prelude::*;
+
+    fn notes(second: Signal<u32>) -> App {
+        App::new()
+            .title("Notes")
+            .app_id("dev.example.notes")
+            .remember_window()
+            .single_instance(move |start| {
+                for file in &start.args {
+                    // A relative path is from the folder of the second start.
+                    let path = start.cwd.join(file);
+                    println!("open {}", path.display());
+                }
+                second.update(|n| *n += 1);
+            })
+    }
+
+    #[test]
+    fn both_are_asked_of_the_host() {
+        let app = notes(signal(0));
+        assert_eq!(app.config().extensions.len(), 2);
+    }
+}

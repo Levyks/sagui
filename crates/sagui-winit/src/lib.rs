@@ -284,27 +284,9 @@ impl PlatformHost for WinitPlatformHost {
             }
         };
 
-        // Both go by the name of the application, and a second start ends in the
-        // second of them, before there is a window.
-        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        #[cfg_attr(any(target_arch = "wasm32", target_os = "android"), allow(unused_mut))]
         let mut config = config;
-        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-        let (keeper, instance) = {
-            let named = |what| {
-                let id = config.app_id.as_deref();
-                id.unwrap_or_else(|| panic!("App::{what} needs App::app_id"))
-            };
-            let remember = config.remember_window.take();
-            let remember = remember.and_then(|r| r.downcast::<memory::Remember>().ok());
-            let keeper = remember.map(|r| (r.0)(named("remember_window"), config.size));
-            let single = config.single_instance.take();
-            let single = single.and_then(|s| s.downcast::<instance::Instance>().ok());
-            let instance = single.and_then(|s| {
-                let id = named("single_instance").to_owned();
-                s.claim(&id)
-            });
-            (keeper, instance)
-        };
+        let extensions = std::mem::take(&mut config.extensions);
 
         let event_loop = EventLoop::<TrayUserEvent>::with_user_event()
             .build()
@@ -318,10 +300,10 @@ impl PlatformHost for WinitPlatformHost {
 
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut handler = WinitAppHandler::new(config, build_root, backend_chain, proxy);
-        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-        {
-            handler.keeper = keeper;
-            handler.on_window = instance.map(|i| i.serve(handler.dispatcher.clone()));
+        // What only some applications ask for adds itself. A second start of a
+        // single instance ends here, before there is a window.
+        for extend in extensions {
+            extend(&mut handler);
         }
 
         // An error here is the display going away, a compositor or a server

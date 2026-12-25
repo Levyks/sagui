@@ -1,6 +1,6 @@
 # System services
 
-Links, sharing, files, permissions and notifications, with the same calls on every platform. They are in `sagui::system`.
+Links, sharing, files, permissions and notifications, with the same calls on every platform. They are in `sagui::system`. Remembering the window and running one copy of a desktop application are in [Desktop applications](desktop.md).
 
 ```rust
 use sagui::prelude::*;

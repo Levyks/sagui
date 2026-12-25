@@ -1,5 +1,6 @@
 //! `App::remember_window`: where the main window was, kept in a small file.
 
+use crate::WinitAppHandler;
 use sagui_core::app::App;
 use sagui_core::geometry::Size;
 use std::io::Read;
@@ -37,15 +38,19 @@ pub(crate) trait Keep {
     fn save(&mut self, window: &Window);
 }
 
-/// What `App::remember_window` leaves in the configuration.
-/// It is given the application's name and the size the window is first made with.
-pub(crate) struct Remember(pub(crate) fn(&str, Size) -> Box<dyn Keep>);
-
 /// Where the main window was and how large, when it was last closed.
 #[doc(hidden)]
 pub fn remember_window(app: App) -> App {
     app.configure_host(|config| {
-        config.remember_window = Some(Box::new(Remember(keeper)));
+        config.extensions.push(Box::new(|host| {
+            let Some(host) = host.downcast_mut::<WinitAppHandler>() else {
+                return;
+            };
+            let Some(app_id) = &host.app_id else {
+                panic!("App::remember_window needs App::app_id");
+            };
+            host.keeper = Some(keeper(app_id, host.initial_size));
+        }));
     })
 }
 

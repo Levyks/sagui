@@ -57,7 +57,8 @@ fn place(app_id: &str) -> Option<String> {
         .filter(char::is_ascii_alphanumeric)
         .take(16)
         .collect();
-    Some(format!("{}/{app_id}-{display}", dir.to_str()?))
+    let dash = if display.is_empty() { "" } else { "-" };
+    Some(format!("{}/{app_id}{dash}{display}", dir.to_str()?))
 }
 
 pub(super) fn claim(app_id: &str, message: &[u8]) -> Start {

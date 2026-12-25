@@ -4,6 +4,7 @@
 //! With any doubt the application starts as usual: a second copy is a smaller
 //! fault than an application that does not open.
 
+use crate::WinitAppHandler;
 use sagui_core::app::App;
 use sagui_core::platform::{SecondStart, UiDispatcher};
 use std::cell::RefCell;
@@ -36,22 +37,24 @@ pub(crate) fn closing() {
 
 type Handler = Box<dyn FnMut(SecondStart)>;
 
-/// What `App::single_instance` leaves in the configuration, so that only an
-/// application that calls it links any of this.
-pub(crate) struct Instance {
-    handler: Handler,
-    claim: fn(&str) -> Option<system::Claim>,
-    serve: fn(system::Claim, UiDispatcher),
-}
-
 #[doc(hidden)]
 pub fn single_instance(app: App, on_second_start: impl FnMut(SecondStart) + 'static) -> App {
-    let instance = Instance {
-        handler: Box::new(on_second_start),
-        claim,
-        serve: system::serve,
-    };
-    app.configure_host(|config| config.single_instance = Some(Box::new(instance)))
+    let handler: Handler = Box::new(on_second_start);
+    app.configure_host(|config| {
+        config.extensions.push(Box::new(|host| {
+            let Some(host) = host.downcast_mut::<WinitAppHandler>() else {
+                return;
+            };
+            let Some(app_id) = &host.app_id else {
+                panic!("App::single_instance needs App::app_id");
+            };
+            let Some(claim) = claim(app_id) else {
+                return;
+            };
+            listen(claim, handler, host.dispatcher.clone());
+            host.on_window = Some(watch);
+        }));
+    })
 }
 
 /// The claim of the running copy. A second start does not come back from here.
@@ -65,34 +68,16 @@ fn claim(app_id: &str) -> Option<system::Claim> {
     }
 }
 
-/// A claim that is not yet listening.
-pub(crate) struct Claimed {
-    claim: system::Claim,
-    handler: Handler,
-    serve: fn(system::Claim, UiDispatcher),
+/// Takes second starts from now on.
+fn listen(claim: system::Claim, handler: Handler, dispatcher: UiDispatcher) {
+    RUNNING.with_borrow_mut(|running| running.handler = Some(handler));
+    system::serve(claim, dispatcher);
 }
 
-impl Instance {
-    /// Before the event loop, the window and any renderer.
-    pub(crate) fn claim(self, app_id: &str) -> Option<Claimed> {
-        Some(Claimed {
-            claim: (self.claim)(app_id)?,
-            handler: self.handler,
-            serve: self.serve,
-        })
-    }
-}
-
-impl Claimed {
-    /// Takes second starts from now on. Returns what is to be told the window.
-    pub(crate) fn serve(self, dispatcher: UiDispatcher) -> fn(&Arc<Window>) {
-        RUNNING.with_borrow_mut(|running| running.handler = Some(self.handler));
-        (self.serve)(self.claim, dispatcher);
-        |window| {
-            let window = Arc::downgrade(window);
-            RUNNING.with_borrow_mut(|running| running.window = Some(window));
-        }
-    }
+/// The window a second start brings to the front.
+fn watch(window: &Arc<Window>) {
+    let window = Arc::downgrade(window);
+    RUNNING.with_borrow_mut(|running| running.window = Some(window));
 }
 
 #[derive(Default)]

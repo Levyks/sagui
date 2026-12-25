@@ -13,6 +13,7 @@ export const guides = [
     ['tree', 'Trees', 'Checks, filters and lazy branches.'],
     ['popups', 'Popups and dialogs', 'Menus, pickers, dialogs, command palette.'],
     ['navigation-and-feedback', 'Navigation and feedback', 'Panes, toasts, badges and empty places.'],
+    ['desktop', 'Desktop applications', 'The window where it was, and one copy at a time.'],
     ['drag-and-drop', 'Drag and drop', 'Between views, and files from outside.'],
     ['phone', 'Views for phones', 'Pages, sheets, a bottom bar, gestures.'],
     ['system', 'System services', 'Links, sharing, files, notifications.'],

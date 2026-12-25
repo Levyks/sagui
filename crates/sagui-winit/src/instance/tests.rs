@@ -67,14 +67,13 @@ fn a_second_process_hands_over_and_ends() {
     let seen: Rc<RefCell<Vec<SecondStart>>> = Rc::default();
     let into = seen.clone();
     let (sender, tasks) = std::sync::mpsc::channel();
-    Claimed {
+    listen(
         claim,
-        handler: Box::new(move |second| into.borrow_mut().push(second)),
-        serve: system::serve,
-    }
-    .serve(UiDispatcher::new(move |task| {
-        let _ = sender.send(task);
-    }));
+        Box::new(move |second| into.borrow_mut().push(second)),
+        UiDispatcher::new(move |task| {
+            let _ = sender.send(task);
+        }),
+    );
     let mut children: Vec<_> = (0..2)
         .map(|_| {
             std::process::Command::new(std::env::current_exe().unwrap())
