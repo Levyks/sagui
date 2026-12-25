@@ -1,3 +1,4 @@
+import { rmSync } from 'node:fs';
 import { defineConfig } from 'astro/config';
 import { unified } from '@astrojs/markdown-remark';
 import { join } from 'node:path';
@@ -42,7 +43,13 @@ const liveDemos = {
   },
 };
 
+// A build starts clean, since a change in how guides are read does not show in their
+// text, and leaves alone what a running dev server keeps.
+const cacheDir = process.argv.includes('build') ? './node_modules/.astro-build' : './node_modules/.astro';
+if (process.argv.includes('build')) rmSync(new URL(cacheDir, import.meta.url), { recursive: true, force: true });
+
 export default defineConfig({
+  cacheDir,
   site: 'https://levyks.github.io',
   base,
   integrations: [liveDemos],
