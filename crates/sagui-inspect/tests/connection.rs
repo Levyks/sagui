@@ -16,14 +16,29 @@ fn raw(card: &Card, line: &str) -> Option<String> {
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
-    stream.write_all(line.as_bytes()).unwrap();
-    stream.write_all(b"\n").unwrap();
+    // It may hang up before it has heard all of a long line.
+    let line = format!("{line}\n");
+    if let Err(e) = stream.write_all(line.as_bytes()) {
+        use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset};
+        assert!(
+            matches!(e.kind(), BrokenPipe | ConnectionAborted | ConnectionReset),
+            "{e}"
+        );
+        return None;
+    }
     let mut out = String::new();
     match BufReader::new(stream).read_line(&mut out) {
         Ok(n) if n > 0 => Some(out),
         Ok(_) => None,
         // Closed with our line unread.
-        Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => None,
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+            ) =>
+        {
+            None
+        }
         Err(e) => panic!("still open without an answer: {e}"),
     }
 }
