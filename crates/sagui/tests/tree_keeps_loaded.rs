@@ -1,14 +1,14 @@
 //! What is selected or checked among loaded children stays so while their rows
 //! are not there, and goes when the source or a later load no longer has them.
 #![cfg(feature = "headless")]
-use sagui::{core::event::Modifiers, headless::TestApp, prelude::*, widgets::TreeLoad};
+use sagui::{core::event::Modifiers, headless::TestApp, prelude::*, widgets::Reply};
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
 /// A branch 1 with children 10 and 11, loaded by hand, beside a leaf 2.
 struct App {
     ui: TestApp,
     source: RwSignal<Vec<u32>>,
-    loads: Rc<RefCell<Vec<TreeLoad<u32, u32>>>>,
+    loads: Rc<RefCell<Vec<Reply<u32>>>>,
     selected: RwSignal<HashSet<u32>>,
     checks: RwSignal<CheckSet<u32>>,
 }
@@ -16,14 +16,17 @@ struct App {
 impl App {
     fn new() -> Self {
         let source = signal(vec![1u32, 2]);
-        let loads: Rc<RefCell<Vec<TreeLoad<u32, u32>>>> = Rc::default();
+        let loads: Rc<RefCell<Vec<Reply<u32>>>> = Rc::default();
         let selected = signal(HashSet::new());
         let checks = signal(CheckSet::default());
         let pending = loads.clone();
         let ui = TestApp::builder().mount(move || {
             tree(source, |i: &u32| *i)
                 .label(|i| ["2", "B", "L", "", "", "", "", "", "", "", "X", "Y"][*i as usize])
-                .lazy(|i| *i == 1, move |_, load| pending.borrow_mut().push(load))
+                .load_children(
+                    |i| *i == 1,
+                    move |_, reply| pending.borrow_mut().push(reply),
+                )
                 .checkboxes()
                 .checked(checks)
                 .selected_many(selected)
@@ -42,8 +45,8 @@ impl App {
 
     fn answer(&mut self, children: &[u32]) {
         let load = self.loads.borrow_mut().pop().expect("no load asked for");
-        assert!(load.complete(children.to_vec()));
-        self.ui.pump_frame();
+        load.page(children.to_vec(), false);
+        self.ui.run_tasks();
     }
 
     /// Selects and checks X, closes B and writes the source.

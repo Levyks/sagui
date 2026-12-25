@@ -87,6 +87,8 @@ tree(folders, |folder| folder.id)
     )
 ```
 
+What is selected or checked among children that `load_children` got stays so while the items are written again without them, but `CheckSet::set` does not reach those rows until their branch loads again.
+
 While it waits, the branch shows a loading row. A failure shows the message with Retry, which the pointer, the Right key or closing and opening the branch trigger. A branch that loads nothing shows "No items". Completions are rejected after the request is invalidated. A pending branch inherits the latest cascade intent.
 
 The top rows can come from `remote(..)`: `tree(remote(load).page_size(100), |folder| folder.id)`. It shows the same rows, asks for the next page when the end comes into view and receives the `.filter_text` value as `Query::text`. `.filter(..)` still applies to what was loaded.

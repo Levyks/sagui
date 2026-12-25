@@ -92,6 +92,8 @@ pub(super) struct Entry {
     pub label: String,
     pub icon: Option<Icon>,
     pub lazy: bool,
+    /// Shows what a load answered.
+    pub answered: bool,
     pub loading: bool,
     pub failed: bool,
     /// Boxed: few entries are state rows, and every entry is walked over.
@@ -125,6 +127,7 @@ impl Entry {
             label: String::new(),
             icon: None,
             lazy: false,
+            answered: false,
             loading: false,
             failed: false,
             note: None,
@@ -166,6 +169,7 @@ impl Model {
         entry.label = item.label;
         entry.icon = item.icon;
         entry.lazy = item.lazy && !matches!(item.load, LoadState::Ready);
+        entry.answered = matches!(item.load, LoadState::Ready);
         entry.loading = matches!(item.load, LoadState::Pending);
         entry.failed = matches!(item.load, LoadState::Failed(_));
         if item.lazy {

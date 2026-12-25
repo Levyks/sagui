@@ -1278,15 +1278,10 @@ impl Widget for TreeWidget {
             } else {
                 reorder.event(self, cx, event, b, state)
             };
+            self.reorder = Some(reorder);
             if let Some(taken) = taken {
-                self.reorder = Some(reorder);
                 return taken;
             }
-            if let Some(press) = reorder.replay() {
-                // Without the plugin, which would hold it back again.
-                self.event(cx, &press, b, state);
-            }
-            self.reorder = Some(reorder);
         }
         match *event {
             Event::PointerMove { pos, .. } => {
