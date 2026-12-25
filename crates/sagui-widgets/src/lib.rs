@@ -466,7 +466,8 @@ pub use misc::{
 };
 pub use multiline_textbox::{MultiLineTextBox, multi_line_text_box};
 pub use nav_view::{
-    NavItem, NavigationView, PaneDisplayMode, nav_factory_item, nav_item, navigation_view,
+    NavItem, NavigationView, PaneDisplayMode, nav_factory_item, nav_item, nav_section,
+    navigation_view,
 };
 pub use numeric::{NumberValue, NumericUpDown, numeric_up_down};
 pub use page_stack::{PageStack, Pages, page_stack};
