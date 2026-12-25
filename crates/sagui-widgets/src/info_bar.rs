@@ -308,10 +308,18 @@ impl Widget for Bar {
         let y = top + ((row - text.height) * 0.5).max(0.0);
         cx.arrange_child(children[0], Rect::from_origin_size(Point::new(x, y), text));
         let mut right = bounds.x1 - pad;
+        // Actions beside the text are in the middle of the bar, and the close
+        // button stays level with them, after them also for the eye.
+        let beside = if self.actions > 0 && !self.below {
+            (text.height.max(row) - row) * 0.5
+        } else {
+            0.0
+        };
         if self.close.is_some()
             && let Some(&close) = children.last()
         {
-            cx.arrange_child(close, Rect::new(right - row, top, right, top + row));
+            let at = top + beside;
+            cx.arrange_child(close, Rect::new(right - row, at, right, at + row));
             right -= row + gap;
         }
         let acts = &self.sizes[1..=self.actions];
