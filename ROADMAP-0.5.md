@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 147/152 tasks. 0.4.1: 16/16, 0.5.0: 131/136 |
-| Next action | M31, M34, then E04, E07, E08 |
-| Last verified task | M32 |
+| Progress | 152/152 tasks. 0.4.1: 16/16, 0.5.0: 136/136 |
+| Next action | The author pushes and publishes |
+| Last verified task | E08 |
 | Waiting on the author | Pushing and publishing 0.5.0. A push to `main` also publishes the documentation site |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -79,6 +79,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24, 1b7da9c | N06 | 2,397 tests; draw commands equal to before over 33,800 and 10,224 frames; all sizes within limits | none |
 | 2026-12-25, 2ced037 | M30 | three independent reviews with attacks; tried by the author with an AI agent; an application without the feature is byte for byte the same | a real phone, macOS and Linux windows; browser other than Chrome and Firefox |
 | 2026-12-25, d324e98 | M29 M32 | two reviews with some 30 findings fixed; the author on an Android 17 phone: pinch, vibration, swipes, text selection, accents, TalkBack; Android 8 on an emulator | Android 9 to 16, an iPhone, camera and location prompts on a phone, the CI job |
+| 2026-12-25 / 32f3711 | M31 M34 E04 E07 E08 | Final review by five fresh readers (core, data, controls, hosts, public API and newcomer); everything they proved is fixed with tests. On 32f3711 with the newest dependencies: 2,731 tests on Windows, 2,727 on Debian, all renderers, consumers, size limits, Rust 1.92, Android clippy, macOS check, doctests, 18 packages built from their archives. On a68b86c, one unused import earlier: ten browser runs (canvas and sw, Chrome and Firefox, touch) and the site's 82 pages. Desktop services tried on Windows and X11. | macOS is compiled only, its web view not even that; iPhone and Safari never tried. Left out on purpose, compatible later: required on check boxes, .style on date, colour and select fields, type-ahead in trees, tree state from bindings. |
 
 ## Decisions already made
 
@@ -401,21 +402,21 @@ table(orders, |o| o.id)
 - [x] **M28** `cargo add sagui` gives the best setup for each platform without choosing features (asked for by the author on 2026-12-24): Direct2D falling back to GDI on Windows, Canvas 2D in the browser, software on Linux and macOS, through one default feature resolved by target. Software and every other renderer stay selectable, a default Windows or browser build neither links nor compiles what it does not use, and README and guides start from `cargo add sagui`.
 - [x] **M29** Android (the author wants it in 0.5.0, 2026-12-24; built in another session on `wip/android`): the system's own Canvas in a view, text input, accessibility and a Gradle template; Android becomes the `native` renderer of its target. Say what was tried on which phone and what is missing.
 - [x] **M30** The inspector (the author wants it in 0.5.0; built in another session on `wip/inspector`): `sagui-inspect` as a window, a command line and an MCP server for running applications. An application without the `inspect` feature carries none of it, and the connection is safe by default.
-- [ ] **M31** The documentation site (the author wants it in 0.5.0; built in another session on `wip/w-site`) replaces the web catalog, updated to the final state of everything else. Publishing it needs the author's yes.
+- [x] **M31** The documentation site (the author wants it in 0.5.0; built in another session on `wip/w-site`) replaces the web catalog, updated to the final state of everything else. Publishing it needs the author's yes.
 - [x] **M32** The best experience on touch screens (the author: "all of it, I want it to be the best possible experience", 2026-12-24; built in the Android session, in pieces): selecting text by touch with handles and a Cut, Copy, Paste bar, the user's font size; a page stack tied to Back, a bottom bar and a side pane that becomes one; sheets that dialogs and dropdowns use on small screens, pull to refresh, swipe actions; vibration, stretch at the end of a scroll, pinch to zoom; links, sharing, files and photos, permissions, notifications. In core and widgets for every touch screen, and not linked where unused. iOS is not part of 0.5.0 (the author, 2026-12-24).
 - [x] **M33** Emoji in colour: Direct2D, and the software renderer and wgpu with bitmap and COLR fonts, joined sequences, text symbols unchanged (found while running on Linux, 2026-12-24).
-- [ ] **M34** What a desktop application needs of the system (the author: "Yes, all six", 2026-12-25): notifications on Windows and Linux, sharing through Windows, opening a file in its application and showing it in its folder, choosing a folder without stopping the window, the window's size and place remembered, and one running copy. On one identity, `App::app_id`. macOS compiled only.
+- [x] **M34** What a desktop application needs of the system (the author: "Yes, all six", 2026-12-25): notifications on Windows and Linux, sharing through Windows, opening a file in its application and showing it in its folder, choosing a folder without stopping the window, the window's size and place remembered, and one running copy. On one identity, `App::app_id`. macOS compiled only.
 
 ### Verification and release
 
 - [x] **E01** Rebuild the permissions, form and gallery examples to match the mockups. Compare against B01 at 100% and 125%, in light and dark, and have the author approve the pictures.
 - [x] **E02** Add a `select` example with local, multiple, grouped and slow remote sources, including failures. Test it without a window or a network.
 - [x] **E03** Run every control by keyboard only and by accessibility actions only. Finished after an audit on 2026-12-24.
-- [ ] **E04** Run the full matrix: four backends, WASM in a browser, minimum Rust version, Linux and macOS builds, minimal and headless-only consumers.
+- [x] **E04** Run the full matrix: four backends, WASM in a browser, minimum Rust version, Linux and macOS builds, minimal and headless-only consumers.
 - [x] **E05** Compare size, build time, idle work, memory (also after long scrolling) and input delay with 0.4.0. Explain any growth and meet the B03 limits.
 - [x] **E06** Migrate the license generator, or a copy, to 0.5.0. Record every workaround still needed and fix or schedule each one.
-- [ ] **E07** Write the 0.4 → 0.5 migration guide with compiled before and after examples, including every removed control. Update all guides and the web catalog.
-- [ ] **E08** Review open boxes and exceptions, check the packages in dependency order, set versions and tag locally. Pushing and publishing need the author's yes.
+- [x] **E07** Write the 0.4 → 0.5 migration guide with compiled before and after examples, including every removed control. Update all guides and the web catalog.
+- [x] **E08** Review open boxes and exceptions, check the packages in dependency order, set versions and tag locally. Pushing and publishing need the author's yes.
 
 ## Where each report item went
 
