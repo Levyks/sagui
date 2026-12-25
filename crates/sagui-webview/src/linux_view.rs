@@ -32,7 +32,9 @@ use wry::dpi::{PhysicalPosition, PhysicalSize};
 use wry::{WebContext, WebViewBuilder, WebViewExtUnix};
 use x11rb::connection::Connection;
 use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
-use x11rb::protocol::xproto::{ClipOrdering, ConnectionExt as _, InputFocus, Rectangle};
+use x11rb::protocol::xproto::{
+    ClipOrdering, ConnectionExt as _, InputFocus, QueryTreeReply, Rectangle,
+};
 use x11rb::rust_connection::RustConnection;
 
 /// The view's X window, over a connection of its own.
@@ -44,12 +46,44 @@ struct Child {
 }
 
 impl Child {
-    fn focus_is(&self) -> bool {
-        self.x
-            .get_input_focus()
-            .ok()
-            .and_then(|asked| asked.reply().ok())
-            .is_some_and(|reply| reply.focus == self.view)
+    fn input_focus(&self) -> Option<u32> {
+        let asked = self.x.get_input_focus().ok()?;
+        Some(asked.reply().ok()?.focus)
+    }
+
+    fn tree(&self, window: u32) -> Option<QueryTreeReply> {
+        self.x.query_tree(window).ok()?.reply().ok()
+    }
+
+    /// Whether `window` is `top` or somewhere inside it.
+    fn within(&self, mut window: u32, top: u32) -> bool {
+        // 0 is no window and 1 is wherever the pointer is.
+        while window > 1 {
+            if window == top {
+                return true;
+            }
+            let Some(tree) = self.tree(window) else {
+                break;
+            };
+            window = tree.parent;
+        }
+        false
+    }
+
+    /// Whether the keyboard is with the application: its window or inside it.
+    fn app_has_focus(&self) -> bool {
+        let focus = self.input_focus();
+        focus.is_some_and(|focus| self.within(focus, self.window))
+    }
+
+    /// The window `GTK` listens on, inside the one the view is moved and shaped
+    /// with. Keys sent to the outer one are heard by nobody, unless the pointer
+    /// happens to be over the page.
+    fn keyboard(&self) -> u32 {
+        let inner = self
+            .tree(self.view)
+            .and_then(|tree| tree.children.last().copied());
+        inner.unwrap_or(self.view)
     }
 
     fn focus(&self, window: u32) {
@@ -101,12 +135,13 @@ impl Child {
 
     fn give(&self) {
         self.keys.give();
-        self.focus(self.view);
+        self.focus(self.keyboard());
     }
 
     fn take(&self) {
         // Only if the view has it: the application may not be the active one.
-        if self.focus_is() {
+        let focus = self.input_focus();
+        if focus.is_some_and(|focus| self.within(focus, self.view)) {
             self.focus(self.window);
         }
         self.keys.take();
@@ -496,6 +531,12 @@ impl NativeView for Frame {
 
     fn take_focus(&mut self, how: NativeFocus) {
         if !self.visible {
+            return;
+        }
+        // The window is told it got the focus also as the window manager lets go
+        // of the keyboard after Alt+Tab, when it is another window that has it by
+        // then, and taking it would take the user back.
+        if how == NativeFocus::Restore && !self.child.app_has_focus() {
             return;
         }
         self.child.give();
