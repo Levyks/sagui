@@ -1,0 +1,23 @@
+# Every branch is a smaller tree.
+to branch(size) {
+    if size > 5 {
+        color ink
+        if size < 18 {
+            color green
+        }
+        width size / 9
+        forward size
+
+        left 24
+        branch(size * 0.78)
+        right 52
+        branch(size * 0.7)
+        left 28
+
+        up
+        back size
+        down
+    }
+}
+
+branch(80)

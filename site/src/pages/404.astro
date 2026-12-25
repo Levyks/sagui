@@ -1,0 +1,14 @@
+---
+import Base from '../layouts/Base.astro';
+import Footer from '../components/Footer.astro';
+import { url } from '../lib/demos';
+---
+<Base title="Page not found">
+  <main id="main" class="wrap">
+    <img src={url('sagui-whole.svg')} alt="" width="152" height="180" />
+    <h1>There is no page here</h1>
+    <p>It may have moved in the new site. Try the <a href={url('components/')}>components</a>, the <a href={url('guides/getting-started/')}>guides</a>, or search with Ctrl K.</p>
+  </main>
+  <Footer />
+</Base>
+<style>main { padding: 72px 0 40px; } img { margin: 0 0 24px -6px; } p { margin-top: 12px; color: var(--muted); }</style>

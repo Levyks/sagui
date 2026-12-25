@@ -1,0 +1,152 @@
+---
+import Base from '../layouts/Base.astro';
+import Footer from '../components/Footer.astro';
+import Apps from '../components/Apps.astro';
+import Live from '../components/Live.astro';
+import Source from '../components/Source.astro';
+import ThemeLab from '../components/ThemeLab.astro';
+import Measures from '../components/Measures.astro';
+import { demo, url } from '../lib/demos';
+import { flat } from '../data/controls';
+import { sizes, speeds } from '../data/measures';
+import test from '../../demos/tests/split_bill.rs?raw';
+import spoken from '../../demos/spoken.txt?raw';
+import Install from '../components/Install.astro';
+import ControlIndex from '../components/ControlIndex.astro';
+const told = spoken.trim().split(/\r?\n/).map((line) => line.split('|'));
+const platforms = [
+  ['Windows', 'Direct2D, or GDI', 'Fully supported.'],
+  ['Browser', 'Canvas 2D', 'Used by this site. Tested in Chrome and Firefox, never in Safari.'],
+  ['Android', "Android's own Canvas", 'New. Tried on an emulator and one phone.'],
+  ['Linux', 'The processor', 'Run on Debian inside Windows, not on a real desktop yet.'],
+  ['macOS', 'The processor', 'It compiles. Nobody has run it yet.'],
+];
+---
+<Base title="sagui">
+  <main id="main" class="wrap">
+    <header>
+      <h1>Desktop interfaces in&nbsp;plain&nbsp;Rust</h1>
+      <div>
+        <p>sagui is a GUI toolkit made of functions and signals. It brings {flat().length} kinds of controls, draws them itself, and lets you test them without opening a window. The same code runs in a browser and on Android.</p>
+        <div class="go">
+          <a class="button primary" href={url('guides/getting-started/')}>Get started</a>
+          <Install />
+        </div>
+      </div>
+    </header>
+
+    <Apps />
+    <p class="real">Not pictures: these are sagui applications, compiled to WebAssembly and running in this page.</p>
+
+    <section>
+      <div class="intro">
+        <h2>Write a function, get a view</h2>
+        <p>A view function runs once. After that, a signal updates the text or the property that reads it, and nothing around it is built again.</p>
+        <p>Move the slider: only its own value and the last line change. The numbers stay numbers: <code>people</code> is a <code>u32</code> in the field and in the sum.</p>
+      </div>
+      <div class="pair" data-demo tabindex="-1">
+        <Source code={demo('split_bill').source} name="split_bill.rs" />
+        <Live id="split_bill" label="Splitting a bill" />
+      </div>
+    </section>
+
+    <div class="wide">
+      <div class="intro">
+        <h2>{flat().length} controls, one import</h2>
+        <p>From a checkbox to a table of 100,000 rows. Each has a page where you can use it and read its code.</p>
+      </div>
+      <ControlIndex />
+    </div>
+
+    <section>
+      <div class="intro">
+        <h2>One line to look like yours</h2>
+        <p>Two presets, any accent, three densities, light and dark. Contrast is worked out from the accent you give. Every token underneath can be set too.</p>
+        <p><a href={url('components/style/')}>Change single sizes</a></p>
+        <p><a href={url('guides/theming/')}>Theming guide</a></p>
+      </div>
+      <ThemeLab />
+    </section>
+
+    <section>
+      <div class="intro">
+        <h2>Tests that click the button</h2>
+        <p><code>cargo test</code> builds the real interface, finds controls by role and name, and sends them real events. It needs no window, no display server and no waiting. It can save a picture as well.</p>
+        <p><a href={url('guides/headless-testing/')}>Testing guide</a></p>
+      </div>
+      <div class="box"><Source code={test} name="tests/split_bill.rs" /></div>
+    </section>
+
+    <section>
+      <div class="intro">
+        <h2>Usable without a mouse, or a screen</h2>
+        <p>Every control works from the keyboard. On the desktop, each one also tells screen readers its role, name and value, through AccessKit.</p>
+        <p>The table is what the bill above reports. Its code only names the fields.</p>
+        <p><a href={url('guides/accessibility/')}>Accessibility guide</a></p>
+      </div>
+      <table class="facts told">
+        <thead><tr><th>Role</th><th>Name</th><th>Value</th></tr></thead>
+        <tbody>{told.map(([role, name, value]) => <tr><th scope="row"><code>{role}</code></th><td>{name}</td><td>{value}</td></tr>)}</tbody>
+      </table>
+    </section>
+
+    <section>
+      <div class="intro">
+        <h2>Where it runs</h2>
+        <p>The same code everywhere. <code>cargo add sagui</code> picks how to draw on each platform, and a Cargo feature lets you choose. This is what has really been tried.</p>
+        <p><a href={url('guides/rendering/')}>Rendering guide</a></p>
+      </div>
+      <table class="facts platforms">
+        <thead><tr><th>Platform</th><th>Drawn by</th><th></th></tr></thead>
+        <tbody>{platforms.map(([name, where, what]) => <tr><th scope="row">{name}</th><td>{where}</td><td>{what}</td></tr>)}</tbody>
+      </table>
+    </section>
+
+    <section>
+      <div class="intro">
+        <h2>What it weighs, what it takes</h2>
+        <p>Measured on one Windows machine. The method and the full tables are on the next page, with what became slower too.</p>
+        <p><a href={url('performance/')}>All measurements</a></p>
+      </div>
+      <div class="numbers"><Measures title="Program size" items={sizes.slice(0, 4)} /><Measures title="Speed" items={speeds.slice(0, 4)} /></div>
+    </section>
+  </main>
+  <Footer />
+</Base>
+<style>
+  header { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 32px 64px; align-items: end; padding: 76px 0 52px; }
+  h1 { font-size: clamp(2.5rem, 5.4vw, 4.1rem); line-height: 1.03; letter-spacing: -0.035em; font-weight: 620; }
+  header p { font-size: 1.14rem; line-height: 1.55; color: var(--muted); max-width: 48ch; }
+  .go { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+  .real { margin-top: 4px; font-size: 0.95rem; color: var(--muted); }
+  section { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 28px 56px; margin-top: 112px; }
+  h2 { font-size: 1.62rem; letter-spacing: -0.022em; }
+  .intro p { margin-top: 12px; color: var(--muted); }
+  .intro a { color: var(--text); font-weight: 500; }
+  .intro code { font-size: 0.88em; color: var(--text); }
+  .pair { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; outline: none; }
+  .wide { margin-top: 112px; }
+  .wide .intro { max-width: 62ch; margin-bottom: 28px; }
+  .pair > :global(.live) { border-left: 1px solid var(--line); height: auto; min-height: 236px; }
+  .box { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; align-self: start; }
+  .facts { width: 100%; border-collapse: collapse; align-self: start; }
+  .facts th, .facts td { padding: 12px 20px 12px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: baseline; font-weight: 400; }
+  .facts thead th { padding-top: 0; font-size: 0.88rem; color: var(--muted); }
+  .told td:last-child { font-variant-numeric: tabular-nums; }
+  .platforms td:last-child { color: var(--muted); }
+  .numbers { display: grid; grid-template-columns: 1fr 1fr; gap: 32px 48px; }
+  @media (max-width: 940px) {
+    header, section { grid-template-columns: minmax(0, 1fr); }
+    header { padding: 44px 0 36px; }
+    section, .wide { margin-top: 80px; }
+    .intro { max-width: 60ch; }
+  }
+  @media (max-width: 680px) {
+    .pair { grid-template-columns: minmax(0, 1fr); }
+    .wide { margin-top: 112px; }
+  .wide .intro { max-width: 62ch; margin-bottom: 28px; }
+  .pair > :global(.live) { border-left: 0; border-top: 1px solid var(--line); grid-row: 1; }
+    .numbers { grid-template-columns: 1fr; }
+    .platforms td:nth-child(2), .platforms thead th:nth-child(2) { display: none; }
+  }
+</style>

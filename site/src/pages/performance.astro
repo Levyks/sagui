@@ -1,0 +1,28 @@
+---
+import Base from '../layouts/Base.astro';
+import Footer from '../components/Footer.astro';
+import Measures from '../components/Measures.astro';
+import { sizes, speeds } from '../data/measures';
+import { url } from '../lib/demos';
+const file = (path: string) => `https://github.com/Levyks/sagui/blob/main/${path}`;
+---
+<Base title="Performance" section="performance">
+  <main id="main" class="wrap">
+    <h1>Performance</h1>
+    <p class="lead">What a sagui program weighs, and how long it takes to do things.</p>
+    <div class="numbers"><Measures title="Program size" items={sizes} /><Measures title="Speed and memory" items={speeds} /></div>
+    <h2>How they are measured</h2>
+    <p>On 24 December 2026, on Windows x64 with a Ryzen 7 8700F and Rust 1.98.0, as release builds with fat LTO and one codegen unit. Other builds were running on the machine, so take small differences as noise. They are measurements of one machine, not promises.</p>
+    <p>The clicks and selections were timed without a window: they are the work of sagui, not the time until your screen shows it.</p>
+    <p>The full tables, with 0.4 beside 0.5 and what became slower, are in <a href={file('docs/benchmarks.md')}>the benchmark notes</a>, with the commands to repeat them. <a href={url('guides/binary-size/')}>Program size</a> explains what makes an application grow, and <a href={url('guides/wasm/')}>In the browser</a> has frame times for Chrome and Firefox.</p>
+  </main>
+  <Footer />
+</Base>
+<style>
+  main { padding-top: 56px; }
+  h1 { font-size: clamp(2.1rem, 4.4vw, 3rem); letter-spacing: -0.03em; }
+  .lead { margin-top: 12px; font-size: 1.12rem; color: var(--muted); }
+  .numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 48px 72px; margin-top: 48px; }
+  h2 { margin-top: 72px; font-size: 1.4rem; }
+  h2 ~ p { margin-top: 12px; max-width: 68ch; color: var(--muted); }
+</style>

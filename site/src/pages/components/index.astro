@@ -1,0 +1,40 @@
+---
+import Docs from '../../layouts/Docs.astro';
+import { controls, plain } from '../../data/controls';
+import { url, demo } from '../../lib/demos';
+const groups = [{ title: '', items: [{ href: url('components/'), name: 'Overview' }] }, ...controls.map((g) => ({ title: g.title, items: g.items.map((i) => ({ href: url(`components/${i.slug}/`), name: i.name })) }))];
+---
+<Docs title="Components" section="components" groups={groups}>
+  <h1>Components</h1>
+  <p class="lead">Open one to try it and read the code it runs from. All of them follow the theme, in light and dark and at three densities, and answer to a mouse, a finger and the keyboard.</p>
+  {controls.map((g) => (
+    <section>
+      <h2>{g.title}</h2>
+      <ul>
+        {g.items.map((c) => {
+          const d = demo(c.examples[0].id);
+          return (
+            <li><a href={url(`components/${c.slug}/`)}>
+              <span class="shot">{['light', 'dark'].map((m) => <img class={m} src={url(`stills/${d.id}-${m}.png`)} alt="" loading="lazy" width={d.width} height={d.height} />)}</span>
+              <strong>{c.name}</strong><span class="muted"><Fragment set:html={plain(c.note)} /></span>
+            </a></li>
+          );
+        })}
+      </ul>
+    </section>
+  ))}
+</Docs>
+<style>
+  h1 { font-size: clamp(1.9rem, 4vw, 2.4rem); letter-spacing: -0.022em; }
+  .lead { margin-top: 10px; font-size: 1.1rem; color: var(--muted); max-width: 60ch; }
+  section { margin-top: 48px; }
+  h2 { font-size: 1.2rem; margin-bottom: 16px; }
+  ul { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 32px 24px; }
+  a { display: block; text-decoration: none; }
+  .shot { display: block; height: 148px; overflow: hidden; margin-bottom: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--page); }
+  img { display: block; max-width: none; height: auto; zoom: 0.8; }
+  :global([data-theme='dark']) img.light, :global(:root:not([data-theme='dark'])) img.dark { display: none; }
+  a:hover .shot { border-color: var(--line-strong); }
+  strong { display: block; font-weight: 600; }
+  .muted { font-size: 0.92rem; line-height: 1.45; display: block; }
+</style>

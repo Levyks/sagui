@@ -100,7 +100,7 @@ fn increments() {
 | [Accessibility](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/accessibility.md) | UIA/screen-reader integration — what works, what doesn't yet |
 | [Localization](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/localization.md) | live locale switching, custom catalogs, formatting rules |
 | [Benchmarks](https://github.com/Levyks/sagui/blob/main/docs/benchmarks.md) | full tables + measurement methodology |
-| Interactive component catalog | [Build and serve the live WASM demo](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/wasm.md) |
+| Documentation site | [the guides with live examples of every control](https://github.com/Levyks/sagui/tree/main/site), as it is built from this repository |
 
 ## Feature flags
 
@@ -143,7 +143,6 @@ Without default features, `winit` needs `native` or a renderer named. Automatic 
 | `sagui-derive` | Optional field projection and form derives |
 | `sagui-d2d` | Windows Direct2D and DirectWrite |
 | `sagui-native` | Implementation detail of the `native` feature: the renderers of each target |
-| `sagui-wasm-demo` | Browser component catalog |
 | `sagui-core` | Reactive signals, `UiTree`, layout, retained paint cache, dirty regions, animations, `accesskit` |
 | `sagui-widgets` | The desktop control set and layout panels |
 | `sagui-winit` | Desktop `PlatformHost` (`winit` 0.30, multi-backend, `accesskit_winit`, system tray) |
@@ -151,7 +150,7 @@ Without default features, `winit` needs `native` or a renderer named. Automatic 
 | `sagui-sw` | Cross-platform CPU software renderer (`tiny-skia` + `swash` + `softbuffer`) |
 | `sagui-wgpu` | GPU renderer (`wgpu` instanced SDF + glyph atlas) |
 | `sagui-headless` | Parallel headless `TestHarness`, `VirtualClock`, `RecordingRenderer` |
-| `sagui-wasm-demo` | Browser build of the interactive component catalog |
+| `sagui-wasm-demo` | Small browser applications that the scripts measure and test |
 
 ## Localization
 

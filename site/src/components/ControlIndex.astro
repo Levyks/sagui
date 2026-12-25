@@ -1,0 +1,41 @@
+---
+// Every control by name, under pictures of a few.
+import { controls, flat } from '../data/controls';
+import { demo, url } from '../lib/demos';
+const shown = ['calendar', 'tree', 'custom-paint', 'table'].map((slug) => flat().find((c) => c.slug === slug)!);
+---
+<ul class="shots">
+  {shown.map((c) => {
+    const d = demo(c.examples[0].id);
+    return (
+      <li><a href={url(`components/${c.slug}/`)}>
+        <span>{['light', 'dark'].map((m) => <img class={m} src={url(`stills/${d.id}-${m}.png`)} alt="" loading="lazy" width={d.width} height={d.height} />)}</span>
+        {c.name}
+      </a></li>
+    );
+  })}
+</ul>
+<div class="index">
+  {controls.map((g) => (
+    <div>
+      <h3>{g.title}</h3>
+      <ul>{g.items.map((c) => <li><a href={url(`components/${c.slug}/`)}>{c.name}</a></li>)}</ul>
+    </div>
+  ))}
+</div>
+<style>
+  ul { list-style: none; padding: 0; }
+  .shots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
+  .shots a { text-decoration: none; font-weight: 500; font-size: 0.94rem; }
+  .shots span { display: block; height: 216px; margin-bottom: 10px; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--page); }
+  .shots a:hover span { border-color: var(--line-strong); }
+  img { display: block; max-width: none; zoom: 0.86; height: auto; }
+  :global([data-theme='dark']) img.light, :global(:root:not([data-theme='dark'])) img.dark { display: none; }
+  .index { columns: 5 170px; column-gap: 28px; margin-top: 40px; }
+  .index > div { break-inside: avoid; padding-bottom: 26px; }
+  h3 { margin-bottom: 6px; font-size: 0.94rem; letter-spacing: 0; }
+  .index a { display: block; padding: 2px 0; font-size: 0.93rem; color: var(--muted); text-decoration: none; }
+  .index a:hover { color: var(--text); text-decoration: underline; }
+  @media (max-width: 900px) { .shots { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 480px) { .index { columns: 2 130px; column-gap: 16px; } .shots { gap: 16px 12px; } .shots span { height: 150px; } img { zoom: 0.62; } }
+</style>

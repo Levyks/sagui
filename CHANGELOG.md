@@ -21,7 +21,8 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - When the compositor or display server stops, `run` returns with a message instead of a panic on Wayland.
 - Following a press while layout moves, closing tabs from the overflow menu, lining up controls and moving
   between renderers are linked only where they can be used or cost much less than before.
-- The component catalog draws with Canvas 2D.
+- A documentation site replaces the component catalog: the guides, a page with a live example for every control, and
+  small applications, all built from `site/`.
 
 **Default renderers**
 

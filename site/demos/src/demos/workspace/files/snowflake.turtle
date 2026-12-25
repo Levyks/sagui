@@ -1,0 +1,22 @@
+# One side holds four smaller sides.
+to side(size, depth) {
+    if depth < 1 {
+        forward size
+    }
+    if depth > 0 {
+        side(size / 3, depth - 1)
+        left 60
+        side(size / 3, depth - 1)
+        right 120
+        side(size / 3, depth - 1)
+        left 60
+        side(size / 3, depth - 1)
+    }
+}
+
+color blue
+right 30
+repeat 3 {
+    side(300, 4)
+    right 120
+}
