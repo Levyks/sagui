@@ -53,6 +53,8 @@ pub(crate) struct Handlers {
     pub error: Option<Failed>,
     /// The slot shows the failure and has no view.
     failed: Cell<bool>,
+    /// It failed because nothing here can show a page.
+    pub unsupported: Cell<bool>,
     /// The address the system's browser can be offered for, where there is no
     /// engine to show it.
     pub browser: RefCell<Option<String>>,
@@ -256,7 +258,13 @@ impl NativeContent for Page {
                 backend,
             })),
             Err(error) => {
-                if error == WebViewError::Unsupported && cfg!(not(target_arch = "wasm32")) {
+                self.handlers
+                    .unsupported
+                    .set(error == WebViewError::Unsupported);
+                // Android opens no browser from here.
+                if error == WebViewError::Unsupported
+                    && cfg!(not(any(target_arch = "wasm32", target_os = "android")))
+                {
                     *self.handlers.browser.borrow_mut() = address;
                 }
                 self.handlers.failed.set(true);
