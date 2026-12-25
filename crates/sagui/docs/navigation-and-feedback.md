@@ -35,6 +35,46 @@ is built once and kept while another is shown, so what was typed in it stays.
 A pane that is open over the page closes after a choice, on Escape, on a press
 beside it and when focus leaves it. Meanwhile the page is out of reach.
 
+### Sections, header and footer
+
+```rust,ignore
+let mut items = vec![nav_item("Orders", orders()).icon(icons::INBOX)];
+items.extend(nav_section("Data", [
+    nav_item("Meters", meters()),
+    nav_item("Queue", queue()).badge("12 late").badge_tone(BadgeTone::Warning),
+]));
+navigation_view(page, items)
+    .header(|folded| either(move || folded.get(), mark(), logo_and_name()))
+    .footer_items(vec![nav_item("Settings", settings())])
+    .footer(|folded| either(move || folded.get(), status_mark(), status_line()))
+```
+
+`nav_section` puts a title over a group. It returns the items, so join sections
+and single items in one list. The list can be a signal or a closure, as before.
+Where the pane is folded the title becomes a gap, and a screen reader reads the
+group by its name.
+
+Indices count items only, not titles. `footer_items` come after the others, in
+the keyboard order and in indices: above, "Settings" is page 3.
+
+`header` and `footer` are views of your own. Each is built once and is told
+whether the pane is folded, so it can show a short form. Read that inside
+`either`, `show` or a closure. When the items do not fit they scroll, and the
+header, the footer items and the footer stay. In a window too short for the
+header and footer alone, the items get no room.
+
+A badge is hidden while the pane is folded. Its tone says nothing to a screen
+reader, so let the text say it. A folded item shows its name beside it, under
+the pointer and at the keyboard highlight. `compact_width` sets how wide the
+folded pane is.
+
+With `LeftMinimal`, or `Auto` in a narrow window, the whole pane opens over the
+page, header and footer too. With `bottom_bar`, footer items are destinations
+like the others, and the bar shows no titles, header or footer. They are in the
+pane that opens from the bar's last place, which is there with more than five
+destinations. With five or fewer, a phone does not show the header or the footer
+at all.
+
 ## Tabs
 
 `tab_control` takes the index of the selected tab and a list of `tab_item`s. For

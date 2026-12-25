@@ -68,6 +68,19 @@ fn colors(theme: &Theme, tone: Tone, disabled: bool) -> (Option<Color>, Color) {
     }
 }
 
+/// The fill and the ink of a badge with `tone`, for another widget that draws one.
+pub(crate) fn tone_colors(theme: &Theme, tone: BadgeTone) -> (Color, Color) {
+    let tone = match tone {
+        BadgeTone::Neutral => Tone::Neutral,
+        BadgeTone::Accent => Tone::Accent,
+        BadgeTone::Success => Tone::Success,
+        BadgeTone::Warning => Tone::Warning,
+        BadgeTone::Danger => Tone::Danger,
+    };
+    let (fill, ink) = colors(theme, tone, false);
+    (fill.unwrap_or(Color::TRANSPARENT), ink)
+}
+
 /// What a badge paints, for [`Badge::style`].
 ///
 /// Each call gets the style that the theme gives for the state and returns the
