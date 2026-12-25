@@ -3,20 +3,18 @@
 use super::{LineState, Token, TokenKind, push};
 
 /// What [`Language::c_like`](super::Language::c_like) highlights. Start from
-/// [`CLike::EMPTY`] and set what the language has.
+/// [`CLike::EMPTY`] and add what the language has.
 ///
 /// ```
 /// use sagui_widgets::syntax::{CLike, Language, Quote};
 ///
 /// const SQL: Language = Language::c_like(
 ///     "SQL",
-///     &CLike {
-///         keywords: &["select", "from", "where"],
-///         line_comment: Some("--"),
-///         block_comment: Some(("/*", "*/")),
-///         quotes: &[Quote::new("'", "'").doubled()],
-///         ..CLike::EMPTY
-///     },
+///     &CLike::EMPTY
+///         .keywords(&["select", "from", "where"])
+///         .line_comment("--")
+///         .block_comment("/*", "*/")
+///         .quotes(&[Quote::new("'", "'").doubled()]),
 /// );
 /// ```
 #[non_exhaustive]
