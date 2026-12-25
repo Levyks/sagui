@@ -28,7 +28,7 @@ pub struct Segmented<T: 'static> {
 /// segmented(["Day", "Week", "Month"], period).label(|p| p)
 /// ```
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn segmented<T: Clone + PartialEq + Default + 'static, M>(
+pub fn segmented<T: Clone + PartialEq + 'static, M>(
     options: impl IntoOptions<T, M>,
     selected: impl Bind<T>,
 ) -> Segmented<T> {
@@ -38,7 +38,7 @@ pub fn segmented<T: Clone + PartialEq + Default + 'static, M>(
     }
 }
 
-impl<T: Clone + PartialEq + Default + 'static> Segmented<T> {
+impl<T: Clone + PartialEq + 'static> Segmented<T> {
     common_modifiers!();
     common_height!();
     common_width!();
@@ -52,7 +52,7 @@ impl<T: Clone + PartialEq + Default + 'static> Segmented<T> {
     }
 }
 
-impl<T: Clone + PartialEq + Default + 'static> View for Segmented<T> {
+impl<T: Clone + PartialEq + 'static> View for Segmented<T> {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
         let id = insert_choices(tree, self.choices, SegmentLook::default());
