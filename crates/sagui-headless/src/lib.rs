@@ -692,3 +692,5 @@ mod control_fix_tests;
 
 #[cfg(test)]
 mod read_only_tests;
+#[cfg(test)]
+mod text_model_tests;
