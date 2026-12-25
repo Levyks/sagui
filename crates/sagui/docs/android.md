@@ -64,6 +64,18 @@ The default features of sagui draw with the system's Canvas on Android and with 
 
 `SaguiView` can also be placed in a layout of your own. Load the library with `System.loadLibrary` first. There is one application per process, shown by the newest view; an older one takes it back when its window is seen or gets the focus again.
 
+## Backups and secrets
+
+The template's manifest says `allowBackup="true"`. Android then copies the application's files, databases and preferences to the user's Google account and to a new phone. That is good for documents and settings, but passwords and login tokens go along if the application writes them to those files.
+
+An application that stores secrets has these choices:
+
+- Keep them in the folder that `Context.getNoBackupFilesDir()` names, which no backup takes. The cache folder is left out too, but the system may empty it.
+- Name the files to leave out in [backup rules](https://developer.android.com/identity/data/autobackup): `dataExtractionRules` for Android 12 and later, `fullBackupContent` for older ones.
+- Set `allowBackup` to `false`. From Android 12 on, some manufacturers still copy the files directly to a new phone, so use the rules as well.
+
+Encrypt secrets with a key from the Android Keystore, wherever they are. The key never leaves the phone, so a restored copy cannot be read: treat it as missing and ask the user to sign in again. sagui has no secure storage of its own.
+
 ## Limits
 
 - One window: `Cx::open_window` does nothing. Tray icons, `FileDialog` (use [`system::pick_files`](system.md)), web views, file drops and window options such as `size` do not apply.
