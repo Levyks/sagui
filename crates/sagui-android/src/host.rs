@@ -486,7 +486,6 @@ mod tests {
     use sagui_core::platform::MemoryClipboard;
     use sagui_core::reactive::{RwSignal, signal};
     use sagui_core::tree::View;
-    use sagui_core::tree::ViewExt;
     use sagui_widgets::{
         button, label, progress_ring, pull_to_refresh, scroll_viewer, swipe_actions, text_box,
         vstack,

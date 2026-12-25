@@ -285,6 +285,15 @@ public final class SaguiView extends View {
 
     @Override
     public boolean onKeyDown(int key, KeyEvent event) {
+        // Keys of their own for these, on some keyboards.
+        int letter = key == KeyEvent.KEYCODE_CUT ? 'x' : key == KeyEvent.KEYCODE_COPY ? 'c'
+                : key == KeyEvent.KEYCODE_PASTE ? 'v' : 0;
+        if (letter != 0) {
+            Sagui.key(1000 + letter, 2, true);
+            Sagui.key(1000 + letter, 2, false);
+            sync();
+            return true;
+        }
         int code = Keyboard.code(event);
         if (code < 0 || event.isSystem() && key != KeyEvent.KEYCODE_MENU) return super.onKeyDown(key, event);
         int modifiers = Keyboard.modifiers(event.getMetaState());

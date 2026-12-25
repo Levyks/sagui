@@ -299,7 +299,7 @@ impl Widget for Swipe {
                 let rect = self.action_rect(bounds, i, self.shown);
                 let (fill, ink) = if action.danger {
                     (c.danger, sagui_core::style::Theme::foreground_on(c.danger))
-                } else if (i - usize::from(i >= self.split) * self.split) % 2 == 0 {
+                } else if (i - usize::from(i >= self.split) * self.split).is_multiple_of(2) {
                     (c.accent, c.on_accent)
                 } else {
                     (c.track, c.text)

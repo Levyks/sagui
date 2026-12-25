@@ -270,9 +270,9 @@ impl Widget for Stack {
         c: BoxConstraints,
     ) -> Size {
         let mut size = Size::ZERO;
-        for index in 0..children.len() {
+        for (index, &child) in children.iter().enumerate() {
             if self.is_child_visible(index) || self.paints_hidden_child(index) {
-                let own = cx.measure_child(children[index], BoxConstraints::loose(c.max));
+                let own = cx.measure_child(child, BoxConstraints::loose(c.max));
                 size.width = size.width.max(own.width);
                 size.height = size.height.max(own.height);
             }
