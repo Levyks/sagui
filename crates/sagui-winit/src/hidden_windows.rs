@@ -124,6 +124,8 @@ struct Fixture {
     locale: RwSignal<sagui_core::localization::Localization>,
     dispatcher: Rc<std::cell::RefCell<Option<UiDispatcher>>>,
     close_count: Rc<Cell<usize>>,
+    /// Files `App::on_file_drop` was told of.
+    dropped: Rc<Cell<usize>>,
     completed: bool,
     deadline: Instant,
 }
@@ -179,6 +181,11 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
         }
         assert_eq!(app.cursor_shown, CursorIcon::Pointer);
         assert_eq!(app.secondary_windows[0].cursor_shown, CursorIcon::Text);
+        // `App::on_file_drop` hears of a file wherever it was dropped.
+        for window in [id, second] {
+            app.window_event(el, window, WindowEvent::DroppedFile("file.txt".into()));
+        }
+        assert_eq!(self.dropped.get(), 2);
         app.click_hidden(el, second);
         assert!(app.secondary_windows[0].tree.has_open_popups());
         assert!(!app.tree.has_open_popups());
@@ -370,7 +377,10 @@ fn hidden_native_window_lifecycle() {
     let ready = dispatcher.clone();
     #[cfg(all(feature = "locale-en", feature = "locale-pt-br"))]
     let locale = sagui_core::reactive::signal(sagui_core::localization::packs::english());
+    let dropped = Rc::new(Cell::new(0));
+    let drops = dropped.clone();
     let config = AppConfig {
+        on_file_drop: Some(Box::new(move |_| drops.set(drops.get() + 1))),
         #[cfg(all(feature = "locale-en", feature = "locale-pt-br"))]
         localization_signal: Some(locale.read_only()),
         size: Size::new(320., 240.),
@@ -406,6 +416,7 @@ fn hidden_native_window_lifecycle() {
         app,
         dispatcher,
         close_count: count,
+        dropped,
         completed: false,
         deadline: Instant::now() + Duration::from_secs(10),
     };

@@ -359,6 +359,9 @@ impl WinitAppHandler {
                 }
             }
             WindowEvent::DroppedFile(path) => {
+                if let Some(cb) = &mut self.on_file_drop {
+                    cb(path.clone());
+                }
                 if let Some(sec) = self.secondary_windows.get_mut(idx) {
                     sec.tree.file_dropped(path);
                     sec.window.request_redraw();
