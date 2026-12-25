@@ -53,7 +53,7 @@ App::new().theme(move || {
 })
 ```
 
-A button that switches between light and dark starts from what is on screen. Until the user has chosen, that is what the system is set to, so ask `system_dark()`. Otherwise the first click does nothing on a dark system.
+A button that switches between light and dark starts from what is on screen. Until the user has chosen, that is what the system is set to, so ask `system_dark()` while the view is built. Otherwise the first click does nothing on a dark system.
 
 ```rust
 fn theme_button(mode: RwSignal<ThemeMode>) -> impl View {
