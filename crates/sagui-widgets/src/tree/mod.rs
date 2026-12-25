@@ -20,7 +20,7 @@ use crate::{
 use sagui_core::{
     id::{NodeId, SignalId},
     platform::UiDispatcher,
-    reactive::{self, Bind, Binding, IntoReactive, ReactiveProp, RwSignal},
+    reactive::{self, Bind, IntoReactive, ReactiveProp, RwSignal},
     render::Icon,
     tree::{AnyView, Modifiers, UiTree, View, ViewExt},
 };
@@ -159,7 +159,7 @@ pub struct TreeLoad<T: 'static, K: 'static> {
     /// The local source, and when the request was made.
     source: Option<SignalId>,
     epoch: u64,
-    expanded: Binding<HashSet<K>>,
+    expanded: RwSignal<HashSet<K>>,
     /// Set while a filter opens branches without touching `expanded`.
     filtering: Rc<Cell<bool>>,
 }
@@ -183,7 +183,7 @@ impl<T, K: Eq + Hash> TreeLoad<T, K> {
                 })
         };
         if !self.loads.is_alive()
-            || self.expanded.signal_alive() == Some(false)
+            || !self.expanded.is_alive()
             || replaced()
             || !open()
             || !self
@@ -234,10 +234,10 @@ pub struct Tree<T: 'static, K: 'static> {
     filter: Option<Predicate<T>>,
     filter_text: Option<ReactiveProp<String>>,
     icon: Option<IconOf<T>>,
-    selected: Option<Binding<Option<K>>>,
+    selected: Option<RwSignal<Option<K>>>,
     selected_many: Option<Box<dyn Many<K>>>,
-    expanded: Option<Binding<HashSet<K>>>,
-    checked: Option<Binding<CheckSet<K>>>,
+    expanded: Option<RwSignal<HashSet<K>>>,
+    checked: Option<RwSignal<CheckSet<K>>>,
     check_state: Option<StateOf<K>>,
     behavior: CheckBehavior,
     local_checks: bool,
@@ -431,8 +431,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
 
     /// The selected row, or with [`selected_many`](Self::selected_many) the row
     /// chosen last. A key that leaves a local source is dropped.
-    pub fn selected(mut self, s: impl Bind<Option<K>>) -> Self {
-        self.selected = Some(s.bind());
+    pub fn selected(mut self, s: RwSignal<Option<K>>) -> Self {
+        self.selected = Some(s);
         self
     }
     /// Several selected rows: Ctrl adds or removes one, Shift takes a range of
@@ -441,14 +441,12 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
         self.selected_many = Some(C::many(s.bind()));
         self
     }
-    /// The open branches, by key.
-    pub fn expanded(mut self, s: impl Bind<HashSet<K>>) -> Self {
-        self.expanded = Some(s.bind());
+    pub fn expanded(mut self, s: RwSignal<HashSet<K>>) -> Self {
+        self.expanded = Some(s);
         self
     }
-    /// The check marks, and what the user checks and unchecks.
-    pub fn checked(mut self, s: impl Bind<CheckSet<K>>) -> Self {
-        self.checked = Some(s.bind());
+    pub fn checked(mut self, s: RwSignal<CheckSet<K>>) -> Self {
+        self.checked = Some(s);
         self
     }
     pub fn checkboxes(mut self) -> Self {
@@ -573,7 +571,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Tree<T, K> {
         tree.mount(move |tree| {
             let modifiers = std::mem::take(&mut self.modifiers);
             if self.local_checks && self.checked.is_none() {
-                self.checked = Some(reactive::signal(CheckSet::default()).bind());
+                self.checked = Some(reactive::signal(CheckSet::default()));
             }
             assert!(
                 self.behavior != CheckBehavior::Custom || self.on_check.is_some(),

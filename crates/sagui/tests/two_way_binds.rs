@@ -129,34 +129,3 @@ fn check_marks_write_through_their_bindings() {
     ui.by_role(Role::MenuItemCheckBox).name("Grid").click();
     assert_eq!(*on_written.borrow(), [true]);
 }
-
-struct Node(u32, Vec<Node>);
-
-#[test]
-fn a_tree_reads_and_writes_bindings() {
-    let (selected, selected_written) = recorded(None::<u32>);
-    let (expanded, expanded_written) = recorded(std::collections::HashSet::new());
-    let outside = expanded.clone();
-    let mut ui = TestApp::builder().mount(move || {
-        tree(signal(vec![Node(1, vec![Node(10, vec![])])]), |n: &Node| {
-            n.0
-        })
-        .label(|n| if n.0 == 1 { "Node 1" } else { "Node 10" })
-        .children(|n| &n.1)
-        .selected(selected)
-        .expanded(expanded)
-        .frame_height(200.0)
-    });
-    ui.tree_item("Node 1").click();
-    assert_eq!(*selected_written.borrow(), [Some(1)]);
-    ui.tree_item("Node 1").expand();
-    assert!(
-        expanded_written
-            .borrow()
-            .last()
-            .is_some_and(|s| s.contains(&1))
-    );
-    ui.tree_item("Node 10").expect_visible();
-    outside.set(std::collections::HashSet::new());
-    ui.by_text("Node 10").expect_count(0);
-}
