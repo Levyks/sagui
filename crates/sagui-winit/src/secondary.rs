@@ -359,8 +359,10 @@ impl WinitAppHandler {
 
     fn close_secondary(&mut self, idx: usize) {
         #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-        let id = self.secondary_windows[idx].window.id();
-        crate::extra::tell(&mut self.identity, &mut Moment::Closing(id));
+        {
+            let id = self.secondary_windows[idx].window.id();
+            crate::extra::tell(&mut self.identity, &mut Moment::Closing(id));
+        }
         self.secondary_windows.remove(idx);
     }
 
