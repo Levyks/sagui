@@ -39,6 +39,18 @@ pub enum TouchPhase {
     Cancelled,
 }
 
+/// Two fingers, reached through a pointer that a widget for them sets: others do not
+/// link it.
+pub(crate) struct Pinch {
+    begin: fn(&mut TouchGesture, &mut UiTree, u64, u64, Point),
+    go_on: fn(&mut TouchGesture, &mut UiTree, TouchPhase, u64, Point),
+}
+
+pub(crate) static PINCH: Pinch = Pinch {
+    begin: TouchGesture::begin_pinch,
+    go_on: TouchGesture::go_on_pinching,
+};
+
 #[derive(Debug, Default)]
 enum State {
     #[default]
@@ -133,23 +145,10 @@ impl TouchGesture {
         now: Duration,
         modifiers: Modifiers,
     ) {
-        if let State::Pinching { target, fingers } = &mut self.state {
-            let Some(at) = fingers.iter().position(|(id, _)| *id == finger) else {
-                return;
-            };
-            if phase != TouchPhase::Moved {
-                // The finger that is left does nothing more.
-                self.state = State::Idle;
-                return;
+        if let State::Pinching { .. } = self.state {
+            if let Some(pinch) = tree.pinch_driver() {
+                (pinch.go_on)(self, tree, phase, finger, pos);
             }
-            let [a, b] = fingers.map(|(_, pos)| pos);
-            fingers[at].1 = pos;
-            let [c, d] = fingers.map(|(_, pos)| pos);
-            // Fingers on top of each other would give any scale.
-            let scale = c.distance(d).max(1.0) / a.distance(b).max(1.0);
-            let middle = c.midpoint(d);
-            let target = *target;
-            tree.pinch(Some(target), middle, scale, middle - a.midpoint(b));
             return;
         }
         let active = match self.state {
@@ -161,19 +160,8 @@ impl TouchGesture {
         };
         if phase == TouchPhase::Started {
             if let Some(first) = active.filter(|&f| f != finger) {
-                let at = match self.state {
-                    State::Pressed { start, .. } => start,
-                    State::Panning { last, .. } => last,
-                    _ => return,
-                };
-                let middle = at.midpoint(pos);
-                if let Some(target) = tree.pinch(None, middle, 1.0, Vec2::ZERO) {
-                    tree.disarm_long_press();
-                    tree.end_pan((0.0, 0.0));
-                    self.state = State::Pinching {
-                        target,
-                        fingers: [(first, at), (finger, pos)],
-                    };
+                if let Some(pinch) = tree.pinch_driver() {
+                    (pinch.begin)(self, tree, first, finger, pos);
                 }
                 return;
             }
@@ -207,6 +195,45 @@ impl TouchGesture {
         if phase == TouchPhase::Ended {
             self.released(tree, now, modifiers);
         }
+    }
+
+    /// Finger `second` came down at `pos`, next to `first`.
+    fn begin_pinch(&mut self, tree: &mut UiTree, first: u64, second: u64, pos: Point) {
+        let at = match self.state {
+            State::Pressed { start, .. } => start,
+            State::Panning { last, .. } => last,
+            _ => return,
+        };
+        if let Some(target) = tree.pinch(None, at.midpoint(pos), 1.0, Vec2::ZERO) {
+            tree.disarm_long_press();
+            tree.end_pan((0.0, 0.0));
+            self.state = State::Pinching {
+                target,
+                fingers: [(first, at), (second, pos)],
+            };
+        }
+    }
+
+    fn go_on_pinching(&mut self, tree: &mut UiTree, phase: TouchPhase, finger: u64, pos: Point) {
+        let State::Pinching { target, fingers } = &mut self.state else {
+            return;
+        };
+        let Some(at) = fingers.iter().position(|(id, _)| *id == finger) else {
+            return;
+        };
+        if phase != TouchPhase::Moved {
+            // The finger that is left does nothing more.
+            self.state = State::Idle;
+            return;
+        }
+        let [a, b] = fingers.map(|(_, pos)| pos);
+        fingers[at].1 = pos;
+        let [c, d] = fingers.map(|(_, pos)| pos);
+        // Fingers on top of each other would give any scale.
+        let scale = c.distance(d).max(1.0) / a.distance(b).max(1.0);
+        let middle = c.midpoint(d);
+        let target = *target;
+        tree.pinch(Some(target), middle, scale, middle - a.midpoint(b));
     }
 
     /// Drops the current gesture or momentum without clicking anything.

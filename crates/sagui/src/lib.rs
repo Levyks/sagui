@@ -78,6 +78,8 @@ pub use sagui_headless as headless;
 pub use sagui_core::app::App;
 pub use sagui_core::localization;
 pub use sagui_widgets::search;
+#[doc(hidden)]
+pub use sagui_widgets::use_text_tools;
 
 /// Convenience extension on `App` to run with the default enabled `PlatformHost`.
 #[cfg(all(feature = "winit", not(target_os = "android")))]

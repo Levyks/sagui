@@ -445,8 +445,9 @@ impl Widget for VirtualPane {
         self.rows.on_scrollbar(position)
     }
 
-    fn scroll_viewport(&self, _: Rect) -> Option<(Rect, bool, bool)> {
-        Some(self.rows.scroll_viewport())
+    fn touch_info(&self, _: Rect) -> sagui_core::tree::TouchInfo {
+        let (view, x, y) = self.rows.scroll_viewport();
+        sagui_core::tree::TouchInfo::scrolls(view, x, y)
     }
 
     fn claims_touch_drag(&self, position: Point, _: f64, _: f64, _: Rect) -> bool {

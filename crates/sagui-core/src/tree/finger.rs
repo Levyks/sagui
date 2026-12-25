@@ -48,6 +48,35 @@ impl Cx<'_> {
     }
 }
 
+/// See [`Widget::touch_info`](super::Widget::touch_info).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct TouchInfo {
+    /// The caret at the start and at the end of the selection, in window coordinates,
+    /// both the same when nothing is selected, and `None` for one scrolled out of view.
+    /// Setting it means handling [`Event::MoveSelection`] and [`Event::TextTools`]: a
+    /// finger gets handles to change the selection with.
+    pub selection: Option<[Option<Rect>; 2]>,
+    /// The part of the window whose content this widget scrolls, and whether there is
+    /// more than fits, sideways and downwards.
+    pub scrolls: Option<(Rect, bool, bool)>,
+}
+
+impl TouchInfo {
+    pub fn selection(ends: Option<[Option<Rect>; 2]>) -> Self {
+        Self {
+            selection: ends,
+            scrolls: None,
+        }
+    }
+
+    pub fn scrolls(viewport: Rect, sideways: bool, downwards: bool) -> Self {
+        Self {
+            selection: None,
+            scrolls: Some((viewport, sideways, downwards)),
+        }
+    }
+}
+
 type BackHandler = Rc<dyn Fn() -> bool>;
 
 /// What the user's Back gesture does while a view is shown.
@@ -79,7 +108,7 @@ pub(super) struct Finger {
     /// The long press of the finger that is down did something.
     held: bool,
     back: Vec<Back>,
-    pinch: Option<Pinch>,
+    pinch: Option<&'static crate::touch::Pinch>,
     over: Option<Over>,
     touch: Option<&'static Touch>,
     handles: Option<Handles>,
@@ -135,8 +164,6 @@ static TOUCH: Touch = Touch {
     hit_end: UiTree::hit_end_now,
     tick: UiTree::tick_overscroll_now,
 };
-
-type Pinch = fn(&mut UiTree, Option<NodeId>, Point, f64, Vec2) -> Option<NodeId>;
 
 /// Seconds in which most of a pull has sprung back.
 const SPRING: f64 = 0.09;
@@ -195,19 +222,11 @@ impl UiTree {
     /// Lets widgets get [`Event::Pinch`]. One that handles it calls this when it is
     /// built, as `zoomable` does.
     pub fn use_pinch(&mut self) {
-        self.finger.pinch = Some(Self::pinch_now);
+        self.finger.pinch = Some(&crate::touch::PINCH);
     }
 
-    pub(crate) fn pinch(
-        &mut self,
-        target: Option<NodeId>,
-        pos: Point,
-        scale: f64,
-        delta: Vec2,
-    ) -> Option<NodeId> {
-        self.finger
-            .pinch
-            .and_then(|pinch| pinch(self, target, pos, scale, delta))
+    pub(crate) fn pinch_driver(&self) -> Option<&'static crate::touch::Pinch> {
+        self.finger.pinch
     }
 
     pub(crate) fn grab_text_handle(&mut self, pos: Point) -> bool {
@@ -411,7 +430,7 @@ impl UiTree {
     }
 
     /// Two fingers around `pos` moved. Returns the widget that takes them.
-    fn pinch_now(
+    pub(crate) fn pinch(
         &mut self,
         target: Option<NodeId>,
         pos: Point,
@@ -509,7 +528,7 @@ impl UiTree {
         }
         let (node, viewport) = self.ancestor_path(target).into_iter().find_map(|id| {
             let node = self.nodes.get(id)?;
-            let (viewport, x, y) = node.widget.as_ref()?.scroll_viewport(node.bounds)?;
+            let (viewport, x, y) = node.widget.as_ref()?.touch_info(node.bounds).scrolls?;
             (if sideways { x } else { y }).then_some((id, viewport))
         })?;
         if self.finger.over.as_ref().is_none_or(|o| o.node != node) {
@@ -558,7 +577,7 @@ impl UiTree {
         Some(caret.center())
     }
 
-    /// [`Widget::selection_ends`](super::Widget::selection_ends) of one node.
+    /// The ends of the selection of one text, see [`TouchInfo`].
     pub fn selection_ends(&self, id: NodeId) -> Option<Ends> {
         self.handle_carets(id)
     }
@@ -566,7 +585,7 @@ impl UiTree {
     /// The caret at both ends of the selection, `None` for one out of view.
     fn handle_carets(&self, id: NodeId) -> Option<Ends> {
         let node = self.nodes.get(id)?;
-        let ends = node.widget.as_ref()?.selection_ends(node.bounds)?;
+        let ends = node.widget.as_ref()?.touch_info(node.bounds).selection?;
         Some(ends.map(|caret| {
             caret.filter(|caret| {
                 let mut child = id;
@@ -605,7 +624,7 @@ impl UiTree {
         let Some(ends) = self
             .nodes
             .get(id)
-            .and_then(|n| n.widget.as_ref()?.selection_ends(n.bounds))
+            .and_then(|n| n.widget.as_ref()?.touch_info(n.bounds).selection)
         else {
             return;
         };
@@ -733,7 +752,7 @@ impl UiTree {
 
     pub(crate) fn text_selection(&self) -> Option<Ends> {
         let node = self.nodes.get(self.finger.handles.as_ref()?.node)?;
-        node.widget.as_ref()?.selection_ends(node.bounds)
+        node.widget.as_ref()?.touch_info(node.bounds).selection
     }
 
     /// The finger that holds a handle moved.

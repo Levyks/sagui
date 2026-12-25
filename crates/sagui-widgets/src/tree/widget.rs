@@ -1148,8 +1148,12 @@ impl Widget for TreeWidget {
     fn keeps_focus_on_press(&self, p: Point, b: Rect) -> bool {
         self.bar.hit_track(b, p, self.scroll, self.content_height())
     }
-    fn scroll_viewport(&self, bounds: Rect) -> Option<(Rect, bool, bool)> {
-        Some((bounds, false, self.content_height() > bounds.height() + 0.5))
+    fn touch_info(&self, bounds: Rect) -> sagui_core::tree::TouchInfo {
+        sagui_core::tree::TouchInfo::scrolls(
+            bounds,
+            false,
+            self.content_height() > bounds.height() + 0.5,
+        )
     }
 
     fn claims_touch_drag(&self, p: Point, _: f64, _: f64, b: Rect) -> bool {

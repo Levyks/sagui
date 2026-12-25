@@ -1282,21 +1282,19 @@ impl Widget for TextAreaWidget {
         (!self.read_only).then(|| self.buf.input_state())
     }
 
-    fn selection_ends(&self, bounds: Rect) -> Option<[Option<Rect>; 2]> {
+    fn touch_info(&self, bounds: Rect) -> sagui_core::tree::TouchInfo {
         let (start, end) = self.buf.selection_or_caret();
-        Some([(start, false), (end, end > start)].map(|(idx, upstream)| {
+        let ends = [(start, false), (end, end > start)].map(|(idx, upstream)| {
             let row = self.row_of(idx, upstream);
             let caret = self.caret_at(self.x_in_row(idx, row), row, bounds);
-            bounds
-                .inflate(2.0, 0.0)
-                .contains(caret.center())
-                .then_some(caret)
-        }))
-    }
-
-    fn scroll_viewport(&self, bounds: Rect) -> Option<(Rect, bool, bool)> {
+            let shown = bounds.inflate(2.0, 0.0).contains(caret.center());
+            shown.then_some(caret)
+        });
         let (x, y) = (self.max_scroll_x(bounds), self.max_scroll_y(bounds));
-        Some((bounds, x > 0.5, y > 0.5))
+        sagui_core::tree::TouchInfo {
+            selection: Some(ends),
+            scrolls: Some((bounds, x > 0.5, y > 0.5)),
+        }
     }
 
     fn text_input_kind(&self) -> TextInputKind {

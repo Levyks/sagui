@@ -13,7 +13,7 @@ mod press;
 mod tooltip;
 pub(crate) use drag::DragProps;
 pub use drag::DragSource;
-pub use finger::{Haptic, OnBack, Overscroll};
+pub use finger::{Haptic, OnBack, Overscroll, TouchInfo};
 pub use native::{
     NativeContent, NativeCover, NativeEvents, NativeFocus, NativeHole, NativePlacement, NativeSlot,
     NativeStatus, NativeView, native_view,
@@ -904,18 +904,9 @@ pub trait Widget: 'static {
         None
     }
 
-    /// The caret at the start and at the end of the selection, in window coordinates,
-    /// both the same when nothing is selected, and `None` for one scrolled out of view.
-    /// Answering it means handling [`Event::MoveSelection`] and [`Event::TextTools`]:
-    /// a finger gets handles to change the selection with.
-    fn selection_ends(&self, _bounds: Rect) -> Option<[Option<Rect>; 2]> {
-        None
-    }
-
-    /// The part of the window whose content this widget scrolls, and whether there is
-    /// more than fits, sideways and downwards.
-    fn scroll_viewport(&self, _bounds: Rect) -> Option<(Rect, bool, bool)> {
-        None
+    /// What a finger can do in this widget besides pressing and panning.
+    fn touch_info(&self, _bounds: Rect) -> TouchInfo {
+        TouchInfo::default()
     }
 
     /// Advances any widget-local animations to `now`.

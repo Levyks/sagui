@@ -2468,6 +2468,7 @@ const NOT_DRIVEN: &[(&str, &str)] = &[
     ("token_color", "a helper"),
     ("syntax", "the module of the languages"),
     ("text_handle", "drives a text box, which has its own row"),
+    ("use_text_tools", "a switch for hosts"),
 ];
 
 /// Every lower case name that the widgets crate exports from its root, and that

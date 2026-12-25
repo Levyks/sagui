@@ -11,6 +11,7 @@ use sagui::{
 use std::time::Duration;
 
 fn phone(view: impl View) -> TestHarness {
+    sagui::use_text_tools();
     let theme = Theme::sagui().density(Density::Touch);
     let mut ui = TestHarness::new(view)
         .with_size(360.0, 720.0)

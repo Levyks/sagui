@@ -253,7 +253,7 @@ pub enum Event {
     },
     /// A finger moves the handle at the start or the `end` of the selection to `pos`.
     /// Sent to a widget that answers
-    /// [`Widget::selection_ends`](crate::tree::Widget::selection_ends).
+    /// [`TouchInfo::selection`](crate::tree::TouchInfo).
     MoveSelection {
         end: bool,
         pos: Point,

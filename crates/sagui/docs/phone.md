@@ -77,4 +77,4 @@ A widget gets these from the tree. The hosts send them where there is a touch sc
 - `Event::PointerPan`, with `Cx::capture_pan` to keep the finger, and `Event::PanEnd` when it lifts.
 - `Cx::haptic` vibrates. Only Android does it today.
 - `Cx::from_finger` and `Cx::is_fling` say where a movement comes from.
-- `Widget::selection_ends`, with `Event::MoveSelection` and `Event::TextTools`: handles and a bar for selected text.
+- `Widget::touch_info`, with `Event::MoveSelection` and `Event::TextTools`: handles and a bar for selected text.

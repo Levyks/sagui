@@ -26,18 +26,29 @@ use unicode_segmentation::UnicodeSegmentation;
 
 const MAX_UNDO: usize = 200;
 
-type OpenTools = fn(&TextBuffer, &mut Cx<'_>, Rect, EditPolicy);
-
-thread_local! {
-    static TOOLS: Cell<Option<OpenTools>> = const { Cell::new(None) };
+/// What a finger does in text.
+struct Fingers {
+    open: fn(&TextBuffer, &mut Cx<'_>, Rect, EditPolicy),
+    hold: fn(&mut TextBuffer, usize, usize, bool),
+    move_end: fn(&mut TextBuffer, bool, usize),
 }
 
-/// Gives text selected with a finger its bar with Cut, Copy and Paste. For what starts
+static FINGERS: Fingers = Fingers {
+    open: TextBuffer::open_tools_now,
+    hold: TextBuffer::hold_now,
+    move_end: TextBuffer::move_end_now,
+};
+
+thread_local! {
+    static TOOLS: Cell<Option<&'static Fingers>> = const { Cell::new(None) };
+}
+
+/// Lets a finger select text, with a bar for Cut, Copy and Paste. For what starts
 /// an application on a touch screen, next to
 /// [`UiTree::use_touch_screen`](sagui_core::tree::UiTree::use_touch_screen). Other
-/// programs do not link the bar.
+/// programs do not link it.
 pub fn use_text_tools() {
-    TOOLS.set(Some(TextBuffer::open_tools_now));
+    TOOLS.set(Some(&FINGERS));
 }
 
 /// How often a drag held outside the text scrolls it further.
@@ -1057,6 +1068,12 @@ impl TextBuffer {
     /// A finger rests on char `over`: selects the word there, or the nearest one when it
     /// is on a space or past the end.
     pub fn hold(&mut self, idx: usize, over: usize, concealed: bool) {
+        if let Some(fingers) = TOOLS.get() {
+            (fingers.hold)(self, idx, over, concealed);
+        }
+    }
+
+    fn hold_now(&mut self, idx: usize, over: usize, concealed: bool) {
         let chars: Vec<char> = self.cached_text.chars().collect();
         let is_word = |i: usize| chars.get(i).is_some_and(|c| !c.is_whitespace());
         let near = [Some(over), over.checked_sub(1), Some(over + 1)];
@@ -1080,6 +1097,12 @@ impl TextBuffer {
     /// A finger moved the handle at the start or `end` of the selection to `idx`. The
     /// ends do not cross. With nothing selected the caret goes there.
     pub fn move_end(&mut self, end: bool, idx: usize) {
+        if let Some(fingers) = TOOLS.get() {
+            (fingers.move_end)(self, end, idx);
+        }
+    }
+
+    fn move_end_now(&mut self, end: bool, idx: usize) {
         if self.preedit.is_some() {
             return;
         }
@@ -1099,8 +1122,8 @@ impl TextBuffer {
 
     /// The bar over text selected with a finger.
     pub fn open_tools(&self, cx: &mut Cx<'_>, area: Rect, policy: EditPolicy) {
-        if let Some(open) = TOOLS.get() {
-            open(self, cx, area, policy);
+        if let Some(fingers) = TOOLS.get() {
+            (fingers.open)(self, cx, area, policy);
         }
     }
 
@@ -1431,7 +1454,7 @@ impl SingleLineEditor {
         (nearest, over)
     }
 
-    /// For `Widget::selection_ends`.
+    /// For `Widget::touch_info`.
     pub fn selection_ends(&self, bounds: Rect) -> Option<[Option<Rect>; 2]> {
         let (x0, x1) = self.view(bounds);
         let (start, end) = self.buf.selection_or_caret();
