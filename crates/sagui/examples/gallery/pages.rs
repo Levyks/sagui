@@ -57,23 +57,9 @@ fn section(title: &'static str, body: impl View + 'static) -> impl View {
 /// Sections side by side, sharing the width equally, or one under the other
 /// in a narrow window.
 fn columns(left: impl View + 'static, right: impl View + 'static) -> impl View {
-    const GAP: f64 = 24.0;
-    let (left, right) = (left.boxed(), right.boxed());
-    responsive(move |size| {
-        let each = move || {
-            let all = size.get().width;
-            if all >= 800.0 {
-                ((all - GAP) / 2.0).floor()
-            } else {
-                all
-            }
-        };
-        wrap_panel((
-            col![left].stretch().width(each),
-            col![right].stretch().width(each),
-        ))
-        .spacing(GAP)
-    })
+    uniform_grid((col![left.boxed()].stretch(), col![right.boxed()].stretch()))
+        .min_column_width(390.0)
+        .gap(24)
 }
 
 /// Controls in a line, wrapping when the column is narrow.
@@ -1105,12 +1091,9 @@ fn layout() -> impl View {
         "Moving between pages and arranging what is on them.",
         col![
             // Three columns, or fewer in a narrow window.
-            wrap_panel((
-                navigating.width(270.0),
-                panels.width(270.0),
-                more.width(270.0),
-            ))
-            .spacing(20.0),
+            uniform_grid((navigating, panels, more))
+                .min_column_width(250.0)
+                .gap(20),
             section(
                 "Sidebar with sections, a header and a footer",
                 card(sidebar()).padding(Insets::uniform(1.0))
