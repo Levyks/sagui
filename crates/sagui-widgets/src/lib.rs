@@ -361,6 +361,7 @@ pub use virtual_list::{VirtualGrid, VirtualItems, VirtualList, virtual_grid, vir
 mod code_box;
 mod code_indent;
 pub mod managed_dialogs;
+mod markup_link;
 pub mod menu;
 pub mod misc;
 pub mod multiline_textbox;

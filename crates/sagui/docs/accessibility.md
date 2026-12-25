@@ -75,6 +75,14 @@ fn notification_controls_are_reachable() {
 
 An editable `code_box` uses Tab and Shift+Tab to indent. It keeps the keyboard from being trapped in two ways: Escape makes the next Tab or Shift+Tab move the focus, and so does Tab right after the focus came in by Tab. That Escape goes no further, so in a dialog a second one closes it. A screen reader reads "Press Escape, then Tab to leave" with the field, in the language of the app. A read-only or disabled box never takes Tab, and `.tab_indents(false)` turns indenting off.
 
+## Links and text to copy
+
+Each `Run::link` of a `markup_text_block` is a Tab stop of its own and a link to a
+screen reader, named by its text, also where it wraps over lines. Enter follows it;
+so does releasing the mouse over the link that was pressed. A
+`text_block(..).selectable(true)` is a Tab stop where Ctrl+C (Cmd+C) copies the whole
+text, and offers a Copy action.
+
 ## When the focused control goes away
 
 If the focused control is removed, nothing is focused: a second Enter does not reach
@@ -91,4 +99,4 @@ the app's language.
 
 ## Coverage limits
 
-Platform adapters depend on the host, OS and installed assistive technology. The WASM canvas demo does not create an accessible DOM mirror of these controls. Native dialogs and tray surfaces have their own accessibility behavior. Automatic high-contrast theme switching and application live-region announcements are outside the current API. Validate screen-reader announcements, keyboard order, contrast and scaling on the actual target platform.
+Platform adapters depend on the host, OS and installed assistive technology. The WASM canvas demo does not create an accessible DOM mirror of these controls. Native dialogs and tray surfaces have their own accessibility behavior. An application has something said with `cx.announce("..")` from an event handler; it keeps no live region of its own on screen. Automatic high-contrast theme switching is outside the current API. Validate screen-reader announcements, keyboard order, contrast and scaling on the actual target platform.
