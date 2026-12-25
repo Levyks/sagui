@@ -63,3 +63,29 @@ fn permissions_notifications_and_taps_are_played_through() {
         Err(SystemError::Unsupported)
     );
 }
+
+#[test]
+fn folders_and_paths_are_played_through() {
+    let chosen = signal(None);
+    let mut app = TestHarness::new(label(""));
+    let system = app.system();
+    system.pick_next_folder("/home/me/photos");
+    system::pick_folder(move |folder| chosen.set(folder)).unwrap();
+    assert_eq!(chosen.get(), None, "not from inside the call");
+    app.run_tasks();
+    assert_eq!(chosen.get(), Some("/home/me/photos".into()));
+    system::pick_folder(move |folder| chosen.set(folder)).unwrap();
+    app.run_tasks();
+    assert_eq!(chosen.get(), None, "nothing set is a cancelled picker");
+
+    system::open_path("report.pdf").unwrap();
+    system::reveal_path("report.pdf").unwrap();
+    assert_eq!(
+        system.opened_paths(),
+        [std::path::PathBuf::from("report.pdf")]
+    );
+    assert_eq!(system.revealed_paths(), system.opened_paths());
+    assert!(matches!(system::open_path(""), Err(SystemError::Failed(_))));
+    system.fail_with(SystemError::Unsupported);
+    assert_eq!(system::reveal_path("a"), Err(SystemError::Unsupported));
+}

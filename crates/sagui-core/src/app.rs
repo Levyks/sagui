@@ -140,6 +140,29 @@ impl App {
         self
     }
 
+    /// The name the system knows the application by, which is never shown and must stay
+    /// the same from version to version: a domain of yours turned round and a name, as
+    /// in `"dev.example.notes"`. Notifications, the place a window is remembered in and
+    /// a second start of the application go by it. On Linux it is also the name of the
+    /// `.desktop` file, and on Windows it groups windows in the taskbar.
+    ///
+    /// On Android and in the browser the package and the address play this part, and
+    /// this is ignored.
+    ///
+    /// # Panics
+    ///
+    /// If it is not made of at least two parts with a dot between them, each of ASCII
+    /// letters, digits, `-` and `_`, or is longer than 128 characters.
+    pub fn app_id(mut self, id: impl Into<String>) -> Self {
+        let id = id.into();
+        assert!(
+            is_app_id(&id),
+            "App::app_id: {id:?} is not like \"dev.example.notes\""
+        );
+        self.config.identity.get_or_insert_default().app_id = Some(id);
+        self
+    }
+
     /// In the browser, appends the canvas to the element with this id instead of
     /// `sagui-root`. The page body takes it if there is no such element. Ignored
     /// elsewhere.
@@ -245,6 +268,13 @@ impl App {
         self
     }
 
+    /// For what a host adds to `App` only where it is asked for.
+    #[doc(hidden)]
+    pub fn configure_host(mut self, configure: impl FnOnce(&mut AppConfig)) -> Self {
+        configure(&mut self.config);
+        self
+    }
+
     pub fn config(&self) -> &AppConfig {
         &self.config
     }
@@ -266,5 +296,41 @@ impl App {
     /// Runs the application without a main window (e.g. a system-tray-only utility).
     pub fn run_windowless_with<H: PlatformHost>(self, host: H) {
         host.run(self.config, None);
+    }
+}
+
+/// It becomes a file name, a D-Bus name and part of a registry key, so nothing else is
+/// let in.
+#[doc(hidden)]
+pub fn is_app_id(id: &str) -> bool {
+    let part = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    };
+    id.len() <= 128 && id.contains('.') && id.split('.').all(part)
+}
+
+#[test]
+fn an_app_id_is_a_name_that_is_safe_everywhere() {
+    for good in ["dev.example.notes", "io.github.some-one.My_App2", "a.b"] {
+        assert!(is_app_id(good), "{good}");
+    }
+    let long = format!("a.{}", "b".repeat(127));
+    for bad in [
+        "",
+        "notes",
+        ".notes",
+        "dev.",
+        "dev..notes",
+        "dev.example/notes",
+        "dev.ex\\notes",
+        "dev.example notes",
+        "dev.exämple",
+        "../dev.notes",
+        long.as_str(),
+    ] {
+        assert!(!is_app_id(bad), "{bad}");
     }
 }

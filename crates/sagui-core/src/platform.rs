@@ -462,6 +462,34 @@ fn disposing_owner_cancels_queued_timer_callback() {
 /// See [`App::on_backend`](crate::app::App::on_backend).
 pub type BackendCallback = Box<dyn FnMut(&'static str, Option<&str>)>;
 
+/// See [`App::app_id`](crate::app::App::app_id).
+#[doc(hidden)]
+#[derive(Default)]
+pub struct Identity {
+    pub app_id: Option<String>,
+    /// What parts of a host that are linked only where they are asked for, such as
+    /// `App::remember_window`, leave for it. Only the host knows its type.
+    pub extension: Option<Box<dyn std::any::Any>>,
+}
+
+/// What a second start of the application was started with, for
+/// `App::single_instance`.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct SecondStart {
+    /// The arguments, without the name of the program.
+    pub args: Vec<std::ffi::OsString>,
+    /// The folder it was started in, which relative paths in the arguments are from.
+    pub cwd: std::path::PathBuf,
+}
+
+impl SecondStart {
+    #[doc(hidden)]
+    pub fn new(args: Vec<std::ffi::OsString>, cwd: std::path::PathBuf) -> Self {
+        Self { args, cwd }
+    }
+}
+
 pub struct AppConfig {
     pub benchmark: bool,
     pub console_shutdown: bool,
@@ -486,6 +514,9 @@ pub struct AppConfig {
     pub font_family: Option<String>,
     /// Optional custom TTF/OTF font bytes (works on desktop `sw`/`wgpu` and WebAssembly).
     pub font_bytes: Option<std::sync::Arc<[u8]>>,
+    /// What `App::app_id` and what goes by it leave for the host.
+    #[doc(hidden)]
+    pub identity: Option<Box<Identity>>,
     /// See [`App::mount_id`](crate::app::App::mount_id).
     pub mount_id: Option<String>,
     /// Optional window icon (`rgba`, `width`, `height`).
@@ -534,6 +565,7 @@ impl Default for AppConfig {
             tray: None,
             font_family: None,
             font_bytes: None,
+            identity: None,
             mount_id: None,
             icon_rgba: None,
             backdrop: crate::style::WindowBackdrop::None,

@@ -587,6 +587,38 @@ mod system_services {
     }
 }
 
+/// docs/system.md, files and folders
+mod system_folders {
+    use sagui::headless::TestHarness;
+    use sagui::prelude::*;
+
+    fn view() -> impl View {
+        let folder = signal(None::<std::path::PathBuf>);
+        col![
+            button("Choose a folder").on_click(move || {
+                let _ = system::pick_folder(move |chosen| folder.set(chosen));
+            }),
+            button("Show the report").on_click(move || {
+                if let Some(folder) = folder.get() {
+                    let _ = system::reveal_path(folder.join("report.pdf"));
+                }
+            }),
+        ]
+    }
+
+    #[test]
+    fn a_file_of_the_chosen_folder_is_shown() {
+        let mut app = TestHarness::new(view());
+        let system = app.system();
+        system.pick_next_folder("reports");
+        app.button("Choose a folder").click();
+        app.run_tasks();
+        app.button("Show the report").click();
+        let report = std::path::Path::new("reports").join("report.pdf");
+        assert_eq!(system.revealed_paths(), [report]);
+    }
+}
+
 /// crates/sagui/docs/phone.md
 mod phone {
     use sagui::core::accesskit::Role;
@@ -760,5 +792,34 @@ mod look {
             32.0
         );
         ui.assert_accessible();
+    }
+}
+
+/// docs/desktop.md
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+mod desktop {
+    use sagui::prelude::*;
+
+    fn notes(second: Signal<u32>) -> App {
+        App::new()
+            .title("Notes")
+            .app_id("dev.example.notes")
+            .remember_window()
+            .single_instance(move |start| {
+                for file in &start.args {
+                    // A relative path is from the folder of the second start.
+                    let path = start.cwd.join(file);
+                    println!("open {}", path.display());
+                }
+                second.update(|n| *n += 1);
+            })
+    }
+
+    #[test]
+    fn both_are_asked_of_the_host() {
+        let app = notes(signal(0));
+        let identity = app.config().identity.as_ref().unwrap();
+        assert_eq!(identity.app_id.as_deref(), Some("dev.example.notes"));
+        assert!(identity.extension.is_some());
     }
 }

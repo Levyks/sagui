@@ -46,6 +46,8 @@ fn chosen_chain(backend: RenderBackend, _: Option<&str>) -> Vec<RenderBackend> {
 
 #[cfg(test)]
 mod chain_tests;
+#[cfg(x11)]
+mod dbus;
 /// The renderer crates of this build, each from its own feature or from `native`.
 mod renderers {
     #[cfg(all(has_canvas, feature = "canvas"))]
@@ -69,13 +71,26 @@ mod renderers {
 mod canvas;
 #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
 pub mod dialogs;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+mod extra;
 mod files;
 #[cfg(all(test, windows, has_sw))]
 mod hidden_windows;
+mod identity;
 mod input;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+mod instance;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+mod memory;
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
 pub use input::set_files_on;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[doc(hidden)]
+pub use instance::{is_first_instance, single_instance};
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[doc(hidden)]
+pub use memory::remember_window;
 #[cfg(all(x11, feature = "gtk-loop"))]
 #[doc(hidden)]
 pub mod gtk_loop;
@@ -123,10 +138,13 @@ use win32::{
     install_win32_ctrl_c_handler,
 };
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+use extra::Moment;
 use recovery::Slot;
 use sagui_core::color::Color;
 use sagui_core::event::{ClickTracker, Event, Key, Modifiers, MouseButton};
 use sagui_core::geometry::{Point, Rect, Size};
+use sagui_core::platform::Identity;
 use sagui_core::platform::{AppConfig, PlatformHost, RootBuilder, TrayIconConfig, UiDispatcher};
 use sagui_core::reactive::{ReadSignal, RwSignal};
 use sagui_core::render::RenderList;
@@ -212,21 +230,50 @@ pub fn link_files() {
     web_system::link_files();
 }
 
-/// Makes `share` work, where there is a share sheet: in a browser.
+/// Makes `share` work, where there is a share sheet: in a browser and on
+/// Windows.
 #[doc(hidden)]
 pub fn link_share() {
     link_system();
+    #[cfg(not(target_arch = "wasm32"))]
+    system::link_share();
     #[cfg(target_arch = "wasm32")]
     web_system::link_share();
 }
 
 /// Makes notifications and their permission work, where there are any: in a
-/// browser.
+/// browser, on Windows and on Linux.
 #[doc(hidden)]
 pub fn link_notifications() {
     link_system();
+    #[cfg(not(target_arch = "wasm32"))]
+    system::link_notifications();
     #[cfg(target_arch = "wasm32")]
     web_system::link_notifications();
+}
+
+/// Makes `pick_folder` work, on a desktop.
+#[doc(hidden)]
+pub fn link_folder() {
+    link_system();
+    #[cfg(not(target_arch = "wasm32"))]
+    system::link_folder();
+}
+
+/// Makes `open_path` work, on a desktop.
+#[doc(hidden)]
+pub fn link_open_path() {
+    link_system();
+    #[cfg(not(target_arch = "wasm32"))]
+    system::link_open_path();
+}
+
+/// Makes `reveal_path` work, on a desktop.
+#[doc(hidden)]
+pub fn link_reveal_path() {
+    link_system();
+    #[cfg(not(target_arch = "wasm32"))]
+    system::link_reveal_path();
 }
 
 /// `PlatformHost` backed by `winit` (Windows, macOS, Linux X11/Wayland, and WebAssembly).
@@ -255,6 +302,11 @@ impl WinitPlatformHost {
 
 impl PlatformHost for WinitPlatformHost {
     fn run(self, config: AppConfig, build_root: Option<RootBuilder>) {
+        if let Some(id) = config.identity.as_ref().and_then(|i| i.app_id.as_ref()) {
+            identity::name_process(id);
+        }
+        #[cfg(x11)]
+        identity::keep_title(&config.title);
         let backend_chain = match self.backend {
             // Explicit selection is strict: exactly this backend, no fallback.
             Some(backend) => chosen_chain(backend, std::env::var("WGPU_BACKEND").ok().as_deref()),
@@ -282,6 +334,8 @@ impl PlatformHost for WinitPlatformHost {
 
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut handler = WinitAppHandler::new(config, build_root, backend_chain, proxy);
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        handler.start_extra();
 
         // An error here is the display going away, a compositor or a server
         // that stopped: nothing is left to draw on, and it is no bug to panic
@@ -327,6 +381,8 @@ pub(crate) struct WinitAppHandler {
     pub(crate) font_bytes: Option<Arc<[u8]>>,
     #[cfg(target_arch = "wasm32")]
     mount_id: Option<String>,
+    /// `App::app_id`, and what was asked for by it.
+    identity: Option<Box<Identity>>,
     title: String,
     title_signal: Option<ReadSignal<String>>,
     initial_size: Size,
@@ -564,6 +620,7 @@ impl WinitAppHandler {
             font_bytes: config.font_bytes,
             #[cfg(target_arch = "wasm32")]
             mount_id: config.mount_id,
+            identity: config.identity,
             title: config.title,
             title_signal: config.title_signal,
             initial_size: config.size,
@@ -630,6 +687,31 @@ impl WinitAppHandler {
             #[cfg(all(feature = "inspect", debug_assertions))]
             inspector,
         }
+    }
+
+    /// What only some applications ask for. A second start of a single instance
+    /// ends here, before there is a window.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[inline(never)]
+    fn start_extra(&mut self) {
+        if let Some(early) = extra::EARLY.get() {
+            early(self.identity.get_or_insert_default());
+        }
+        if let Some(identity) = &mut self.identity
+            && let Some(extra) = identity
+                .extension
+                .as_mut()
+                .and_then(|e| e.downcast_mut::<extra::Extra>())
+        {
+            extra(&mut Moment::Start {
+                app_id: identity.app_id.as_deref(),
+                dispatcher: &self.dispatcher,
+            });
+        }
+    }
+
+    fn app_id(&self) -> Option<&str> {
+        self.identity.as_ref().and_then(|i| i.app_id.as_deref())
     }
 
     // Native lifecycle tests exercise the same surfaces without showing them
@@ -1335,6 +1417,20 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         if let sagui_core::platform::WindowStartupLocation::Manual(pt) = self.startup_location {
             attrs = attrs.with_position(winit::dpi::LogicalPosition::new(pt.x, pt.y));
         }
+        attrs = identity::name_window(attrs, self.app_id());
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        extra::tell(
+            &mut self.identity,
+            &mut Moment::Make {
+                name: None,
+                attrs: &mut attrs,
+                event_loop,
+                min: self.min_size,
+                max: self.max_size,
+            },
+        );
+        // Set only where the window was asked to be somewhere.
+        let placed = attrs.position.is_some();
         #[cfg(all(feature = "inspect", debug_assertions))]
         if inspect::in_background() {
             attrs = attrs.with_active(false);
@@ -1349,6 +1445,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 .unwrap_or_else(|error| panic!("create window: {error}")),
         );
         if self.startup_location == sagui_core::platform::WindowStartupLocation::CenterScreen
+            && !placed
             && let Some(monitor) = window
                 .current_monitor()
                 .or_else(|| window.primary_monitor())
@@ -1396,7 +1493,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             self.proxy.clone(),
         );
         window.set_ime_allowed(true);
-        #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
+        #[cfg(any(all(feature = "dialogs", not(target_arch = "wasm32")), x11))]
         system::set_parent(&window);
         #[cfg(windows)]
         {
@@ -1426,12 +1523,19 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
 
         self.show(&window, false);
         window.request_redraw();
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        extra::tell(&mut self.identity, &mut Moment::Made(&window));
         self.window = Some(window);
         self.renderer = Some(renderer);
         #[cfg(feature = "a11y")]
         {
             self.a11y_adapter = Some(a11y_adapter);
         }
+    }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        extra::tell(&mut self.identity, &mut Moment::Exit);
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
@@ -1486,6 +1590,8 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         if let Some(window) = &self.window {
             self.schedule.wake(window, now, &mut next);
         }
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        extra::tell(&mut self.identity, &mut Moment::Idle(&mut next));
         for popup in &mut self.tray_popups {
             popup.schedule.wake(&popup.window, now, &mut next);
         }
@@ -1517,6 +1623,8 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: TrayUserEvent) {
         match event {
             TrayUserEvent::Shutdown => {
+                // Before the window goes.
+                self.exiting(event_loop);
                 self.tray_popups.clear();
                 self.secondary_windows.clear();
                 #[cfg(feature = "a11y")]
@@ -1653,7 +1761,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             }
             // A file dialog belongs to the window the user works in. A menu from the
             // tray is gone by the time one opens.
-            #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
+            #[cfg(any(all(feature = "dialogs", not(target_arch = "wasm32")), x11))]
             {
                 let secondary = self.secondary_windows.iter().map(|w| &w.window);
                 let mut windows = self.window.iter().chain(secondary);
@@ -1661,6 +1769,10 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     system::set_parent(window);
                 }
             }
+        }
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
+            extra::tell(&mut self.identity, &mut Moment::Changed(window_id));
         }
         if let WindowEvent::ModifiersChanged(mods) = &event {
             self.modifiers = map_modifiers(mods.state());

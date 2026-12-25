@@ -131,4 +131,5 @@ The test locates controls using their role and accessible name. It exercises the
 - [Checkable trees](tree.md) covers typed models and cascading checks.
 - [Localization](localization.md) covers switching languages in an existing view.
 - [WebAssembly](wasm.md) explains the browser host.
+- [Desktop applications](desktop.md): the window opens where it was, and one copy runs at a time.
 - [Running sagui on Android](android.md) and [Views for phones](phone.md) are for phones.

@@ -482,6 +482,15 @@ impl TextAreaWidget {
         self.rebuild_lines(measure);
         let wrap = self.word_wrap.then(|| self.view_w(bounds));
         self.layout.wrap(wrap);
+        self.settle_rows(measure, bounds);
+    }
+
+    /// A monospace font does not kern.
+    fn settle_rows(&mut self, measure: &dyn Fn(&str, &FontSpec) -> Size, bounds: Rect) {
+        if self.advance.is_none() {
+            let (rows, font) = (self.visible_rows(bounds), self.font());
+            self.layout.settle(rows, &|text| measure(text, &font).width);
+        }
     }
 
     /// The rows that can be seen.
@@ -1356,6 +1365,9 @@ impl Widget for TextAreaWidget {
         state: NodeFlags,
     ) -> Propagation {
         let propagation = self.on_event(cx, event, bounds, state);
+        // It may have scrolled other rows into sight.
+        let font_size = self.font_size;
+        self.settle_rows(&|s, f| cx.measure_text_styled(s, font_size, f), bounds);
         self.buf.publish_link(!self.read_only && !self.disabled);
         propagation
     }

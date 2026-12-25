@@ -12,6 +12,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - wgpu loads only the graphics API it uses, DirectX 12 first on Windows. It starts faster, and AMD's OpenGL
   driver, which could hang or crash the process, is no longer loaded: OpenGL is not built on Windows, which
   also makes an application with wgpu about 540 KB smaller.
+- In a multi-line text the caret, clicks and selections are where the letters are, also in fonts that move pairs of letters closer together.
 - Multi-line text boxes, code boxes and trees measure their text again when the application moves to another renderer.
 - On Windows a window which wgpu can no longer draw shows what the renderer after it draws, not the last
   picture of wgpu.
@@ -19,6 +20,11 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
   files dropped on X11 reach the view under the pointer.
 - Linux: the window follows the light or dark setting of the desktop, `sagui-webview` shows pages on X11, and the
   tray icon works, with a native menu. An application with a web view or a tray needs GTK 3 to start.
+- `App::app_id("dev.example.notes")` names the application to the system: windows are grouped by it, and what the system keeps for the application goes by it.
+- `App::remember_window()` opens the main window where and as large as it was closed, and so does
+  `cx.open_window_remembered(name, ..)` for a secondary one. `App::single_instance(..)` hands a second
+  start to the running copy, and `sagui::is_first_instance(..)` asks before a slow start. See
+  [Desktop applications](crates/sagui/docs/desktop.md).
 - When the compositor or display server stops, `run` returns with a message instead of a panic on Wayland.
 - Following a press while layout moves, closing tabs from the overflow menu, lining up controls and moving
   between renderers are linked only where they can be used or cost much less than before.
@@ -68,6 +74,8 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 **System services**
 
 - `sagui::system` opens links, shares text and files, picks and saves files, asks for permissions and shows notifications, on Android, on the desktop and in the browser. What a platform cannot do it says. The headless harness records the calls. See [system services](crates/sagui/docs/system.md).
+- On the desktop, `system::pick_folder` chooses a folder, `system::open_path` opens a file or folder in its application, without starting programs, and `system::reveal_path` shows it in the file manager.
+- Desktop notifications on Windows (with `App::app_id`) and Linux, and the share window on Windows.
 
 **Look and behaviour**
 
