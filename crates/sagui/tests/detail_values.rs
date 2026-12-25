@@ -106,3 +106,23 @@ fn names_and_values_share_a_baseline_and_a_left_edge() {
     assert_eq!(at("one").0, at("two").0);
     assert_eq!(at("one").0, at("three").0);
 }
+
+#[test]
+fn a_row_that_lines_up_controls_stands_another_face_on_the_same_line() {
+    let ui = TestApp::builder()
+        .size(500, 100)
+        .text_measurer(HighMono)
+        .mount(|| row![text("name").monospace(), button("go")].align_controls());
+    let baseline = |wanted: &str| {
+        ui.commands()
+            .iter()
+            .find_map(|command| match command {
+                RenderCommand::DrawText {
+                    text, origin, font, ..
+                } if text == wanted => Some(origin.y + HighMono.baseline(14.0, font).unwrap()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{wanted} is not drawn"))
+    };
+    assert_eq!(baseline("name"), baseline("go"));
+}

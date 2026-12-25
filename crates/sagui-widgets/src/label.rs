@@ -129,6 +129,8 @@ pub struct Label {
     trimming: ReactiveProp<crate::rich_text::TextTrimming>,
     /// Set by [`trimming`](Label::trimming).
     cutter: Option<crate::rich_text::Cutter>,
+    /// Set with a family of its own.
+    level: Option<Level>,
     /// Set by [`tooltip_when_cut`](Label::tooltip_when_cut).
     tip: Option<MakeCutTip>,
     /// A built-in text that follows the language.
@@ -161,6 +163,7 @@ pub fn label(text: impl IntoTextSource) -> Label {
         muted: ReactiveProp::Static(false),
         trimming: ReactiveProp::Static(crate::rich_text::TextTrimming::None),
         cutter: None,
+        level: None,
         tip: None,
         message: None,
     }
@@ -225,6 +228,7 @@ impl Label {
 
     pub fn family(mut self, family: impl IntoReactive<FontFamily>) -> Self {
         self.font_family = family.into_reactive();
+        self.level = Some(level);
         self
     }
 
@@ -269,7 +273,25 @@ impl Label {
     }
 }
 
+/// How far below the middle of its box a label of another face has its
+/// baseline, compared with one in the interface font. Rows that line up their
+/// controls move it by this, so that both stand on one line.
+pub(crate) fn level(cx: &TreeLayoutCx<'_>, size: f64, font: &FontSpec, height: f64) -> f64 {
+    let mut usual = font.clone();
+    usual.family = FontFamily::default();
+    let usual_height = cx.measure_text_styled("x", size, &usual).height;
+    match (cx.text_baseline(size, font), cx.text_baseline(size, &usual)) {
+        (Some(own), Some(other)) => (own - height * 0.5) - (other - usual_height * 0.5),
+        _ => 0.0,
+    }
+}
+
+/// [`level`], held by the views that were given a family.
+pub(crate) type Level = fn(&TreeLayoutCx<'_>, f64, &FontSpec, f64) -> f64;
+
 struct LabelWidget {
+    /// Zero, except for a label of another face.
+    drop: f64,
     source: Label,
     cached_text: String,
     /// Explicit values where set, otherwise what the theme gave at layout.
@@ -303,6 +325,7 @@ impl View for Label {
         let id = {
             tree.insert_widget(
                 LabelWidget {
+                    drop: 0.0,
                     source: self,
                     cached_text: String::new(),
                     font_size: 0.0,
@@ -403,6 +426,9 @@ impl Widget for LabelWidget {
         if self.source.role != TextRole::Body && self.source.font_size.is_none() {
             self.line_height = self.line_height.max(f64::from(style.line_height));
         }
+        if let Some(level) = self.source.level {
+            self.drop = level(cx, self.font_size, &self.font, self.text_size.height);
+        }
         self.trimmed = None;
         // MewUI contract: never report a desired size larger than the offered
         // constraints; painting clips overflow so the label never inks outside its
@@ -436,6 +462,10 @@ impl Widget for LabelWidget {
                 self.text_size.width > width + 0.5 || self.text_size.height > bounds.height() + 0.5;
             report(cut.then_some(self.cached_text.as_str()));
         }
+    }
+
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        (self.drop, size.height)
     }
 
     fn paint_bounds(&self, bounds: Rect) -> Rect {

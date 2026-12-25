@@ -146,8 +146,8 @@ fn actions(toasts: Toasts, search: RwSignal<bool>) -> impl View {
         section(
             "Toggle buttons and groups",
             line![
-                toggle_button("Bold", bold),
-                toggle_button("Italic", italic),
+                toggle_button("Bold", bold).icon(icons::BOLD),
+                toggle_button("Italic", italic).icon(icons::ITALIC),
                 button_group((button("Cut"), button("Copy"), button("Paste"))),
             ]
         ),
@@ -547,12 +547,16 @@ fn data() -> impl View {
         .columns([
             Column::check(),
             Column::text("Crate", |p: &Package| p.name).flex(1),
-            Column::view("Kind", |row: Row<Package>| badge(row.with(|p| p.kind))).width(80),
+            // Left out where the table is narrow.
+            Column::view("Kind", |row: Row<Package>| badge(row.with(|p| p.kind)))
+                .width(80)
+                .hide_below(400),
             Column::number("Files", |p: &Package| p.files)
                 .width(56)
                 .footer(|rows| rows.map(|p| p.files).sum::<u32>().to_string()),
         ])
         .selected_many(signal(vec!["sagui-widgets"]))
+        .accessible_label("Crates")
         .height(232.0);
 
     let folders = signal(vec![
@@ -577,6 +581,7 @@ fn data() -> impl View {
         })
         .lines(true)
         .checkboxes()
+        .accessible_label("Folders")
         .expanded(signal(["crates", "sagui-core", "docs"].into()))
         .selected(signal(Some("sagui-widgets")))
         .trailing(|row| {
@@ -594,8 +599,12 @@ fn data() -> impl View {
         ("Later", "Fix the door"),
         ("Later", "Order paper"),
     ]);
+    let done = signal(None::<&'static str>);
     let list = list(tasks, |t| t.1)
         .label(|t| t.1)
+        .on_activate(move |task| done.set(Some(task)))
+        .activate_on_click()
+        .accessible_label("Tasks")
         .group_by(|t| t.0)
         .collapsible_groups()
         .selected(signal(Some("Call the supplier")))
@@ -637,7 +646,19 @@ fn data() -> impl View {
                 section("Tree with lines and counts", tree)
             ),
             columns(
-                section("Grouped list, drag to reorder", list),
+                section(
+                    "Grouped list: drag to reorder, click to open",
+                    col![
+                        list,
+                        text(move || match done.get() {
+                            Some(task) => format!("Opened: {task}"),
+                            None => "Click a task to open it.".to_owned(),
+                        })
+                        .caption(),
+                    ]
+                    .gap(8)
+                    .stretch()
+                ),
                 section("Virtual list and grid, 10,000 items", virtual_views)
             ),
             columns(
@@ -678,6 +699,7 @@ fn meters() -> impl View {
                     Column::text("Meter", |m: &Meter| m.serial).flex(1),
                     Column::number("Late", |m: &Meter| m.late).width(64),
                 ])
+                .accessible_label("Meters by lateness")
                 .selected(signal(Some("HX-10422")))
                 .on_activate(move |serial| opened.set(Some(serial)))
                 .activate_on_click()
@@ -709,6 +731,7 @@ fn metrics() -> impl View {
                 .flex(1),
             metric_card("Late readings", "12")
                 .line(move || format!("Opened {} times", picked.get()))
+                .line_tone(BadgeTone::Warning)
                 .on_click(move || picked.update(|n| *n += 1))
                 .flex(1),
         ]
@@ -716,9 +739,30 @@ fn metrics() -> impl View {
         metric_card("Data used today", "8.4 GB")
             .line("70% of the plan")
             .chart(progress_bar(70.0)),
+        metric_card("Readings an hour", "5 132")
+            .line("The last eight hours")
+            .chart_beside(trend(&[3.0, 5.0, 4.0, 6.0, 5.0, 8.0, 7.0, 9.0])),
     ]
     .gap(8)
     .stretch()
+}
+
+/// A line through a few values, from 0 to 10.
+fn trend(values: &'static [f64]) -> impl View {
+    custom_paint(96.0, 32.0, move |cx, area| {
+        let colour = cx.theme().colors.accent;
+        let step = area.width() / (values.len() - 1) as f64;
+        let at = |(i, value): (usize, &f64)| {
+            Point::new(
+                area.x0 + i as f64 * step,
+                area.y1 - value / 10.0 * area.height(),
+            )
+        };
+        let points: Vec<Point> = values.iter().enumerate().map(at).collect();
+        for pair in points.windows(2) {
+            cx.draw_line(pair[0], pair[1], colour, 2.0);
+        }
+    })
 }
 
 fn orders() -> impl View {
@@ -727,6 +771,7 @@ fn orders() -> impl View {
     let list = list(meters, |m| *m)
         .label(|m| m)
         .selected(chosen)
+        .accessible_label("Meters")
         .frameless();
     let record = details()
         .item(
@@ -1548,7 +1593,7 @@ fn asynchronous(toasts: Toasts) -> impl View {
                         button("Refresh").on_click(move || item.refresh()),
                     ))
                     .spacing(8.0),
-                    item.view(|answer| text(answer)).height(64.0),
+                    item.view(text).height(64.0),
                 ]
                 .gap(8)
                 .stretch()
