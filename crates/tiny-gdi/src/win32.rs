@@ -8,13 +8,12 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::sync::{Mutex, OnceLock, PoisonError};
-use windows_sys::Win32::Foundation::{HWND, RECT, SIZE};
+use windows_sys::Win32::Foundation::{HWND, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
     AddFontMemResourceEx, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CLEARTYPE_QUALITY,
     CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateRectRgn,
-    DIB_RGB_COLORS, DT_LEFT, DT_NOCLIP, DT_NOPREFIX, DT_SINGLELINE, DT_TOP, DeleteDC, DeleteObject,
-    DrawTextW, ETO_OPTIONS, ExtTextOutW, FF_SWISS, FW_BOLD, FW_SEMIBOLD,
-    GGI_MARK_NONEXISTING_GLYPHS, GdiFlush, GetCharWidth32W, GetDC, GetGlyphIndicesW,
+    DIB_RGB_COLORS, DeleteDC, DeleteObject, ETO_OPTIONS, ExtTextOutW, FF_SWISS, FW_BOLD,
+    FW_SEMIBOLD, GGI_MARK_NONEXISTING_GLYPHS, GdiFlush, GetCharWidth32W, GetDC, GetGlyphIndicesW,
     GetTextExtentExPointW, GetTextExtentPoint32W, GetTextFaceW, GetTextMetricsW, HBITMAP, HDC,
     HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, RGBQUAD, ReleaseDC, SRCCOPY, SelectClipRgn, SelectObject,
     SetBkMode, SetTextCharacterExtra, SetTextColor, TEXTMETRICW, TRANSPARENT,
@@ -146,6 +145,55 @@ fn uneven_digit_cell(dc: HDC, text: &[u16]) -> Option<i32> {
         .iter()
         .any(|&width| width != widest)
         .then_some(widest)
+}
+
+/// Draws `text` from `(x, y)` in the font selected in `dc`, with `advances`
+/// after each UTF-16 unit if given. Longer than GDI takes at once, it is drawn
+/// in parts.
+unsafe fn text_out(dc: HDC, mut x: i32, y: i32, mut text: &[u16], mut advances: Option<&[i32]>) {
+    const MOST: usize = 8192;
+    while !text.is_empty() {
+        let mut len = text.len().min(MOST);
+        // Not between the two halves of a character.
+        if text
+            .get(len)
+            .is_some_and(|unit| (0xDC00..0xE000).contains(unit))
+        {
+            len -= 1;
+        }
+        let (part, rest) = text.split_at(len);
+        let (steps, after) = match advances {
+            Some(all) => {
+                let (steps, after) = all.split_at(len);
+                (Some(steps), Some(after))
+            }
+            None => (None, None),
+        };
+        let options: ETO_OPTIONS = 0;
+        unsafe {
+            ExtTextOutW(
+                dc,
+                x,
+                y,
+                options,
+                null_mut(),
+                part.as_ptr(),
+                len as u32,
+                steps.map_or(null_mut::<i32>().cast_const(), <[i32]>::as_ptr),
+            );
+            if !rest.is_empty() {
+                x += steps.map_or_else(
+                    || {
+                        let mut size = SIZE::default();
+                        GetTextExtentPoint32W(dc, part.as_ptr(), len as i32, &mut size);
+                        size.cx
+                    },
+                    |steps| steps.iter().sum(),
+                );
+            }
+        }
+        (text, advances) = (rest, after);
+    }
 }
 
 /// The size of `text` in the font selected in `dc`, in pixels, with the letter
@@ -827,7 +875,7 @@ impl GdiCanvas {
         }
     }
 
-    /// Draws crisp native ClearType text via Win32 `DrawTextW` using the default `"Segoe UI"` font.
+    /// Draws crisp native ClearType text via Win32 `ExtTextOutW` using the default `"Segoe UI"` font.
     pub fn draw_text(&mut self, text: &str, x: f32, y: f32, font_size: f32, color: Rgba) {
         self.draw_text_styled(text, x, y, font_size, "Segoe UI", 400, color);
     }
@@ -874,7 +922,7 @@ impl GdiCanvas {
         let lead = if italic { px_size / 4 } else { 0 };
 
         if color.a < 255 {
-            // DrawTextW ignores the alpha channel. Render just the visible
+            // GDI text ignores the alpha channel. Render just the visible
             // text area into a temporary mask, then source-over with GDI+.
             let size = unsafe {
                 let old = SelectObject(self.mem_dc, font);
@@ -937,43 +985,19 @@ impl GdiCanvas {
             let old_font = SelectObject(self.mem_dc, font);
             SetBkMode(self.mem_dc, TRANSPARENT as i32);
             SetTextColor(self.mem_dc, color.to_colorref());
-            let mut rc = RECT {
-                left: px_x,
-                top: px_y,
-                right: self.width as i32 + 4096,
-                bottom: self.height as i32 + 4096,
-            };
             let (letter, tabular) = self.spacing;
             let extra = (px_size as f32 * f32::from(letter) / 1000.0).round() as i32;
             let cell = tabular
                 .then(|| uneven_digit_cell(self.mem_dc, &wide))
                 .flatten();
+            // ExtTextOutW places the letters as GetTextExtentPoint32W measures
+            // them; DrawTextW would kern, and carets would drift.
             if let Some(cell) = cell {
                 let (lead, advances) = tabular_advances(self.mem_dc, &wide, extra, cell);
-                let options: ETO_OPTIONS = 0;
-                ExtTextOutW(
-                    self.mem_dc,
-                    px_x + lead,
-                    px_y,
-                    options,
-                    null_mut(),
-                    wide.as_ptr(),
-                    wide.len() as u32,
-                    advances.as_ptr(),
-                );
+                text_out(self.mem_dc, px_x + lead, px_y, &wide, Some(&advances));
             } else {
                 SetTextCharacterExtra(self.mem_dc, extra);
-                DrawTextW(
-                    self.mem_dc,
-                    wide.as_ptr(),
-                    wide.len() as i32,
-                    &mut rc,
-                    DT_LEFT
-                        | DT_TOP
-                        | DT_SINGLELINE
-                        | DT_NOPREFIX
-                        | if italic { DT_NOCLIP } else { 0 },
-                );
+                text_out(self.mem_dc, px_x, px_y, &wide, None);
                 SetTextCharacterExtra(self.mem_dc, 0);
             }
             SelectObject(self.mem_dc, old_font);

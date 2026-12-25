@@ -866,6 +866,38 @@ mod desktop {
 
 /// crates/sagui/docs/controls.md
 #[allow(dead_code)]
+mod theme_button {
+    use sagui::headless::TestApp;
+    use sagui::prelude::*;
+
+    fn theme_button(mode: RwSignal<ThemeMode>) -> impl View {
+        let system = system_dark();
+        let dark = memo(move || match mode.get() {
+            ThemeMode::System => system.get(),
+            mode => mode == ThemeMode::Dark,
+        });
+        let label = move || String::from(if dark.get() { "Light" } else { "Dark" });
+        button(label).on_click(move || {
+            mode.set(if dark.get_untracked() {
+                ThemeMode::Light
+            } else {
+                ThemeMode::Dark
+            });
+        })
+    }
+
+    #[test]
+    fn the_first_click_changes_the_theme() {
+        let mode = signal(ThemeMode::System);
+        let mut ui = TestApp::new(theme_button(mode)).theme_mode(mode);
+        ui.set_system_dark(true);
+        ui.button("Light").click();
+        assert!(!ui.theme().dark);
+        ui.button("Dark").click();
+        assert!(ui.theme().dark);
+    }
+}
+
 mod controls {
     use sagui::prelude::*;
 
@@ -1588,7 +1620,7 @@ mod loading {
         let lines = signal(Vec::new());
         let sender = ui_dispatcher()
             .unwrap()
-            .batches(1_000, move |batch: Vec<String>| {
+            .batches(1_000, move |batch: Batch<String>| {
                 lines.update(|lines| lines.extend(batch));
             });
         let dropped = sender.dropped_signal();

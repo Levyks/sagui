@@ -41,7 +41,7 @@ use grid::{Core, Inner, Plugin, Slots, TableWidget, Words};
 use sagui_core::{
     geometry::{Point, Rect},
     id::NodeId,
-    reactive::{Bind, Binding, IntoReactive, signal},
+    reactive::{Bind, Binding, IntoReactive, RwSignal, signal},
     style::TextStyle,
     tree::{UiTree, View, ViewExt},
 };
@@ -71,6 +71,10 @@ pub struct Table<T: 'static, K: 'static> {
     /// A function pointer, so that only `.selection()` links its code.
     matching: Option<MakePicks<K>>,
     filter: Option<Predicate<T>>,
+    /// Only `.immutable_rows()` links the memory of matches.
+    immutable: Option<fn(&Engine<T, K>)>,
+    /// Only `.shown_into(..)` links the count.
+    shown: Option<crate::engine::ShownInto<K>>,
     /// Only `.filter_text(..)` links the search.
     search: Option<MakeSearch<T, K>>,
     disabled_rows: Option<Predicate<T>>,
@@ -147,6 +151,8 @@ pub fn table<T: 'static, K: Clone + Eq + Hash + 'static>(
     Table {
         modifiers: Default::default(),
         engine: Box::new(move || Engine::new(items, key)),
+        immutable: None,
+        shown: None,
         columns: Vec::new(),
         state: None,
         single: None,
@@ -246,6 +252,50 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
         self.search = Some(Box::new(move |engine, columns, marks| {
             search::install(engine, columns, marks, text)
         }));
+        self
+    }
+
+    /// The application promises that a row with the same key never changes, as
+    /// in a log. What [`filter`](Self::filter) and
+    /// [`filter_text`](Self::filter_text) said about a key is then remembered,
+    /// so a write to the items asks about new keys only, and rows that stay are
+    /// not read again. A change of a signal they read, or of the search text,
+    /// asks again.
+    ///
+    /// If the promise is broken, a row that changed keeps the answer and the
+    /// cells of its old content: it may stay shown though it no longer matches,
+    /// or stay hidden though it does. Give changed content a new key. The
+    /// filter must also depend on nothing but the row and signals.
+    ///
+    /// ```
+    /// use sagui_core::reactive::signal;
+    /// use sagui_widgets::{Column, table};
+    /// let lines = signal(vec![(1u64, "started".to_owned())]);
+    /// let view = table(lines, |line| line.0)
+    ///     .columns([Column::text("Message", |line: &(u64, String)| &line.1)])
+    ///     .immutable_rows();
+    /// ```
+    pub fn immutable_rows(mut self) -> Self {
+        self.immutable = Some(Engine::set_immutable);
+        self
+    }
+
+    /// Writes the number of rows that [`filter`](Self::filter) and
+    /// [`filter_text`](Self::filter_text) leave to `count`, those of closed
+    /// groups included. For the total of a remote source use
+    /// [`Remote::total_into`](crate::Remote::total_into).
+    ///
+    /// ```
+    /// use sagui_core::reactive::signal;
+    /// use sagui_widgets::{Column, table};
+    /// let names = signal(vec!["Ada".to_owned()]);
+    /// let shown = signal(0);
+    /// let view = table(names, |name| name.clone())
+    ///     .columns([Column::text("Name", |name: &String| name)])
+    ///     .shown_into(shown);
+    /// ```
+    pub fn shown_into(mut self, count: RwSignal<usize>) -> Self {
+        self.shown = Some((count, crate::engine::count_into));
         self
     }
 
@@ -753,6 +803,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
             engine.set_filter(self.filter);
             engine.set_disabled(self.disabled_rows);
             engine.set_group(self.group);
+            if let Some(immutable) = self.immutable {
+                immutable(&engine);
+            }
             let searched = self
                 .search
                 .is_some()
@@ -767,6 +820,10 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
                 .search
                 .zip(searched)
                 .map(|(make, columns)| make(engine.clone(), columns, marks.clone()));
+            // Once the search is in place: counting asks what matches.
+            if let Some((count, watch)) = self.shown {
+                watch(Keyed::clone(&engine), count);
+            }
             let parts = Parts {
                 modifiers: self.modifiers,
                 search,
