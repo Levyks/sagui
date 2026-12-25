@@ -27,6 +27,8 @@ pub(crate) trait PaneReorder {
         event: &Event,
         state: NodeFlags,
     ) -> Option<Propagation>;
+    /// [`RowDrag::replay`].
+    fn replay(&mut self) -> Option<Event>;
     fn paint(&self, rows: &VirtualRows, cx: &mut PaintCx<'_>);
     fn unsettled(&self) -> bool;
     fn settle(&mut self, model: &mut dyn ListModel, rows: &mut VirtualRows, cx: &mut Cx<'_>);
@@ -127,9 +129,6 @@ impl<K: Clone + Eq + Hash + 'static> Rows<K> for PaneRows<'_, K> {
     fn set_cursor(&mut self, row: usize) {
         self.model.set_cursor(row);
     }
-    fn choose(&mut self, row: usize) {
-        self.model.choose(row, false, false);
-    }
     fn reveal(&mut self, row: usize) {
         self.rows.reveal(row);
     }
@@ -173,6 +172,10 @@ impl<K: Clone + Eq + Hash + 'static> PaneReorder for ListReorder<K> {
     ) -> Option<Propagation> {
         let mut pane = pane!(self, model, rows);
         self.drag.event(&mut pane, cx, event, state)
+    }
+
+    fn replay(&mut self) -> Option<Event> {
+        self.drag.replay()
     }
 
     fn paint(&self, rows: &VirtualRows, cx: &mut PaintCx<'_>) {

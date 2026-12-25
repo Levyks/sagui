@@ -588,6 +588,10 @@ pub(crate) trait Plugin {
     fn has_pending(&self) -> bool {
         false
     }
+    /// A press the plugin kept and now gives to the rows.
+    fn replay(&mut self) -> Option<Event> {
+        None
+    }
     fn localize(&mut self, _localization: &Localization) {}
     fn pending(&mut self, _table: &mut Inner, _cx: &mut Cx<'_>) {}
 }
@@ -1619,6 +1623,9 @@ impl Widget for TableWidget {
             if let Some(result) = plugin.event(&mut self.inner, cx, event, state) {
                 return result;
             }
+        }
+        if let Some(press) = self.plugins.iter_mut().find_map(|p| p.replay()) {
+            return super::body::event(self, cx, &press);
         }
         if self.scrollbars(cx, event) {
             return Propagation::Stop;

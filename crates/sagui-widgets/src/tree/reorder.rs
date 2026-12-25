@@ -32,6 +32,8 @@ pub(super) trait TreeReorder {
         bounds: Rect,
         state: NodeFlags,
     ) -> Option<Propagation>;
+    /// [`RowDrag::replay`].
+    fn replay(&mut self) -> Option<Event>;
     fn paint(&self, tree: &TreeWidget, cx: &mut PaintCx<'_>, bounds: Rect);
     fn unsettled(&self) -> bool;
     fn settle(&mut self, tree: &mut TreeWidget, cx: &mut Cx<'_>);
@@ -198,9 +200,6 @@ impl<K: Clone + Eq + Hash + 'static> Rows<K> for Nodes<'_, K> {
     fn set_cursor(&mut self, row: usize) {
         self.tree.current = Some(row);
     }
-    fn choose(&mut self, row: usize) {
-        self.tree.click(row);
-    }
     fn reveal(&mut self, row: usize) {
         if let Some(pos) = self.tree.row_position(row) {
             self.tree.scroll_to_show(pos);
@@ -349,6 +348,10 @@ impl<K: Clone + Eq + Hash + 'static> TreeReorder for Plugin<K> {
     ) -> Option<Propagation> {
         let mut nodes = nodes!(self, tree, bounds);
         self.drag.event(&mut nodes, cx, event, state)
+    }
+
+    fn replay(&mut self) -> Option<Event> {
+        self.drag.replay()
     }
 
     fn paint(&self, tree: &TreeWidget, cx: &mut PaintCx<'_>, bounds: Rect) {

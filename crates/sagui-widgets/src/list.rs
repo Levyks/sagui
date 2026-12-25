@@ -1144,7 +1144,13 @@ impl Widget for ListPane {
         }
     }
 
-    fn event(&mut self, cx: &mut Cx<'_>, event: &Event, _: Rect, state: NodeFlags) -> Propagation {
+    fn event(
+        &mut self,
+        cx: &mut Cx<'_>,
+        event: &Event,
+        bounds: Rect,
+        state: NodeFlags,
+    ) -> Propagation {
         if let Some(taken) = self.rows.event(cx, event) {
             self.hover = None;
             return taken;
@@ -1157,6 +1163,12 @@ impl Widget for ListPane {
             let model = &mut *self.model;
             if let Some(taken) = reorder.event(model, &mut self.rows, cx, event, state) {
                 return taken;
+            }
+            if let Some(press) = reorder.replay() {
+                // Without the plugin, which would hold it back again.
+                let reorder = self.reorder.take();
+                self.event(cx, &press, bounds, state);
+                self.reorder = reorder;
             }
         }
         if let Some(mut fold) = self.fold.take() {

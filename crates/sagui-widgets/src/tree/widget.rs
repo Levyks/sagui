@@ -767,19 +767,6 @@ impl TreeWidget {
         true
     }
 
-    /// What a plain click on a selected node does, once it was not a drag.
-    pub(super) fn click(&mut self, i: usize) {
-        self.anchor = Some(i);
-        self.items.select(i, false, None);
-        if self.options.toggle_on_label_click {
-            self.toggle_check(i);
-        }
-        if self.options.activate_on_click {
-            self.activate(i);
-        }
-        self.expand_clicked(i);
-    }
-
     /// What `expand_on_click` adds to a click on a row's name.
     fn expand_clicked(&mut self, i: usize) {
         if self.options.expand_on_click {
@@ -1291,10 +1278,15 @@ impl Widget for TreeWidget {
             } else {
                 reorder.event(self, cx, event, b, state)
             };
-            self.reorder = Some(reorder);
             if let Some(taken) = taken {
+                self.reorder = Some(reorder);
                 return taken;
             }
+            if let Some(press) = reorder.replay() {
+                // Without the plugin, which would hold it back again.
+                self.event(cx, &press, b, state);
+            }
+            self.reorder = Some(reorder);
         }
         match *event {
             Event::PointerMove { pos, .. } => {

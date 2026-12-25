@@ -140,9 +140,6 @@ impl<K: Clone + Eq + Hash + 'static> Rows<K> for TableRows<'_, K> {
     fn set_cursor(&mut self, row: usize) {
         self.table.set_cursor_row(row);
     }
-    fn choose(&mut self, row: usize) {
-        self.table.model.choose(row, false, false);
-    }
     fn reveal(&mut self, row: usize) {
         if let Some(line) = self.table.core.line_of_row(row) {
             self.table.core.ensure_line(line);
@@ -191,6 +188,10 @@ impl<K: Clone + Eq + Hash + 'static> Plugin for TableReorder<K> {
     ) -> Option<Propagation> {
         let mut rows = rows!(self, table);
         self.drag.event(&mut rows, cx, event, state)
+    }
+
+    fn replay(&mut self) -> Option<Event> {
+        self.drag.replay()
     }
 
     fn paint(&self, table: &Inner, cx: &mut PaintCx<'_>) {
