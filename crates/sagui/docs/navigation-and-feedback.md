@@ -35,6 +35,9 @@ is built once and kept while another is shown, so what was typed in it stays.
 A pane that is open over the page closes after a choice, on Escape, on a press
 beside it and when focus leaves it. Meanwhile the page is out of reach.
 
+Pages that link to one another, with a history and addresses, take a router: see
+[routes](navigation.md).
+
 ## Tabs
 
 `tab_control` takes the index of the selected tab and a list of `tab_item`s. For

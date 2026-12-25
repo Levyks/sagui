@@ -334,6 +334,63 @@ impl AppRunExt for App {
     }
 }
 
+/// Links a [`Router`](prelude::Router) with what is around the application.
+pub trait AppRoutesExt {
+    /// Makes the pages of `router` reachable from outside: the browser's address,
+    /// Back, Forward and reload follow it, a link opens it on Android, and on the
+    /// desktop it takes a path from the arguments of a start, also of a second one
+    /// with `App::single_instance`. `unknown` gives the route of a path that no
+    /// route has. See `docs/navigation.md`.
+    ///
+    /// ```
+    /// use sagui::prelude::*;
+    ///
+    /// #[derive(Clone, PartialEq)]
+    /// enum Route {
+    ///     Home,
+    ///     Missing(String),
+    /// }
+    ///
+    /// impl RoutePath for Route {
+    ///     fn to_path(&self) -> String {
+    ///         match self {
+    ///             Route::Home => "/".into(),
+    ///             Route::Missing(path) => path.clone(),
+    ///         }
+    ///     }
+    ///     fn from_path(path: &str) -> Option<Self> {
+    ///         (path == "/").then_some(Route::Home)
+    ///     }
+    /// }
+    ///
+    /// let router = router(Route::Home);
+    /// let app = App::new().routes(router, |path| Route::Missing(path.to_owned()));
+    /// ```
+    fn routes<R: sagui_widgets::RoutePath + Clone + PartialEq + 'static>(
+        self,
+        router: sagui_widgets::Router<R>,
+        unknown: impl Fn(&str) -> R + 'static,
+    ) -> Self;
+}
+
+impl AppRoutesExt for App {
+    fn routes<R: sagui_widgets::RoutePath + Clone + PartialEq + 'static>(
+        self,
+        router: sagui_widgets::Router<R>,
+        unknown: impl Fn(&str) -> R + 'static,
+    ) -> Self {
+        sagui_widgets::link_routes(router, unknown);
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        if let Some(routes) = sagui_core::host::routes() {
+            let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+            routes.arguments(&args, true);
+        }
+        #[cfg(all(feature = "winit", target_arch = "wasm32"))]
+        sagui_winit::link_routes();
+        self
+    }
+}
+
 /// Names the function that starts the application on Android, for a library that
 /// also builds for the desktop. Does nothing on other systems.
 ///
@@ -453,6 +510,7 @@ pub mod widget_prelude {
 }
 
 pub mod prelude {
+    pub use crate::AppRoutesExt as _;
     pub use crate::ClipboardFiles;
     pub use crate::form;
     pub use crate::{column as col, dock, grid, row, stack};
@@ -560,6 +618,7 @@ pub mod prelude {
     pub use sagui_widgets::{IconView, icon};
     pub use sagui_widgets::{IntoItemIcon, ItemIcon};
     pub use sagui_widgets::{IntoSource, Query, Remote, Reply, Sort, remote};
+    pub use sagui_widgets::{Leaving, PathParts, RoutePath, Router, link, router};
     pub use sagui_widgets::{List, list};
     pub use sagui_widgets::{Pages, page_stack};
     pub use sagui_widgets::{ScrollHandle, scroll_handle};
