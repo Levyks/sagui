@@ -1618,6 +1618,9 @@ impl UiTree {
         if self.pressed == Some(id) {
             self.cancel_pointer_capture();
         }
+        if self.finger.pan_owner.is_some_and(|(owner, _)| owner == id) {
+            self.give_up_pan();
+        }
         if self.hovered == Some(id) {
             self.hovered = None;
             self.dispatch_direct(id, &Event::PointerLeave);
@@ -2268,6 +2271,13 @@ impl UiTree {
     fn reconcile_input_state(&mut self) {
         if self.pressed.is_some_and(|id| !self.can_interact(id)) {
             self.cancel_pointer_capture();
+        }
+        if self
+            .finger
+            .pan_owner
+            .is_some_and(|(id, _)| !self.can_interact(id))
+        {
+            self.give_up_pan();
         }
         if let Some(id) = self.hovered.filter(|&id| !self.can_interact(id)) {
             self.hovered = None;

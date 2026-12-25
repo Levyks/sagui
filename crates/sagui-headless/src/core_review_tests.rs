@@ -7,11 +7,15 @@ use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::NodeId;
 use sagui_core::reactive::{Effect, memo, signal};
 use sagui_core::render::PaintCx;
+use sagui_core::touch::TouchPhase;
 use sagui_core::tree::{Cx, NodeFlags, PopupOptions, TreeLayoutCx, UiTree, View, Widget};
-use sagui_widgets::{button, dialog, dyn_view, for_each, label, vstack};
+use sagui_widgets::{
+    button, dialog, dyn_view, for_each, label, scroll_handle, scroll_viewer, vstack,
+};
 use smallvec::SmallVec;
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 fn quiet(ui: &mut TestHarness) -> bool {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ui.pump_frame())).is_ok()
@@ -254,5 +258,79 @@ fn a_focus_scope_goes_with_its_root() {
         ui.press_key(Key::Tab, Modifiers::empty());
         let id = ui.button(name).resolve().owner;
         assert_eq!(ui.tree.focused(), Some(id), "{name}");
+    }
+}
+
+/// Takes every finger pan for itself and writes down what it is sent.
+struct Panner(Rc<RefCell<Vec<&'static str>>>);
+
+impl View for Panner {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        tree.insert_widget(self, SmallVec::new())
+    }
+}
+
+impl Widget for Panner {
+    fn measure(&mut self, _: &mut TreeLayoutCx<'_>, _: &[NodeId], c: BoxConstraints) -> Size {
+        c.constrain(Size::new(200.0, 100.0))
+    }
+    fn paint(&self, _: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {}
+    fn event(&mut self, cx: &mut Cx<'_>, event: &Event, _: Rect, _: NodeFlags) -> Propagation {
+        let heard = match event {
+            Event::PointerPan { .. } => {
+                cx.capture_pan();
+                "pan"
+            }
+            Event::PanEnd { .. } => "end",
+            Event::PointerCancel => "cancel",
+            _ => return Propagation::Continue,
+        };
+        self.0.borrow_mut().push(heard);
+        Propagation::Stop
+    }
+}
+
+#[test]
+fn a_captured_pan_is_cancelled_when_its_widget_cannot_be_used() {
+    for how in ["disabled", "removed", "covered"] {
+        let off = signal(false);
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let h = heard.clone();
+        let scroll = scroll_handle();
+        let mut ui = TestHarness::new(
+            scroll_viewer(vstack((
+                dyn_view(
+                    move || how == "removed" && off.get(),
+                    move |&gone| (!gone).then(|| Panner(h.clone())),
+                )
+                .enabled(move || !(how == "disabled" && off.get())),
+                label("below").height(1000.0),
+                dialog(if how == "covered" { off } else { signal(false) }, || {
+                    label("over")
+                }),
+            )))
+            .scroll_handle(scroll),
+        )
+        .with_size(200.0, 300.0);
+        let pan = |ui: &mut TestHarness, phase, y| {
+            ui.advance_time(Duration::from_millis(10));
+            ui.touch(phase, 0, Point::new(50.0, y));
+        };
+        pan(&mut ui, TouchPhase::Started, 90.0);
+        for y in [70.0, 50.0] {
+            pan(&mut ui, TouchPhase::Moved, y);
+        }
+        assert_eq!(heard.borrow().last(), Some(&"pan"), "{how}");
+        off.set(true);
+        ui.pump_frame();
+        assert_eq!(heard.borrow().last(), Some(&"cancel"), "{how}");
+        let told = heard.borrow().len();
+        for y in [30.0, 10.0] {
+            pan(&mut ui, TouchPhase::Moved, y);
+        }
+        pan(&mut ui, TouchPhase::Ended, 10.0);
+        ui.advance_time(Duration::from_millis(200));
+        assert_eq!(heard.borrow().len(), told, "{how}: {:?}", heard.borrow());
+        assert_eq!(scroll.offset().y, 0.0, "{how}: the page took the finger");
     }
 }

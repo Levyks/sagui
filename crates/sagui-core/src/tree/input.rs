@@ -553,9 +553,7 @@ impl UiTree {
             delta_x,
             delta_y,
         };
-        if let Some((owner, pan)) = self.finger.pan_owner
-            && self.nodes.contains_key(owner)
-        {
+        if let Some((owner, pan)) = self.finger.pan_owner {
             return (pan.moved)(self, owner, &event);
         }
         // Virtualized or dynamic content may have been replaced since the pan began.
