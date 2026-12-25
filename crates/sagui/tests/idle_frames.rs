@@ -114,7 +114,7 @@ fn a_minimised_window_and_a_page_left_behind_ask_for_none() {
     let mut ui = open(move || {
         let router = router(0);
         out.set(Some(router));
-        router.view(|&page| match page {
+        router.view(|page| match page {
             0 => col![status_dot("Busy").pulse(true), progress_ring()].boxed(),
             _ => label("Still").boxed(),
         })

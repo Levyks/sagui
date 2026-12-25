@@ -281,7 +281,7 @@ fn row_to_row(surface: &mut Surface, x: f64, from: f64, to: f64) -> f64 {
     }
     let damage = surface.tree.pending_damage().expect("a partial redraw");
     surface.present();
-    damage.height()
+    damage.bounds().height()
 }
 
 #[derive(Clone)]

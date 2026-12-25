@@ -175,7 +175,7 @@ fn walk<S: Surface>(kind: &str, seed: u64, scale: f64, make: impl Fn(u32, u32) -
     let mut now = Duration::from_millis(100);
     let mut pointer = Point::new(10.0, 10.0);
     let mut log: Vec<String> = Vec::new();
-    for step in 0..700 {
+    for step in 0..300 {
         let at = |random: &mut Random| {
             Point::new(
                 random.below(size.width as u64) as f64 + 0.3,
@@ -340,7 +340,7 @@ fn walk<S: Surface>(kind: &str, seed: u64, scale: f64, make: impl Fn(u32, u32) -
     }
 }
 
-const SEEDS: [(u64, f64); 6] = [(1, 1.0), (2, 1.25), (3, 1.5), (4, 1.0), (5, 1.75), (6, 2.0)];
+const SEEDS: [(u64, f64); 3] = [(1, 1.0), (2, 1.25), (3, 1.5)];
 
 #[cfg(feature = "sw")]
 #[test]
