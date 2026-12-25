@@ -206,8 +206,10 @@ impl Watch {
         }
         let started = Instant::now();
         let first = self.revision.is_none();
+        // A picked widget is looked at at once: the application may not have drawn the
+        // page yet that it is on.
         let moved =
-            self.revision != Some(status.revision) && (first || picked || started >= self.next);
+            picked || self.revision != Some(status.revision) && (first || started >= self.next);
         if moved {
             self.revision = Some(status.revision);
             self.stale = true;

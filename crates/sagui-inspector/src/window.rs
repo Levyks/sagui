@@ -196,6 +196,8 @@ struct State {
     query: RwSignal<String>,
     full: RwSignal<bool>,
     scroll: ScrollHandle,
+    /// Selected before the tree listed it.
+    unseen: RwSignal<Option<String>>,
     wishes: Rc<Sender<Wish>>,
 }
 
@@ -228,6 +230,7 @@ impl State {
             query: signal(String::new()),
             full: signal(false),
             scroll: scroll_handle(),
+            unseen: signal(None),
             wishes: Rc::new(wishes),
         }
     }
@@ -311,6 +314,9 @@ impl State {
         if first {
             self.expanded.set(open.into_iter().collect());
         }
+        if let Some(id) = self.unseen.get_untracked() {
+            self.reveal(&id);
+        }
     }
 
     /// Opens what is around a widget and scrolls to it.
@@ -327,6 +333,8 @@ impl State {
         let mut around = Vec::new();
         self.nodes
             .with_untracked(|nodes| path(nodes, id, &mut around));
+        let known = self.items.with_untracked(|items| items.contains_key(id));
+        self.unseen.set_if_changed((!known).then(|| id.to_owned()));
         self.expanded.update(|open| open.extend(around));
         self.scroll.scroll_to_key(id.to_owned());
     }
