@@ -58,7 +58,7 @@ $symbols = [ordered]@{
     'system services'     = 'system', 'Desktop'
     'opening a file'      = 'open', 'open'
     'showing in the file manager' = 'open', 'reveal'
-    'notifications'       = 'windows', 'Toasts'
+    'notifications'       = 'windows', 'notify'
     'share window'        = 'windows', 'share'
     'theme scopes'        = 'tree', 'UiTree', 'sync_scopes'
 }
