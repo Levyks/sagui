@@ -52,13 +52,14 @@ A new look, new data controls, Android and an inspector, with breaking changes. 
 - Command palette: results from your data (`results`) and from slow searches (`remote_results`), a second line and trailing text (`palette_item`), best matches first across groups, a limit for each group (`group_limit`), and the number of results spoken to screen readers.
 - `navigation_view`: titled sections (`nav_section`), a header, a footer and footer items, badge tones and `compact_width`. Items scroll when they do not fit, and a folded item shows its name.
 - `.style(..)` on `select` and on date, date range, time, colour and code fields. `border` and `card` take a line width for each edge and a radius for each corner. The placeholder of a `select`, its busy message, window titles and the tray tooltip can follow signals.
+- `list` and `table`: `.immutable_rows()` promises that a row with the same key never changes, so that a filter or search asks only about new rows, as in a log with thousands of messages a second. `.shown_into(signal)` gives the number of rows a filter leaves.
 - For widgets of your own: `PaintCx::measure_text_styled`, `Cx::autoscroll_while_held`, `ScrollHandle::viewport` and `BadgeTone::colors`.
 
 **Data from outside**
 
 - `load` shows data fetched by a future, with loading and error views, retry, refresh and `every`.
 - `task` and `button(..).action(..)` run actions that are busy while they run, run once at a time and report errors.
-- `App::spawner` runs these futures on tokio or another executor. `UiDispatcher::batches` takes streams of messages, with a limit and a count of what was dropped.
+- `App::spawner` runs these futures on tokio or another executor. `UiDispatcher::batches` takes streams of messages: each `Batch` holds what arrived and says how many were dropped since the one before.
 - Tests answer, fail or hold requests with `headless::Replies`. See [Work that takes time](crates/sagui/docs/async-work.md).
 
 **Pages and routes**
@@ -121,6 +122,8 @@ A new look, new data controls, Android and an inspector, with breaking changes. 
 - `label`, `text_block` and table columns take `.tabular_digits()` and `.letter_spacing()`. Number columns and `metric_card` values have digits of equal width.
 - `sagui-icons` has every icon of Lucide 1.96.0, under their current names; the earlier constants remain. `icon_svg!` (feature `derive`) makes an `Icon` of your own SVG file, checked while compiling, and `Icon` data can change the stroke width and fill shapes.
 - Ending a text in an ellipsis no longer splits an emoji or an accented letter.
+- GDI draws text as wide as it measures it. It kerned what it drew but not what it measured, so carets and selections drifted from the letters in long texts.
+- Searching lists, tables, trees and selects allocates less, and tabular digits cost less in GDI.
 
 **Look and behaviour**
 

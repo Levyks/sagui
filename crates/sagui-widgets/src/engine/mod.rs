@@ -12,6 +12,7 @@
 //! object for each item.
 
 mod diff;
+mod immutable;
 mod navigation;
 mod order;
 mod remote;
@@ -37,7 +38,7 @@ use diff::{Keys, Page};
 use order::{Sorted, Visible};
 use sagui_core::{
     id::SignalId,
-    reactive::{self, Memo, RwSignal, signal},
+    reactive::{self, Effect, Memo, RwSignal, signal},
 };
 use source::{Kind, Local};
 use std::{cell::RefCell, hash::Hash, rc::Rc};
@@ -84,6 +85,9 @@ struct View {
     sorted: Sorted,
     visible: Visible,
     text: String,
+    /// The rows the filter and the search left, those of closed groups
+    /// included.
+    matching: usize,
     /// Bumped with the sorters, to force a sort.
     sorters_revision: u64,
     sorted_revision: u64,
@@ -144,6 +148,8 @@ struct Typed<T: 'static, K> {
     sort_items: Option<SortItems<T>>,
     /// A remote source with a known total, where pages land at their offset.
     sparse: bool,
+    /// With rows that never change, the answers already given.
+    kept: Option<Box<dyn immutable::Kept<K>>>,
 }
 
 /// Whether the row of a slot is loaded and not disabled.
@@ -156,7 +162,9 @@ trait Items<K> {
     /// [`Model::sort`].
     fn sort(&mut self, view: &mut View, slots: usize) -> bool;
     /// The slots the filter and the search leave, in screen order, grouped.
-    fn shown(&mut self, view: &View) -> (Vec<u32>, Headings);
+    fn shown(&mut self, view: &View, keys: &Keys<K>) -> (Vec<u32>, Headings);
+    /// Forgets the remembered answers of [`Engine::set_immutable`].
+    fn forget_matches(&mut self);
     /// Whether the slot is of a remote row still to come.
     fn unloaded(&self, slot: usize) -> bool;
     /// Whether no sort and no grouping was asked for.
@@ -261,6 +269,18 @@ fn connect(model: Rc<RefCell<dyn Model>>) -> Signals {
     }
 }
 
+/// The signal of `.shown_into(..)` and what writes it.
+pub(crate) type ShownInto<K> = (RwSignal<usize>, fn(Keyed<K>, RwSignal<usize>));
+
+/// Keeps `count` at the number of rows that match. Only `.shown_into(..)`
+/// links this.
+pub(crate) fn count_into<K: Clone + Eq + Hash + 'static>(rows: Keyed<K>, count: RwSignal<usize>) {
+    Effect::new(move || {
+        let matching = rows.matching();
+        reactive::untracked(|| count.set_if_changed(matching));
+    });
+}
+
 /// Tells a memo that an input it cannot see changed.
 fn bump(input: RwSignal<u64>) {
     input.update(|n| *n += 1);
@@ -330,6 +350,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
             sorters: Rc::default(),
             sort_items: None,
             sparse: false,
+            kept: None,
         }));
         let keyed = Keyed::new(backend.clone(), typed.clone());
         Self {
@@ -393,6 +414,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
         self.refilter(|typed| {
             typed.matched = None;
             typed.filter = filter;
+            typed.forget_answers();
         });
     }
 
@@ -402,7 +424,15 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
             typed.matched = None;
             typed.narrows = false;
             typed.matcher = matcher;
+            typed.forget_answers();
         });
+    }
+
+    /// The application promises that a key never names other content, so what
+    /// the filter and the search said about it holds until a signal they read
+    /// changes, and rows that stay are not read again.
+    pub fn set_immutable(&self) {
+        self.refilter(|typed| typed.kept = Some(immutable::memory()));
     }
 
     /// Says that the matcher looks for the text inside the item's, so that a
@@ -500,6 +530,20 @@ impl<K: Clone + Eq + Hash + 'static> Keyed<K> {
 
     pub fn is_remote(&self) -> bool {
         self.source.control().is_some()
+    }
+
+    /// The rows the filter and the search leave, those of closed groups
+    /// included. Tracked.
+    pub fn matching(&self) -> usize {
+        self.peek(|core| core.view.matching)
+    }
+
+    /// Asks about every row again, after something outside signals changed
+    /// what matches.
+    pub fn forget_matches(&self) {
+        let items = self.core.borrow().items.clone();
+        items.borrow_mut().forget_matches();
+        bump(self.signals.view_input);
     }
 
     /// How many rows on screen are at or before the key's. With the source
@@ -711,6 +755,14 @@ impl<K: Clone + Eq + Hash + 'static> Keyed<K> {
     }
 }
 
+impl<T: 'static, K> Typed<T, K> {
+    fn forget_answers(&mut self) {
+        if let Some(kept) = &mut self.kept {
+            kept.reset();
+        }
+    }
+}
+
 impl<T: 'static, K: Clone + Eq + Hash> Typed<T, K> {
     fn take_remote(
         &mut self,
@@ -788,7 +840,8 @@ impl<T: 'static, K: Clone + Eq + Hash> Items<K> for Typed<T, K> {
         let backend = self.backend.clone();
         match &*backend {
             Backend::Local(local) => {
-                changed.updated |= view.read_source(local.id);
+                let written = view.read_source(local.id);
+                changed.updated |= written;
                 // Any write to the items: what matched before says nothing now.
                 self.matched = None;
                 let key = &self.key;
@@ -800,7 +853,13 @@ impl<T: 'static, K: Clone + Eq + Hash> Items<K> for Typed<T, K> {
                             .all(|(item, old)| old.as_ref() == Some(&key(item)));
                     if !same {
                         keys.assign(items.len(), &|i| key(&items[i]), changed);
+                        if let Some(kept) = &mut self.kept {
+                            kept.forget(&changed.removed);
+                        }
                     }
+                    // Rows that never change have nothing new to show, moved
+                    // or not.
+                    changed.updated &= self.kept.is_none();
                     !same
                 })
             }
@@ -833,7 +892,11 @@ impl<T: 'static, K: Clone + Eq + Hash> Items<K> for Typed<T, K> {
         }
     }
 
-    fn shown(&mut self, view: &View) -> (Vec<u32>, Headings) {
+    fn forget_matches(&mut self) {
+        self.forget_answers();
+    }
+
+    fn shown(&mut self, view: &View, keys: &Keys<K>) -> (Vec<u32>, Headings) {
         match &*self.backend {
             Backend::Local(local) => local.with(|items| {
                 let search = self.matcher.as_ref().filter(|_| !view.text.is_empty());
@@ -847,13 +910,26 @@ impl<T: 'static, K: Clone + Eq + Hash> Items<K> for Typed<T, K> {
                         self.filter.as_ref().is_none_or(|keep| keep(item))
                             && search.is_none_or(|matches| matches(item, &view.text))
                     };
-                    let from = match &self.matched {
-                        Some((text, rows)) if narrows && view.text.starts_with(text) => rows,
-                        _ => &view.sorted.rows,
-                    };
-                    from.iter().copied().filter(keep).collect()
+                    match &mut self.kept {
+                        Some(kept) => {
+                            let text = search.map_or("", |_| &view.text);
+                            let all = &view.sorted.rows;
+                            let keys = &keys.slots;
+                            kept.select(all, keys, text, self.narrows, &|slot| keep(&slot))
+                        }
+                        None => {
+                            let from = match &self.matched {
+                                Some((text, rows)) if narrows && view.text.starts_with(text) => {
+                                    rows
+                                }
+                                _ => &view.sorted.rows,
+                            };
+                            from.iter().copied().filter(keep).collect()
+                        }
+                    }
                 };
-                self.matched = narrows.then(|| (view.text.clone(), rows.clone()));
+                let remember = narrows && self.kept.is_none();
+                self.matched = remember.then(|| (view.text.clone(), rows.clone()));
                 match &self.group {
                     Some(group) => (group.local)(rows, &|slot| (group.label)(&items[slot])),
                     None => (rows, Vec::new()),
@@ -909,7 +985,8 @@ impl<K: Clone + Eq + Hash> Model for Core<K> {
     }
 
     fn show(&mut self) {
-        let (rows, groups) = self.items.borrow_mut().shown(&self.view);
+        let (rows, groups) = self.items.borrow_mut().shown(&self.view, &self.keys);
+        self.view.matching = rows.len();
         let (rows, groups) = match &self.fold {
             Some(fold) if !groups.is_empty() => {
                 // A remote row still to come is in no group yet.

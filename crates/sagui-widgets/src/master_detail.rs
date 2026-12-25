@@ -58,7 +58,7 @@ pub struct MasterDetail {
 /// ```ignore
 /// let device = signal(None::<DeviceId>);
 /// master_detail(
-///     (move || device.get().is_some(), move |_| device.set(None)),
+///     Binding::new(move || device.get().is_some(), move |_| device.set(None)),
 ///     device_list(device),
 ///     device_page(device),
 /// )
