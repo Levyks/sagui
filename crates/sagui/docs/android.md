@@ -88,4 +88,4 @@ Encrypt secrets with a key from the Android Keystore, wherever they are. The key
 - AccessKit's Android adapter has [open issues](https://github.com/AccessKit/accesskit/issues), such as changes of check boxes that TalkBack does not say.
 - When Android ends the process while a file picker or another screen of the system is in front, the answer is lost: the application starts anew and the callback never runs.
 - Android does not say that a permission is refused for good, so sagui notes a refusal in the folder that backups leave out. After a refusal, if the user allows the permission and takes it back in the system's settings without the application looking in between, `system::permission` may say `Denied` while a request would still ask. One refused only in the settings or by a device's administrator says `Prompt`.
-- `App::font_bytes` is ignored. `App::font_family` takes a family installed on the device.
+- `App::font_bytes` is ignored. `App::font` and `App::ui_font` work; see [fonts](rendering.md#fonts).

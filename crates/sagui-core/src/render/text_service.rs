@@ -1,7 +1,9 @@
 //! Shared portable font resolution and logical advances for software and wgpu.
 //! Draws one mapped glyph per Unicode scalar, without complex-script shaping.
 //! A character that the chosen face lacks is taken from a system file.
-use super::{FontFamily, FontSpec, FontWeight, Size, TextMeasurer};
+#[cfg(test)]
+use super::FontWeight;
+use super::{FontFamily, FontSpec, Size, TextMeasurer};
 use smallvec::SmallVec;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -11,6 +13,7 @@ use swash::scale::{Render, Scaler, Source};
 use swash::zeno::Transform;
 
 // COLRv1 emoji, for the desktops which ship such a font.
+mod bundled;
 #[cfg(any(
     test,
     all(unix, not(target_os = "android"), not(target_vendor = "apple"))
@@ -24,6 +27,8 @@ mod gsub;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use emoji::color_glyph;
+
+pub use bundled::bundle_font;
 
 /// A browser has no colour face to ask, so no glyph is marked as one.
 #[cfg(target_arch = "wasm32")]
@@ -84,6 +89,10 @@ pub struct FontData {
     offset: u32,
     key: swash::CacheKey,
     italic: Option<Arc<ItalicFace>>,
+    /// Where a variable font is set, for each of its axes; empty for its default.
+    coords: Arc<[i16]>,
+    /// The weight a bundled face is drawn at, `None` for any other face.
+    bundled: Option<u16>,
 }
 
 /// The file holding a face's italic, read the first time italic text asks.
@@ -102,7 +111,7 @@ impl FontData {
     pub fn glyphs<'a>(&'a self, text: &'a str, size: f64) -> impl Iterator<Item = (u16, f64)> + 'a {
         let font = self.as_ref();
         let cmap = font.charmap();
-        let metrics = font.glyph_metrics(&[]).scale(size as f32);
+        let metrics = font.glyph_metrics(&self.coords).scale(size as f32);
         text.chars().map(move |ch| {
             let id = cmap.map(ch);
             (id, f64::from(metrics.advance_width(id)))
@@ -127,7 +136,14 @@ impl FontData {
             offset,
             key,
             italic: None,
+            coords: Arc::default(),
+            bundled: None,
         })
+    }
+
+    /// The settings of a variable font's axes, for scaling its outlines.
+    pub fn coords(&self) -> &[i16] {
+        &self.coords
     }
 
     /// Whether the face is itself italic or oblique, so it needs no slant.
@@ -409,6 +425,8 @@ pub struct Glyph<'a> {
     pub id: u16,
     /// Logical advance. Thickening and slanting do not change it.
     pub advance: f64,
+    /// How far right of the pen to draw, to centre a tabular digit.
+    pub offset: f64,
     /// Italic is asked of an upright face, so slant the outline.
     pub slant: bool,
     /// Bold is asked of a face with no bold: 1 for Semibold, 2 for Bold.
@@ -431,6 +449,16 @@ impl Glyph<'_> {
         size | (u16::from(self.slant) << 15)
             | (u16::from(self.thicken) << 13)
             | (u16::from(self.color) << 12)
+    }
+}
+
+/// 0, 1 or 2 for which of the system's regular, Semibold and Bold files draws
+/// the weight asked for.
+fn heaviness(spec: &FontSpec) -> u8 {
+    match spec.weight.value() {
+        ..550 => 0,
+        550..650 => 1,
+        _ => 2,
     }
 }
 
@@ -482,8 +510,13 @@ impl SwashTextMeasurer {
     /// that is the italic file beside the upright face, or the upright face
     /// itself, which the caller then slants (see [`FontData::is_italic`]).
     pub fn resolve(&self, spec: &FontSpec) -> Option<&FontData> {
-        let upright = match (&spec.family, spec.weight) {
-            (FontFamily::Monospace, FontWeight::Normal) => {
+        if self.fallback
+            && let Some(face) = bundled::find(spec)
+        {
+            return Some(face);
+        }
+        let upright = match (&spec.family, heaviness(spec)) {
+            (FontFamily::Monospace, 0) => {
                 self.mono.get_or_init(load_monospace_system_font).as_ref()
             }
             // Consolas and the others have no Semibold.
@@ -492,8 +525,8 @@ impl SwashTextMeasurer {
                 .get_or_init(load_monospace_bold_system_font)
                 .as_ref()
                 .or_else(|| self.mono.get_or_init(load_monospace_system_font).as_ref()),
-            (_, FontWeight::Bold) => self.bold.get_or_init(load_bold_system_font).as_ref(),
-            (_, FontWeight::Semibold) => self
+            (_, 2) => self.bold.get_or_init(load_bold_system_font).as_ref(),
+            (_, 1) => self
                 .semibold
                 .get_or_init(load_semibold_system_font)
                 .as_ref()
@@ -520,19 +553,16 @@ impl SwashTextMeasurer {
     ) -> impl Iterator<Item = Glyph<'a>> {
         let font = face.as_ref();
         let cmap = font.charmap();
-        let metrics = font.glyph_metrics(&[]).scale(size as f32);
+        let metrics = font.glyph_metrics(face.coords()).scale(size as f32);
         let slant = spec.italic && !face.is_italic();
-        let weight = match spec.weight {
-            FontWeight::Normal => 0,
-            FontWeight::Semibold => 1,
-            FontWeight::Bold => 2,
+        let weight = heaviness(spec);
+        // A monospace family with no bold file, as Menlo is here, or a
+        // bundled family with no heavy face.
+        let thin = match face.bundled {
+            Some(drawn) => drawn < 600 && spec.weight.value() >= 600,
+            None => spec.family == FontFamily::Monospace && font.attributes().weight().0 < 600,
         };
-        // A monospace family with no bold file, as Menlo is here.
-        let thicken = if weight > 0
-            && self.fallback
-            && spec.family == FontFamily::Monospace
-            && font.attributes().weight().0 < 600
-        {
+        let thicken = if weight > 0 && self.fallback && thin {
             weight
         } else {
             0
@@ -554,6 +584,7 @@ impl SwashTextMeasurer {
                     face: found.face,
                     id: found.glyph,
                     advance: f64::from(advance),
+                    offset: 0.,
                     slant: spec.italic,
                     thicken: if found.pictorial { 0 } else { weight },
                     color: false,
@@ -563,11 +594,19 @@ impl SwashTextMeasurer {
                 face,
                 id,
                 advance: f64::from(metrics.advance_width(id)),
+                offset: 0.,
                 slant,
                 thicken,
                 color: false,
             }
         };
+        let spacing = spec.spacing_at(size);
+        // The widest digit, which each of them takes when they are tabular.
+        let cell = spec.tabular.then(|| {
+            ('0'..='9')
+                .map(|digit| f64::from(metrics.advance_width(cmap.map(digit))))
+                .fold(0., f64::max)
+        });
         let mut rest = text;
         // What is left of an emoji sequence which is not one glyph, last first.
         let mut queued = SmallVec::<[Glyph<'a>; 4]>::new();
@@ -587,6 +626,7 @@ impl SwashTextMeasurer {
                         face: from,
                         id,
                         advance: f64::from(metrics.advance_width(id)),
+                        offset: 0.,
                         slant: false,
                         thicken: 0,
                         color: true,
@@ -595,9 +635,20 @@ impl SwashTextMeasurer {
                 }
                 rest = &rest[ch.len_utf8()..];
                 if ch < '\u{AD}' || !fallback::is_ignorable(ch) {
-                    return Some(single(ch));
+                    let mut glyph = single(ch);
+                    if let Some(cell) = cell
+                        && ch.is_ascii_digit()
+                    {
+                        glyph.offset = (cell - glyph.advance) / 2.;
+                        glyph.advance = cell;
+                    }
+                    return Some(glyph);
                 }
             }
+        })
+        .map(move |mut glyph| {
+            glyph.advance += spacing;
+            glyph
         })
     }
 
@@ -626,7 +677,7 @@ impl SwashTextMeasurer {
         };
 
         let px = font_size as f32;
-        let metrics = font_data.as_ref().metrics(&[]).scale(px);
+        let metrics = font_data.as_ref().metrics(font_data.coords()).scale(px);
         // The line keeps the chosen face's height, whatever it borrows.
         let width = self
             .glyphs(spec, font_data, text, font_size)
@@ -654,7 +705,10 @@ impl TextMeasurer for SwashTextMeasurer {
     fn baseline(&self, font_size: f64, font: &FontSpec) -> Option<f64> {
         let data = self.resolve(font)?;
         Some(f64::from(
-            data.as_ref().metrics(&[]).scale(font_size as f32).ascent,
+            data.as_ref()
+                .metrics(data.coords())
+                .scale(font_size as f32)
+                .ascent,
         ))
     }
 }

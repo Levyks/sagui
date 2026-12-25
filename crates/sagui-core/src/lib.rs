@@ -13,6 +13,8 @@ pub mod color;
 pub mod command;
 pub mod diagnostics;
 pub mod event;
+#[doc(hidden)]
+pub mod fonts;
 pub mod geometry;
 pub mod host;
 pub mod id;

@@ -162,7 +162,7 @@ public final class Services {
         }
     }
 
-    private static Context context() {
+    static Context context() {
         Context at = app;
         if (at == null) throw new IllegalStateException("there is no view");
         return at;

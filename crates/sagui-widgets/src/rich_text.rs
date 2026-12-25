@@ -394,10 +394,8 @@ impl TextBlock {
 impl View for TextBlock {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
-        let font = FontSpec {
-            italic: self.italic,
-            ..Default::default()
-        };
+        let mut font = FontSpec::default();
+        font.italic = self.italic;
         let selectable = self.selectable.take();
         let id = {
             let widget = TextBlockWidget {
