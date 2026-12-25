@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Both sides must have the same one.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Request {
