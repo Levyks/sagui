@@ -124,6 +124,7 @@ fn increments() {
 | [System services](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/system.md) | links, sharing, files, permissions and notifications on each platform |
 | [Accessibility](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/accessibility.md) | UIA/screen-reader integration — what works, what doesn't yet |
 | [Localization](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/localization.md) | live locale switching, custom catalogs, formatting rules |
+| [Translations](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/translations.md) | the texts of your application with `sagui-i18n`: typed, checked at build time, with plurals |
 | [Benchmarks](https://github.com/Levyks/sagui/blob/main/docs/benchmarks.md) | full tables + measurement methodology |
 | Documentation site | [the guides with live examples of every control](https://github.com/Levyks/sagui/tree/main/site), as it is built from this repository |
 

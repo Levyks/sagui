@@ -21,6 +21,7 @@ export const guides = [
     ['system', 'System services', 'Notifications, sharing, files and folders.'],
     ['icons', 'Icons', 'The optional set, and your own.'],
     ['localization', 'Localization', 'Languages, dates and numbers.'],
+    ['translations', 'Translations', 'Your own texts in every language, checked by the compiler.'],
   ] },
   { title: 'Inspect and AI', items: [
     ['inspector', 'Inspector', 'Look into a running application.'],

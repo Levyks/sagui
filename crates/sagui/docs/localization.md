@@ -1,6 +1,8 @@
 # Localization (i18n)
 
-Sagui catalogs provide built-in messages, calendar names, date order and decimal separators. Supply your application's own translations for field names, validation messages and custom controls.
+This guide is about the language of sagui itself: dates, numbers and the words its controls say. For the texts of your application, see [translations](translations.md).
+
+Sagui catalogs provide built-in messages, calendar names, date order and decimal separators. Your application's own texts, such as field names and validation messages, come from [`sagui-i18n`](translations.md) or from a signal.
 
 ## Locale packs
 
@@ -54,7 +56,7 @@ fn main() {
 }
 ```
 
-For an application with more than these two languages, use an application catalog keyed by language tag. The same change updates both the displayed numeric label and the accessible name used by `ui.input("Valor")`.
+For more than a text or two, use [`sagui-i18n`](translations.md) instead of comparing tags. The same change updates both the displayed numeric label and the accessible name used by `ui.input("Valor")`.
 
 The date changes from `12/31/2026` to `31/12/2026` and the value from `1.25` to `1,25`. Sagui updates the mounted controls in place. Native OS dialogs and tray menu snapshots have separate lifetimes. For a static locale, configure `App::new().localization(packs::brazilian_portuguese())`. Run the [localization example](../examples/localization.rs) with `cargo run -p sagui --features locale-pt-br --example localization`.
 
@@ -105,7 +107,7 @@ instead of English, and the same check applies.
 
 ## Limits and testing
 
-Use reactive text sources for translated application strings. Sagui does not supply application plural rules, gender agreement or automatic right-to-left layout.
+Plurals of your own texts are part of [`sagui-i18n`](translations.md). There is no gender agreement and no automatic right-to-left layout.
 
 The message of `.required()` follows the locale of the application, also while it is on screen. To word it differently, override `Message::Required`.
 
