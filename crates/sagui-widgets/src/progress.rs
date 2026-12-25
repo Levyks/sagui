@@ -1,14 +1,33 @@
+use crate::chrome::{Restyle, corner};
 use rustc_hash::FxHashSet;
+use sagui_core::color::Color;
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
+use sagui_core::style::Theme;
 use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
+use std::rc::Rc;
 use std::time::Duration;
 
 /// Width of a bar that was given none.
 const DEFAULT_WIDTH: f64 = 200.0;
+
+/// What a progress bar paints, for [`ProgressBar::style`].
+///
+/// Each call gets the style that the theme gives for the state and returns the
+/// one to paint. Later releases may add fields, so write a style from the given
+/// one, with `..s`:
+/// `ProgressStyle { radius: 0.0, ..s }`.
+#[derive(Clone, Copy, Debug)]
+pub struct ProgressStyle {
+    pub track: Color,
+    pub fill: Color,
+    pub radius: f64,
+}
+
+type Custom = dyn Fn(ProgressStyle, &Theme, NodeFlags) -> ProgressStyle;
 
 pub struct ProgressBar {
     modifiers: sagui_core::tree::Modifiers,
@@ -18,6 +37,7 @@ pub struct ProgressBar {
     /// `None` follows the theme.
     height: Option<ReactiveProp<f64>>,
     indeterminate: ReactiveProp<bool>,
+    style: Restyle<Custom>,
 }
 
 /// Creates a ProgressBar visualizing value out of max (defaults to 100).
@@ -29,6 +49,7 @@ pub fn progress_bar(value: impl IntoReactive<f64>) -> ProgressBar {
         width: ReactiveProp::Static(DEFAULT_WIDTH),
         height: None,
         indeterminate: ReactiveProp::Static(false),
+        style: None,
     }
 }
 
@@ -72,6 +93,15 @@ struct ProgressBarWidget {
 }
 
 impl ProgressBar {
+    /// Adjusts the look. `f` receives the style of the theme and the state of
+    /// the widget and returns the style to paint.
+    pub fn style(
+        mut self,
+        f: impl Fn(ProgressStyle, &Theme, NodeFlags) -> ProgressStyle + 'static,
+    ) -> Self {
+        self.style = Some(Rc::new(Box::new(f)));
+        self
+    }
     common_modifiers!();
     common_size!();
 }
@@ -148,10 +178,18 @@ impl Widget for ProgressBarWidget {
         Size::new(self.width.min(constraints.max.width), height)
     }
 
-    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
+    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
-        let radius = bounds.height() * 0.5;
-        cx.fill_rounded_rect(RoundedRect::from_rect(bounds, radius), theme.colors.track);
+        let mut style = ProgressStyle {
+            track: theme.colors.track,
+            fill: theme.colors.accent,
+            radius: bounds.height() * 0.5,
+        };
+        if let Some(custom) = &self.source.style {
+            style = custom(style, &theme, state);
+        }
+        let radius = corner(style.radius, bounds);
+        cx.fill_rounded_rect(RoundedRect::from_rect(bounds, radius), style.track);
 
         if self.cached_indeterminate {
             let bar_w = (bounds.width() * 0.34).max(24.0);
@@ -168,7 +206,7 @@ impl Widget for ProgressBarWidget {
             if vis_x1 - vis_x0 > 1.0 {
                 let seg = Rect::new(vis_x0, bounds.y0, vis_x1, bounds.y1);
                 let seg_r = radius.min((vis_x1 - vis_x0) * 0.5);
-                cx.fill_rounded_rect(RoundedRect::from_rect(seg, seg_r), theme.colors.accent);
+                cx.fill_rounded_rect(RoundedRect::from_rect(seg, seg_r), style.fill);
             }
             return;
         }
@@ -180,7 +218,7 @@ impl Widget for ProgressBarWidget {
                 Point::new(bounds.x0, bounds.y0),
                 Size::new(fill_w, bounds.height()),
             );
-            cx.fill_rounded_rect(RoundedRect::from_rect(fill, radius), theme.colors.accent);
+            cx.fill_rounded_rect(RoundedRect::from_rect(fill, radius), style.fill);
         }
     }
 

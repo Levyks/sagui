@@ -1,8 +1,10 @@
 //! [`Badge`] status pills and the [`count_pill`].
 
+use crate::chrome::{Restyle, corner};
 use crate::label::{IntoTextSource, TextSource};
 use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
+use sagui_core::geometry::RoundedRect;
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
@@ -10,6 +12,7 @@ use sagui_core::render::{Icon, PaintCx};
 use sagui_core::style::Theme;
 use sagui_core::tree::{NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
+use std::rc::Rc;
 
 /// The colours of a [`Badge`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -63,6 +66,24 @@ fn colors(theme: &Theme, tone: Tone, disabled: bool) -> (Option<Color>, Color) {
     }
 }
 
+/// What a badge paints, for [`Badge::style`].
+///
+/// Each call gets the style that the theme gives for the state and returns the
+/// one to paint. Later releases may add fields, so write a style from the given
+/// one, with `..s`:
+/// `BadgeStyle { radius: 4.0, ..s }`.
+#[derive(Clone, Copy, Debug)]
+pub struct BadgeStyle {
+    /// Fill of the pill; transparent for none.
+    pub background: Color,
+    /// Text and icon.
+    pub foreground: Color,
+    pub border: Option<Color>,
+    pub radius: f64,
+}
+
+type Custom = dyn Fn(BadgeStyle, &Theme, NodeFlags) -> BadgeStyle;
+
 /// A short status in a pill, made by [`badge`] or [`count_pill`].
 pub struct Badge {
     modifiers: sagui_core::tree::Modifiers,
@@ -71,6 +92,7 @@ pub struct Badge {
     tone: ReactiveProp<BadgeTone>,
     /// Whether the text is a count, whose zero is shown muted.
     count: bool,
+    style: Restyle<Custom>,
 }
 
 /// A short status such as "Draft", neutral until a tone is chosen. It takes no
@@ -86,6 +108,7 @@ pub fn badge(text: impl IntoTextSource) -> Badge {
         icon: None,
         tone: ReactiveProp::Static(BadgeTone::Neutral),
         count: false,
+        style: None,
     }
 }
 
@@ -122,6 +145,17 @@ impl Badge {
     /// An icon before the text. It is decorative: the text is what is read.
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// Adjusts the look. `f` receives the style the theme and the tone give and
+    /// the state of the widget, and returns the style to paint. A disabled
+    /// badge keeps the disabled colours.
+    pub fn style(
+        mut self,
+        f: impl Fn(BadgeStyle, &Theme, NodeFlags) -> BadgeStyle + 'static,
+    ) -> Self {
+        self.style = Some(Rc::new(Box::new(f)));
         self
     }
 
@@ -211,12 +245,32 @@ impl Widget for BadgeWidget {
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
-        let (fill, ink) = colors(&theme, self.tone(), state.contains(NodeFlags::DISABLED));
-        if let Some(fill) = fill {
-            let pill = bounds.height() as f32 * 0.5;
-            let radius = theme.badge.radius.map_or(pill, |r| r.clamp(0.0, pill));
-            cx.fill_rounded_rect(crate::chrome::rounded(bounds, radius), fill);
+        let disabled = state.contains(NodeFlags::DISABLED);
+        let (fill, ink) = colors(&theme, self.tone(), disabled);
+        let pill = bounds.height() as f32 * 0.5;
+        let mut style = BadgeStyle {
+            background: fill.unwrap_or(Color::TRANSPARENT),
+            foreground: ink,
+            border: None,
+            radius: theme.badge.radius.unwrap_or(pill).into(),
+        };
+        if let Some(custom) = &self.source.style {
+            let default = style;
+            style = custom(default, &theme, state);
+            if disabled {
+                style.background = default.background;
+                style.foreground = default.foreground;
+                style.border = style.border.map(|_| theme.colors.hairline);
+            }
         }
+        let shape = RoundedRect::from_rect(bounds, corner(style.radius, bounds));
+        if style.background.a != 0 {
+            cx.fill_rounded_rect(shape, style.background);
+        }
+        if let Some(border) = style.border {
+            cx.stroke_rounded_rect(shape, border, 1.0);
+        }
+        let ink = style.foreground;
         let icon = icon_side(&theme);
         let lead = match self.source.icon {
             Some(_) => icon + f64::from(theme.metrics.gap_label),

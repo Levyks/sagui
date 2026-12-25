@@ -266,11 +266,16 @@ pub mod prelude {
     pub use sagui_widgets::{ToastId, ToastPlacement, ToastRef, Toasts, toasts};
     pub use sagui_widgets::{VirtualGrid, VirtualList, virtual_grid, virtual_list};
     pub use sagui_widgets::{badge, count_pill, icon_button, radio_group, range_slider};
-    pub use sagui_widgets::{breakpoints, responsive};
     pub use sagui_widgets::{
+        badge::BadgeStyle,
         button::{ButtonStyle, ButtonVariant},
+        checkbox::CheckStyle,
         menu::menu_item,
+        progress::ProgressStyle,
+        slider::SliderStyle,
+        toggle::ToggleStyle,
     };
+    pub use sagui_widgets::{breakpoints, responsive};
     pub use sagui_widgets::{
         dynamic::{switch, when},
         hseparator as separator, hstack as row, numeric_up_down as number_input,
