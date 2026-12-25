@@ -445,7 +445,7 @@ pub use date::{DateValue, SimpleTime};
 pub use datepicker::{DatePicker, SimpleDate, date_picker};
 pub use daterange::{DateRangePicker, date_range_picker};
 pub use decorators::{ControlTemplate, ShadowDecorator, shadow_decorator};
-pub use details::{Detail, Details, detail, detail_view, details};
+pub use details::{Detail, DetailView, Details, detail, detail_view, details};
 #[cfg(feature = "devtools")]
 pub use devtools::{DevToolsOverlay, dev_tools_overlay};
 pub use dialog::{Dialog, bottom_sheet, dialog};

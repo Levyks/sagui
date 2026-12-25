@@ -18,6 +18,8 @@ pub fn capture_if_requested<V: View>(width: f64, height: f64, build: impl FnOnce
         .unwrap_or(1.25);
     let mut tree = UiTree::new();
     tree.set_dpi_scale(scale);
+    // Pages that load ask for one. A picture is taken before any answer.
+    tree.set_dispatcher(sagui_core::platform::UiDispatcher::new(|_| {}));
     if args.iter().any(|a| a == "--dark") {
         tree.set_theme(Theme::sagui().dark());
     }

@@ -2,7 +2,7 @@
 
 use crate::icon_press::IconPress;
 use crate::label::{IntoTextSource, TextSource};
-use crate::rich_text::{TextWrapping, broken, wrap_lines};
+use crate::rich_text::{TextTrimming, TextWrapping, broken, text_block, wrap_lines};
 use crate::text_area::Area;
 use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
@@ -21,6 +21,9 @@ type Build = Box<dyn FnOnce(&mut UiTree) -> NodeId>;
 /// one carries it.
 type MountCopy = fn(&mut UiTree, TextSource, TextSource, RwSignal<bool>) -> NodeId;
 
+/// Builds a value that is cut to one line. A pointer, for the same reason.
+type MountCut = fn(&mut UiTree, TextSource, bool, TextTrimming) -> NodeId;
+
 enum Value {
     Text(TextSource),
     View(Build),
@@ -32,7 +35,17 @@ pub struct Detail {
     value: Value,
     mono: bool,
     copy: Option<(Option<TextSource>, MountCopy)>,
+    cut: Option<(TextTrimming, MountCut)>,
 }
+
+/// A name and a view, made by [`detail_view`]. It has no text of its own, so it
+/// can copy only what [`copy_text`](Self::copy_text) gives it:
+///
+/// ```compile_fail
+/// use sagui_widgets::{detail_view, label};
+/// detail_view("State", label("Online")).copyable();
+/// ```
+pub struct DetailView(Detail);
 
 /// A name and a text. The text can be selected with the pointer, and a closure
 /// keeps it up to date.
@@ -46,6 +59,7 @@ pub fn detail(name: impl IntoTextSource, value: impl IntoTextSource) -> Detail {
         value: Value::Text(value.into_text_source()),
         mono: false,
         copy: None,
+        cut: None,
     }
 }
 
@@ -55,12 +69,30 @@ pub fn detail(name: impl IntoTextSource, value: impl IntoTextSource) -> Detail {
 /// ```ignore
 /// detail_view("State", badge("Online").success())
 /// ```
-pub fn detail_view(name: impl IntoTextSource, value: impl View + 'static) -> Detail {
-    Detail {
+pub fn detail_view(name: impl IntoTextSource, value: impl View + 'static) -> DetailView {
+    DetailView(Detail {
         name: name.into_text_source(),
         value: Value::View(Box::new(move |tree| value.build(tree))),
         mono: false,
         copy: None,
+        cut: None,
+    })
+}
+
+impl DetailView {
+    /// Adds a button that copies `text`, as [`Detail::copy_text`] does.
+    ///
+    /// ```ignore
+    /// detail_view("State", badge("Online")).copy_text("Online")
+    /// ```
+    pub fn copy_text(self, text: impl IntoTextSource) -> Self {
+        Self(self.0.copy_text(text))
+    }
+}
+
+impl From<DetailView> for Detail {
+    fn from(view: DetailView) -> Self {
+        view.0
     }
 }
 
@@ -71,9 +103,21 @@ impl Detail {
         self
     }
 
+    /// Keeps the value on one line, cut as `trimming` says where it does not
+    /// fit, with the whole text in a tooltip then. A click on it marks and
+    /// copies the whole text, and so does Ctrl+C after Tab has reached it.
+    /// [`TextTrimming::None`] leaves the value wrapping.
+    ///
+    /// ```ignore
+    /// detail("Key", key).monospace().trimming(TextTrimming::MiddleEllipsis)
+    /// ```
+    pub fn trimming(mut self, trimming: TextTrimming) -> Self {
+        self.cut = (trimming != TextTrimming::None).then_some((trimming, mount_cut as MountCut));
+        self
+    }
+
     /// Adds a button that copies the text of the value. It shows while the
-    /// pointer is over the row and is always a Tab stop. A value made by
-    /// [`detail_view`] has no text of its own: use [`copy_text`](Self::copy_text).
+    /// pointer is over the row and is always a Tab stop.
     pub fn copyable(mut self) -> Self {
         let text = self.copy.take().and_then(|(text, _)| text);
         self.copy = Some((text, mount_copy));
@@ -103,6 +147,17 @@ fn mount_copy(
     tree.insert_widget(button, SmallVec::new())
 }
 
+fn mount_cut(tree: &mut UiTree, text: TextSource, mono: bool, trimming: TextTrimming) -> NodeId {
+    let mut block = text_block(text)
+        .trimming(trimming)
+        .tooltip_when_cut()
+        .selectable(true);
+    if mono {
+        block = block.monospace();
+    }
+    block.build(tree)
+}
+
 /// Two sheets, one over the other.
 fn copy_mark(cx: &mut PaintCx<'_>, center: Point, size: f64, color: Color) {
     let unit = size / 16.0;
@@ -111,7 +166,7 @@ fn copy_mark(cx: &mut PaintCx<'_>, center: Point, size: f64, color: Color) {
         Rect::from_origin_size(origin, Size::new(8.0 * unit, 9.0 * unit))
     };
     cx.stroke_rounded_rect(
-        crate::chrome::rounded(sheet(-2.5, -2.5), 1.5),
+        crate::chrome::rounded(sheet(-2.5, -2.5), (1.5 * unit) as f32),
         color,
         1.3 * unit,
     );
@@ -167,13 +222,13 @@ pub fn details() -> Details {
 
 impl Details {
     /// Adds a row.
-    pub fn item(mut self, item: Detail) -> Self {
-        self.entries.push(Entry::Row(Box::new(item)));
+    pub fn item(mut self, item: impl Into<Detail>) -> Self {
+        self.entries.push(Entry::Row(Box::new(item.into())));
         self
     }
 
     /// Adds many rows.
-    pub fn items(mut self, items: impl IntoIterator<Item = Detail>) -> Self {
+    pub fn items(mut self, items: impl IntoIterator<Item = impl Into<Detail>>) -> Self {
         for item in items {
             self = self.item(item);
         }
@@ -219,8 +274,6 @@ fn named(tree: &mut UiTree, node: NodeId, name: TextSource) {
 
 /// A text value: a read-only box without a frame, for its selection, copying by
 /// keyboard and the context menu.
-// Shortening in the middle plugs in here: a value that is to be cut is built as
-// that view instead of the wrapping box.
 fn text_value(tree: &mut UiTree, text: TextSource, mono: bool) -> NodeId {
     let binding = Binding::new(move || text.eval(), |_| {});
     let mut area = Area::new(binding, f64::MAX, 0.0);
@@ -283,16 +336,22 @@ impl View for Details {
                         value,
                         mono,
                         copy,
+                        cut,
                     } = *row;
                     let index = children.len();
                     let mut copied = None;
                     let text = match value {
                         Value::Text(text) => {
                             copied = Some(text.clone());
-                            let node = text_value(tree, text, mono);
+                            let (node, boxed) = match cut {
+                                Some((trimming, mount)) => {
+                                    (mount(tree, text, mono, trimming), false)
+                                }
+                                None => (text_value(tree, text, mono), true),
+                            };
                             named(tree, node, name.clone());
                             children.push(node);
-                            true
+                            boxed
                         }
                         Value::View(view) => {
                             let node = view(tree);
