@@ -89,6 +89,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - `calendar` and the splitters have `on_change` and `on_change_with`: the day the user chooses, and the size of the first pane when a drag ends or a key or screen reader moves the divider.
 - Check boxes, switches and radio buttons with a label are as tall as buttons and inputs, so they line up and are easier to hit. Row highlights stop before the scroll bar.
 - Pressing empty space or plain text takes the focus from a field, as in a browser. Tab goes on from there.
+- After a click, the first arrow key in a tree, list, table, slider or tab strip shows where the keyboard is.
 - Outside a form, "required" shows only after the field was visited or changed.
 - Left and Right move between the open menus of a menu bar. Right no longer activates an ordinary item. The bar lights the menu that is open, and pointing at another title opens that one.
 - Closing the selected tab selects the one that took its place, not the first. A middle click closes a closable tab.

@@ -388,6 +388,36 @@ impl UiTree {
         self.process_reactive_updates();
     }
 
+    /// The focused widget moved something by `key`: from now on it shows where the
+    /// keyboard is, though it was a press that gave it the focus. Text shows a caret.
+    fn show_focus_after(&mut self, key: Key, modifiers: Modifiers) {
+        let moves = matches!(
+            key,
+            Key::Left
+                | Key::Right
+                | Key::Up
+                | Key::Down
+                | Key::Home
+                | Key::End
+                | Key::PageUp
+                | Key::PageDown
+        );
+        let command = modifiers.intersects(Modifiers::CTRL | Modifiers::ALT | Modifiers::META);
+        let Some(id) = self
+            .focused
+            .filter(|&id| moves && !command && self.finger.taken_by == Some(id))
+        else {
+            return;
+        };
+        if let Some(node) = self.nodes.get_mut(id)
+            && !node.flags.contains(NodeFlags::FOCUS_VISIBLE)
+            && node.widget.as_ref().and_then(|w| w.cursor()) != Some(super::CursorType::Text)
+        {
+            node.flags.insert(NodeFlags::FOCUS_VISIBLE);
+            self.mark_node_paint_dirty(id);
+        }
+    }
+
     fn route_key(&mut self, event: &Event, key: Key, modifiers: Modifiers) {
         // A menu that has the keyboard comes before the widget still holding the focus.
         if self.popup_owner_without_focus().is_none()
@@ -444,6 +474,9 @@ impl UiTree {
             let start = menu.or(self.focused).or(self.root);
             if !inside_popup && let Some(start) = start {
                 handled = self.bubble_event(start, event) == Propagation::Stop;
+                if handled && Some(start) == self.focused && menu.is_none() {
+                    self.show_focus_after(key, modifiers);
+                }
             }
         }
         self.event_used = handled || key == Key::Tab;
