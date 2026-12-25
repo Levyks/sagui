@@ -143,12 +143,61 @@ command_palette()
 No key opens it unless `shortcut` gives one; Ctrl+K is a common choice.
 `open(signal)` opens it from a button or menu item. Each row shows the action's
 icon, label, group and shortcut. Typing searches labels, groups and the words
-given to `action(..).keywords(..)`, without regard to case or accents. With no text, the commands run last come first; they are
+given to `action(..).keywords(..)`, without regard to case or accents, and the
+words of a search may come in any order. The best matches come first, whatever
+their group: the label itself, then the start of a label, then the start of a
+word, then anywhere in a label, then the second line, then group or keywords.
+Ties keep your order. With no text, the commands run last come first; they are
 remembered while the palette's view is mounted. Enter runs the highlighted
 command after the palette has closed and focus is back where it was, so a command
 acts on what the user was working on. Escape or a press beside it closes it.
 
 See the `command_palette` example.
+
+### Results from your data
+
+`results(group, find)` adds a group that is looked for while the palette is open.
+`find` gets the search text and returns the entries for it. It is called again
+when a signal it read changes. Everything it returns is listed, so matching the
+text is its job. `palette_item` adds a second line and a text at the right end.
+
+```rust,ignore
+command_palette().results("Streams", move |text| {
+    streams.with(|all| {
+        all.iter()
+            .filter(|stream| search::matches_words(&stream.name, text))
+            .map(|stream| {
+                palette_item(action(stream.name.clone()).run(open(stream.id)))
+                    .description(stream.cluster.clone())
+                    .trailing(stream.messages_text())
+                    .key(stream.id)
+            })
+            .collect::<Vec<_>>()
+    })
+})
+```
+
+The highlight stays on its result when the list changes, once the user has moved
+it. Until then it is on the best match. A result is told apart by its `key`, or
+else by its label and second line.
+
+### Results that take time
+
+`remote_results(group, source, entry)` takes a [`remote`](data-controls.md)
+loader, with its delay and `min_chars`. Its first page is listed, so set
+`page_size` to as many as you want. The palette says when it is loading and
+shows a failure with a Retry button. Enter does not run a result of an earlier
+search text.
+
+```rust,ignore
+let orders = remote(move |query: Query, reply: Reply<Order>| server.search(query.text, reply));
+command_palette().remote_results("Orders", orders, move |order| {
+    palette_item(action(order.name.clone()).run(show(order.id))).key(order.id)
+})
+```
+
+`group_limit(5)` lists five entries of each group, followed by one that shows the
+rest. Commands without a group are not limited.
 
 ## Dialogs
 

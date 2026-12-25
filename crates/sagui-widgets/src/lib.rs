@@ -470,7 +470,7 @@ pub use nav_view::{
 };
 pub use numeric::{NumberValue, NumericUpDown, numeric_up_down};
 pub use page_stack::{PageStack, Pages, page_stack};
-pub use palette::{CommandPalette, command_palette};
+pub use palette::{CommandPalette, PaletteItem, command_palette, palette_item};
 pub use password::{PasswordBox, password_box};
 pub use popup::{Popup, PopupPlacement, popup};
 pub use progress::{ProgressBar, progress_bar};

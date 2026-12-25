@@ -168,11 +168,16 @@ pub enum Message {
     PageUnsupported,
     /// How the keyboard leaves a code box, where Tab indents.
     CodeBoxLeave,
+    /// How many entries the command palette lists; `{count}` is the number.
+    PaletteResults,
+    /// The command palette's entry that lists the rest of a group; `{}` is the
+    /// group.
+    PaletteShowMore,
 }
 
 impl Message {
     /// Every message, for a locale pack or a test that has to cover them all.
-    pub const ALL: [Self; 89] = [
+    pub const ALL: [Self; 91] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -262,6 +267,8 @@ impl Message {
         Self::OpenInBrowser,
         Self::PageUnsupported,
         Self::CodeBoxLeave,
+        Self::PaletteResults,
+        Self::PaletteShowMore,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -274,6 +281,8 @@ impl Message {
             Self::OpenInBrowser => Some("Open in browser"),
             Self::PageUnsupported => Some("Web pages cannot be shown here"),
             Self::CodeBoxLeave => Some("Press Escape, then Tab to leave"),
+            Self::PaletteResults => Some("Results: {count}"),
+            Self::PaletteShowMore => Some("Show more in {}"),
             Self::Delete => Some("Delete"),
             Self::SelectAll => Some("Select all"),
             Self::NoItems => Some("No items"),
@@ -764,6 +773,8 @@ pub mod packs {
                 (HexColor, "Hex color"),
                 (InvalidColor, "Enter a color such as #2563EB"),
                 (ColorSwatches, "Preset colors"),
+                (PaletteResults, "Results: {count}"),
+                (PaletteShowMore, "Show more in {}"),
             ],
             None,
         )
@@ -913,6 +924,8 @@ pub mod packs {
                 (HexColor, "Cor hexadecimal"),
                 (InvalidColor, "Informe uma cor como #2563EB"),
                 (ColorSwatches, "Cores predefinidas"),
+                (PaletteResults, "Resultados: {count}"),
+                (PaletteShowMore, "Mostrar mais em {}"),
             ],
             None,
         )
@@ -1066,6 +1079,8 @@ pub mod packs {
                 (HexColor, "Color hexadecimal"),
                 (InvalidColor, "Introduce un color como #2563EB"),
                 (ColorSwatches, "Colores predefinidos"),
+                (PaletteResults, "Resultados: {count}"),
+                (PaletteShowMore, "Mostrar más en {}"),
             ],
             None,
         )
@@ -1201,6 +1216,8 @@ pub mod packs {
                 (HexColor, "十六进制颜色"),
                 (InvalidColor, "请输入颜色，例如 #2563EB"),
                 (ColorSwatches, "预设颜色"),
+                (PaletteResults, "结果：{count}"),
+                (PaletteShowMore, "显示“{}”中的更多结果"),
             ],
             None,
         )
@@ -1367,6 +1384,8 @@ pub mod packs {
                 (HexColor, "Hex-Farbe"),
                 (InvalidColor, "Farbe wie #2563EB eingeben"),
                 (ColorSwatches, "Vorgegebene Farben"),
+                (PaletteResults, "Ergebnisse: {count}"),
+                (PaletteShowMore, "Mehr in {} anzeigen"),
             ],
             None,
         )
@@ -1518,6 +1537,8 @@ pub mod packs {
                 (HexColor, "Couleur hexadécimale"),
                 (InvalidColor, "Saisissez une couleur comme #2563EB"),
                 (ColorSwatches, "Couleurs prédéfinies"),
+                (PaletteResults, "Résultats : {count}"),
+                (PaletteShowMore, "Afficher plus dans {}"),
             ],
             None,
         )
@@ -1659,6 +1680,8 @@ pub mod packs {
                 (HexColor, "16進カラー"),
                 (InvalidColor, "#2563EB のように入力してください"),
                 (ColorSwatches, "プリセットの色"),
+                (PaletteResults, "結果：{count}"),
+                (PaletteShowMore, "{} の結果をさらに表示"),
             ],
             None,
         )

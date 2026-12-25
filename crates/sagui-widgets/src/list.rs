@@ -110,6 +110,10 @@ pub(crate) trait ListModel: RowViews {
     fn select_all(&mut self) {}
     /// Enter or a double click.
     fn activate(&mut self, _row: usize) {}
+    /// Whether activating this row of a dropdown leaves it open.
+    fn stays_open(&self, _row: usize) -> bool {
+        false
+    }
     /// Opens the row's menu at `at`. Returns false without one.
     fn menu(&mut self, _cx: &mut Cx<'_>, _row: usize, _at: Point) -> bool {
         false
@@ -171,6 +175,11 @@ pub(crate) trait ListModel: RowViews {
     /// The keyboard shortcut of a row.
     #[cfg(feature = "a11y")]
     fn keys(&self, _row: usize) -> Option<String> {
+        None
+    }
+    /// What assistive technology says of a row besides its label.
+    #[cfg(feature = "a11y")]
+    fn detail(&self, _row: usize) -> Option<String> {
         None
     }
     /// The row a dropdown highlights first, when it is not the first one.
@@ -321,6 +330,9 @@ pub(crate) struct ListPane {
     row_height: f64,
     /// Height the rows of a dropdown ask for, as of the last layout.
     wanted: Option<f64>,
+    /// Written when `wanted` changes, so that there is something to lay out
+    /// again. Only a dropdown has one.
+    resized: Option<RwSignal<u32>>,
     reorder: Option<Box<dyn PaneReorder>>,
     /// Sequence number of the last typed character handled.
     typed_seen: u32,
@@ -367,7 +379,9 @@ impl ListPane {
         handle: Option<ScrollHandle>,
     ) -> NodeId {
         let mut model = model;
+        let resized = style.picker.is_some().then(|| reactive::signal(0));
         let pane = ListPane {
+            resized,
             fold: model.take_fold(),
             reorder: model.take_reorder(),
             model,
@@ -862,8 +876,9 @@ impl ListPane {
     }
 
     fn activate(&mut self, cx: &mut Cx<'_>, row: usize) {
+        let stays = self.model.stays_open(row);
         self.model.activate(row);
-        if self.style.picker.is_some() && !self.model.multiple() {
+        if self.style.picker.is_some() && !self.model.multiple() && !stays {
             cx.choose_popup();
         }
     }
@@ -901,6 +916,9 @@ impl Widget for ListPane {
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         let (_, mut dependencies) = self.rows.poll();
         let (_, more) = reactive::track_reads(|| {
+            if let Some(resized) = self.resized {
+                resized.get();
+            }
             let synced = self.model.sync();
             if let Some(reorder) = &mut self.reorder {
                 reorder.sync(&mut *self.model, &mut self.rows);
@@ -1016,6 +1034,9 @@ impl Widget for ListPane {
             };
             if (wanted - viewport.height()).abs() > 0.5 && self.wanted != Some(wanted) {
                 self.wanted = Some(wanted);
+                if let Some(resized) = self.resized {
+                    resized.update(|n| *n += 1);
+                }
                 cx.request_second_pass();
             }
         }
@@ -1054,7 +1075,9 @@ impl Widget for ListPane {
     }
 
     fn keeps_focus_on_press(&self, pos: Point, _bounds: Rect) -> bool {
-        self.rows.on_scrollbar(pos)
+        // Part of a surface whose text field has the keyboard, also for the
+        // retry button of a failed search.
+        self.style.bare || self.rows.on_scrollbar(pos)
     }
 
     fn hit_test_overlay(&self, _: Rect, position: Point) -> bool {
@@ -1331,6 +1354,9 @@ impl Widget for ListPane {
             node.set_size_of_set(total);
             if let Some(keys) = self.model.keys(row) {
                 node.set_keyboard_shortcut(keys);
+            }
+            if let Some(detail) = self.model.detail(row) {
+                node.set_description(detail);
             }
             if self.model.enabled(row) {
                 node.add_action(Action::Click);
