@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 142/151 tasks. 0.4.1: 16/16, 0.5.0: 126/135 |
-| Next action | M29 to M33, N06, then E04, E07, E08 |
-| Last verified task | M12 |
+| Progress | 143/151 tasks. 0.4.1: 16/16, 0.5.0: 127/135 |
+| Next action | M29 to M32, N06, then E04, E07, E08 |
+| Last verified task | M33 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -75,6 +75,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24, d9e75b3 | M27 M28 | package holds README, LICENSE and 18 guides, link check over 23 files and 19 docs.rs pages; fresh project with default features opens a Direct2D window and draws in the browser; default counter 3.3 to 1.7 MB | docs.rs for Linux with all features not built yet |
 | 2026-12-24, 008e402 | M26 | 2,164 tests on Debian 13; X11 with openbox, Wayland with headless weston; web pages, tray over D-Bus, light and dark, custom title bar and Alt+Tab tried | a real Linux desktop, a drawn tray icon, input on Wayland, other window managers; a stopped X server still ends the application inside winit |
 | 2026-12-24, 6034054 | E03 I10 M12 | full check with 2,225 tests; 8 tests of links that failed before; frame times in Chrome and Firefox in wasm.md | no real screen reader was used; Safari never tried |
+| 2026-12-24, 02a1083 | M33 | 2,251 tests on Windows, 2,259 on Debian; 1,236 glyphs equal to an independent reader; 100,000 damaged fonts | Fedora's own font and desktop never tried |
 
 ## Decisions already made
 
@@ -399,7 +400,7 @@ table(orders, |o| o.id)
 - [ ] **M30** The inspector (the author wants it in 0.5.0; built in another session on `wip/inspector`): `sagui-inspect` as a window, a command line and an MCP server for running applications. An application without the `inspect` feature carries none of it, and the connection is safe by default.
 - [ ] **M31** The documentation site (the author wants it in 0.5.0; built in another session on `wip/w-site`) replaces the web catalog, updated to the final state of everything else. Publishing it needs the author's yes.
 - [ ] **M32** The best experience on touch screens (the author: "all of it, I want it to be the best possible experience", 2026-12-24; built in the Android session, in pieces): selecting text by touch with handles and a Cut, Copy, Paste bar, the user's font size; a page stack tied to Back, a bottom bar and a side pane that becomes one; sheets that dialogs and dropdowns use on small screens, pull to refresh, swipe actions; vibration, stretch at the end of a scroll, pinch to zoom; links, sharing, files and photos, permissions, notifications. In core and widgets for every touch screen, and not linked where unused. iOS is not part of 0.5.0 (the author, 2026-12-24).
-- [ ] **M33** Emoji in colour: Direct2D, and the software renderer and wgpu with bitmap and COLR fonts, joined sequences, text symbols unchanged (found while running on Linux, 2026-12-24).
+- [x] **M33** Emoji in colour: Direct2D, and the software renderer and wgpu with bitmap and COLR fonts, joined sequences, text symbols unchanged (found while running on Linux, 2026-12-24).
 
 ### Verification and release
 
