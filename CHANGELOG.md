@@ -107,6 +107,7 @@ A new look, new data controls, Android and an inspector, with breaking changes. 
 - The wheel scrolls what it is over, also before the pointer has moved over the canvas.
 - `open_window` does nothing but warn: it made a canvas that was not on the page.
 - The new feature `canvas` draws with the browser itself.
+- An application that panics in a browser writes the message and the line to the console, where there was only "unreachable". A panic hook set before `App::run` is kept.
 
 **Rendering and text**
 

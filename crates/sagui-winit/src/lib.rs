@@ -142,6 +142,8 @@ pub mod tray;
 #[cfg(target_arch = "wasm32")]
 mod web_clipboard;
 #[cfg(target_arch = "wasm32")]
+mod web_panic;
+#[cfg(target_arch = "wasm32")]
 mod web_system;
 #[cfg(windows)]
 mod win32;
@@ -328,6 +330,8 @@ impl WinitPlatformHost {
 
 impl PlatformHost for WinitPlatformHost {
     fn run(self, config: AppConfig, build_root: Option<RootBuilder>) {
+        #[cfg(target_arch = "wasm32")]
+        web_panic::report();
         if let Some(id) = config.identity.as_ref().and_then(|i| i.app_id.as_ref()) {
             identity::name_process(id);
         }

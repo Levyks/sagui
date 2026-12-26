@@ -79,6 +79,7 @@ fn demo(router: Router<Route>) -> impl View {
             'o',
             Box::new(move || pages.push("Over", || text("A page over the routes"))),
         ),
+        key("p Panic", 'p', Box::new(|| panic!("asked to panic"))),
     ]
     .gap(8);
 
@@ -133,4 +134,11 @@ pub fn start(width: f64, height: f64) {
         .size(width, height)
         .routes(router, |path| Route::Missing(path.into()))
         .run(move || demo(router));
+}
+
+/// A panic hook of the application, which sagui leaves in place.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn own_hook() {
+    std::panic::set_hook(Box::new(|_| report("the hook of the application")));
 }

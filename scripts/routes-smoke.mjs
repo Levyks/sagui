@@ -189,4 +189,21 @@ async function run(page, url, folder) {
         assert.ok(tabs.includes(root + '/servers/nats-01'), tabs.join(' '));
         await at('/editor');
     });
+    await check('a panic says why in the console, or calls the hook of the application', async () => {
+        const panic = async () => {
+            await page.eval('(window.said = [], console.error = text => { window.said.push(String(text)); }, 0)');
+            await page.key('p');
+            await wait(500);
+            return page.eval('window.said');
+        };
+        await start();
+        const said = await panic();
+        assert.equal(said.length, 1, JSON.stringify(said));
+        assert.match(said[0], /web_routes\.rs:\d+:\d+:\nasked to panic/);
+        await page.eval('sessionStorage.ownHook = 1');
+        await start();
+        assert.deepEqual(await panic(), []);
+        assert.equal((await seen())[0], 'the hook of the application');
+        await page.eval('sessionStorage.clear()');
+    });
 }

@@ -12,7 +12,8 @@
 <pre id="route"></pre>
 <script type="module">
   window.saguiRoute = state => { document.getElementById('route').textContent = state; };
-  import init, {start} from './web_routes.js';
+  import init, {start, own_hook} from './web_routes.js';
   await init();
+  if (sessionStorage.ownHook) own_hook();
   start(document.documentElement.clientWidth, 600);
 </script>

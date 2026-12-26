@@ -103,6 +103,8 @@ std::thread::spawn(move || {
 
 `channel` delivers one message at a time and refuses when full; `latest_channel` keeps only the newest.
 
+A browser has no threads, and `std::thread::spawn` panics there. Send from an `interval`, or from the callback of a `WebSocket`; the sender is the same. See [what a browser does not have](wasm.md#what-a-browser-does-not-have).
+
 ## Testing
 
 `sagui::headless::Replies` stands for the server. The test answers, fails or leaves each request waiting, and no real time passes.

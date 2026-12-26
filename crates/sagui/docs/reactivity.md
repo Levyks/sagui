@@ -106,6 +106,8 @@ fn progress(dispatcher: &UiDispatcher) -> impl View {
 }
 ```
 
+A [browser](wasm.md#what-a-browser-does-not-have) has no threads, and `std::thread::spawn` panics there.
+
 A signal sender and `dispatcher.latest_channel(handler)` coalesce outstanding updates. For ordered messages, `dispatcher.channel(capacity, handler)` returns a bounded, nonblocking sender. Handle `SendError::Full(value)` by retaining or retrying that value according to your application policy. `SendError::Closed(value)` means the owner is gone. A late delivery must never update a replacement component.
 
 ## Property and frame behavior

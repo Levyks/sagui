@@ -18,7 +18,7 @@ Release builds of the documentation site's module, with its 61 demos, and of the
 | | `canvas` | `sw` |
 | --- | --- | --- |
 | Documentation site | 3,557,688 / 1,272,288 | not built |
-| Counter and text field | 1,090,830 / 406,556 | 2,118,334 / 777,704 |
+| Counter and text field | 1,078,538 / 404,897 | 2,118,334 / 777,704 |
 | Font the page must also load | none | 310,252 / 146,635 (Inter Regular) |
 
 ### Frame times
@@ -61,6 +61,20 @@ wasm-bindgen = "0.2"
 ```
 
 Export a startup function with `#[wasm_bindgen]`. With `sw`, supply font bytes to `App::font_bytes` before starting the application; see [fonts](#fonts) for `canvas`. The documentation site does this in [Rust](https://github.com/Levyks/sagui/blob/main/site/demos/src/lib.rs) and [TypeScript](https://github.com/Levyks/sagui/blob/main/site/src/lib/live.ts). Set the CSS dimensions of the canvas explicitly. The backing bitmap follows the CSS size and device scale. A 680 × 320 canvas needs 850 × 400 physical pixels at 125% scaling.
+
+## What a browser does not have
+
+Some of the standard library compiles for the browser and panics when it is called, which stops the application:
+
+| Instead of | Use |
+| --- | --- |
+| `std::time::Instant` and `SystemTime` | the [`web-time`](https://crates.io/crates/web-time) crate, the same types on every target (`std::time::Duration` works) |
+| `std::thread::spawn` for a request | `load` or `task` with a future around `fetch`, see [async](async-work.md) |
+| `std::thread::spawn` or `sleep` for something regular | `interval` |
+
+Other crates may call them too. The examples in these guides that start a thread are for the desktop and Android.
+
+When an application panics, sagui writes the message and the line to the browser's console, from `App::run` on. A hook set with `std::panic::set_hook` before that is left in place. The application does not go on after a panic; reload the page.
 
 ## Put it on a page
 
@@ -148,6 +162,6 @@ node scripts/routes-smoke.mjs
 node scripts/routes-smoke.mjs --browser=firefox
 ```
 
-`routes-smoke.mjs` tests the address, Back, Forward, reload, pasted and unknown paths, a guard, the back button of a mouse and Ctrl+click on a link. A server for such an application answers every path of a page with `index.html`, and the page has a `<base href>` for the folder it is in.
+`routes-smoke.mjs` tests the address, Back, Forward, reload, pasted and unknown paths, a guard, the back button of a mouse, Ctrl+click on a link and what a panic writes to the console. A server for such an application answers every path of a page with `index.html`, and the page has a `<base href>` for the folder it is in.
 
 Both renderers pass both checks in Chrome 159 and Firefox 162 on Windows. Safari has not been tried.
