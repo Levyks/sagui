@@ -100,12 +100,11 @@ The counter example with all its dependencies, two runs in seconds.
 | release | clean | 51 | 47 |
 | release | after an edit | 20 | 12 |
 
-### The same on a laptop with Intel graphics
+### Drawing on a second PC
 
-The same program files on a Core 7 250U with Intel Graphics (driver
-32.0.101.7084), 32 GB, plugged in, with the "Balanced" power plan of Windows 11.
-The processor load was 3% before and 0% after. Three rounds for the drawing,
-seven for the probe.
+The same program files on a laptop with integrated graphics, plugged in. The
+processor load was 3% before and 0% after. Three rounds for the drawing, seven
+for the probe.
 
 Milliseconds for a frame at 1920 × 1080, 0.4.1 → 0.5:
 
@@ -135,8 +134,7 @@ in both versions, the reasons and what you can do about it.
 
 ## Beside other frameworks
 
-The same day, on the laptop with Intel graphics described above, three rounds
-over all programs. The sources of the first group are in
+The same day, on the second PC, three rounds over all programs. The sources of the first group are in
 `benchmarks/competitors`. Memory is what Task Manager shows / private bytes, in
 MiB.
 
@@ -190,11 +188,6 @@ What to know when reading them:
   Floem 0.8% with the list.
 - **Start** is not compared. A window was on the screen after 22 to 40 ms in every
   program but GPUI (103 ms), but that does not say when something is drawn in it.
-- **On the desktop PC with the Radeon** the order is different. The counter took
-  17 MiB with sagui's default and 69 with its wgpu renderer, 18 with GPUI, 77 with
-  Slint, 131 with Vizia, 132 with iced, 137 with egui and 264 with Floem. Its Vulkan
-  driver also kept a core busy in egui and Floem while they were idle, which did not
-  happen on the laptop. That is why this comparison is from the laptop.
 
 ## Reproduce on Windows
 
