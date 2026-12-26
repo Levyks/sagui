@@ -222,8 +222,14 @@ jobs:
         run: |
           ndk=$(sed -n "s/.*ndkVersion *=* *['\"]\([0-9.]*\)['\"].*/\1/p" templates/android/android/app/build.gradle)
           test -n "$ndk"
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" > /dev/null || true
-          test -d "$ANDROID_HOME/ndk/$ndk"
+          # A download that broke off leaves the folder without its files.
+          whole="$ANDROID_HOME/ndk/$ndk/source.properties"
+          for try in 1 2 3; do
+            test -f "$whole" && break
+            rm -rf "$ANDROID_HOME/ndk/$ndk"
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" > /dev/null || true
+          done
+          test -f "$whole"
       - name: The template as a release application
         working-directory: templates/android/android
         run: ./gradlew :app:assembleRelease --console plain
