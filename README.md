@@ -185,6 +185,9 @@ Without default features, `winit` needs `native` or a renderer named. Automatic 
 | `sagui-wgpu` | GPU renderer (`wgpu` instanced SDF + glyph atlas) |
 | `sagui-headless` | Parallel headless `TestHarness`, `VirtualClock`, `RecordingRenderer` |
 | `sagui-icons` | Lucide icons as compact data |
+| `sagui-i18n` / `sagui-i18n-macros` | Typed translations for applications |
+| `sagui-charts` | Line charts and sparklines |
+| `sagui-extras` | Widgets most applications do not need: a hex view |
 | `sagui-inspect` | Connects a running application to its inspector (the `inspect` feature) |
 | `sagui-inspector` | The `sagui-inspect` program: window, commands and MCP server |
 | `sagui-webview` | A web page in a layout, drawn by the system's web engine |

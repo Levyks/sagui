@@ -1,12 +1,15 @@
 [package]
 name = "sagui-extras"
-description = "Extra widgets for sagui, such as a hex view, written against its public API"
-version = "0.1.0"
-publish = false
+description = "Extra widgets for sagui, such as a hex view"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords.workspace = true
+categories.workspace = true
 
 [lints]
 workspace = true
@@ -18,7 +21,7 @@ a11y = ["sagui/a11y"]
 
 # Only the public API of `sagui`: this crate finds what an outside author lacks.
 [dependencies]
-sagui = { path = "../sagui", default-features = false }
+sagui.workspace = true
 
 [dev-dependencies]
 sagui = { path = "../sagui", features = ["headless"] }

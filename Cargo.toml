@@ -44,6 +44,7 @@ all = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
 # Internal crates
+sagui = { path = "crates/sagui", version = "0.5.0", default-features = false }
 sagui-android = { path = "crates/sagui-android", version = "0.5.0" }
 sagui-derive = { path = "crates/sagui-derive", version = "0.5.0" }
 sagui-core = { path = "crates/sagui-core", version = "0.5.0", default-features = false }
