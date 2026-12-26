@@ -93,7 +93,7 @@ export const controls = [
       examples: [{ id: 'tokens', title: 'Sizes are tokens', text: 'Move the sliders. The controls follow, and the code below them is what you would write. <code>theme_scope_with</code> starts from the theme around it, so light and dark still work.' },
         { id: 'custom_look', title: 'One control on its own', text: '<code>.style()</code> gets the finished look of a control and returns another.' }] }),
     c('icon', 'Icons', 'An optional set of outlines that follow the theme.', 'icon_set', { guide: 'icons' }),
-    c('file-drop', 'File drop', 'Files from the desktop, dropped on a part of the window.', 'file_drop', { guide: 'drag-and-drop', text: 'Give the same action a button, for those who do not drag.' }),
+    c('file-drop', 'File drop', 'Files from the desktop, dropped on a part of the window.', 'file_drop', { guide: 'drag-and-drop', text: 'The button is for those who do not drag, and for phones.' }),
     c('drag-and-drop', 'Drag and drop', 'Typed values between views. Each drag has a button that does the same.', 'board', { guide: 'drag-and-drop', keys: [['Esc', 'Cancels a drag']] }),
   ]),
 ];

@@ -62,6 +62,8 @@ Both need the `dialogs` feature on a desktop, which is a default one. Without it
 
 A browser opens its file picker only after a click, a tap or a key. Called at another time, `pick_files` answers an error there.
 
+Files dropped on a [`drop_zone`](drag-and-drop.md#files-from-other-applications) are `PickedFile`s too, so one function can take both.
+
 `name()` of a picked file is only a name: folders, invisible characters and ones that reverse the text are taken out, since another application chose it. Treat the content as you would any file from a stranger.
 
 A `FilePicker` takes MIME types and extensions: `.kinds(["application/pdf", ".csv"])`. A `PickedFile` has `name()`, `mime()`, `size()` when known and `read()`, which returns the bytes. `path()` is only there on a desktop.

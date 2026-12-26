@@ -17,7 +17,7 @@ Release builds of the documentation site's module, with its 74 demos, and of the
 
 | | `canvas` | `sw` |
 | --- | --- | --- |
-| Documentation site | 3,488,288 / 1,264,456 | not built |
+| Documentation site | 3,523,294 / 1,276,621 | not built |
 | Counter and text field | 1,076,394 / 404,535 | 2,118,334 / 777,704 |
 | Font the page must also load | none | 310,252 / 146,635 (Inter Regular) |
 
@@ -64,13 +64,14 @@ Export a startup function with `#[wasm_bindgen]`. With `sw`, supply font bytes t
 
 ## What a browser does not have
 
-Some of the standard library compiles for the browser and panics when it is called, which stops the application:
+Some of the standard library compiles for the browser and fails when it is called. The clock and threads panic, which stops the application:
 
 | Instead of | Use |
 | --- | --- |
 | `std::time::Instant` and `SystemTime` | the [`web-time`](https://crates.io/crates/web-time) crate, the same types on every target (`std::time::Duration` works) |
 | `std::thread::spawn` for a request | `load` or `task` with a future around `fetch`, see [async](async-work.md) |
 | `std::thread::spawn` or `sleep` for something regular | `interval` |
+| `std::fs`, `FileDialog` and paths | `system::pick_files` and `save_file`, and [`drop_zone`](drag-and-drop.md#files-from-other-applications) for files dropped on the page |
 
 Other crates may call them too. The examples in these guides that start a thread are for the desktop and Android.
 

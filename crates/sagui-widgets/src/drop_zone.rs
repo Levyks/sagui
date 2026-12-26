@@ -37,7 +37,8 @@ pub struct DropZone {
 /// included, and is outlined while files it would take are over it.
 ///
 /// Dropping files needs a pointer and another application: give the same action a
-/// button too, for example one that opens a file dialog.
+/// button too, one that calls [`pick_files`](sagui_core::system::pick_files), which
+/// gives the same kind of file. Works on the desktop and in a browser.
 ///
 /// Values dragged inside the window are taken with
 /// [`ViewExt::on_drop`], which works on this view like on any other. See

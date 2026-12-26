@@ -47,6 +47,7 @@ Read [getting started](getting-started.md) and the five rules at the top of the 
 | Tests | [headless testing](headless-testing.md) |
 | A page in a browser, or a phone | [wasm](wasm.md), [android](android.md), [phone](phone.md) |
 | Files, links, permissions | [system services](system.md) |
+| Dragging, reordering, files dropped on the window | [drag and drop](drag-and-drop.md) |
 
 `examples/form.rs` is a whole form, and `examples/orders` a whole application.
 

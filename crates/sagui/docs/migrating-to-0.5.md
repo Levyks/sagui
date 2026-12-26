@@ -454,7 +454,8 @@ The [release notes](https://github.com/Levyks/sagui/blob/main/CHANGELOG.md#041) 
 - `remote(…)` sources with loading, empty and failed states.
 - `table(…).filter_text(query)` for a search box over a table, and `sagui::search::matches_words` for a filter of your own that matches the way the built-in searches do.
 - `dialog`, `toasts` with actions, `command_palette`: [popups](popups.md).
-- Drag and drop between views and from the file manager, and tabs that move between strips with `tab_link`: [drag and drop](drag-and-drop.md).
+- `drop_zone` in place of `App::on_file_drop`: files land on one view, all of a drop together, and it works in a browser too.
+- Drag and drop between views, and tabs that move between strips with `tab_link`: [drag and drop](drag-and-drop.md).
 - `.italic()` on labels, text blocks and markup runs, and `.max_width(…)` and its relatives on every view.
 - In the browser, the `canvas` feature in place of `sw`: a smaller download that uses the visitor's fonts. See [WebAssembly](wasm.md).
 - `sagui-webview` for a web page inside a layout. Its crate documentation lists what each platform can do.

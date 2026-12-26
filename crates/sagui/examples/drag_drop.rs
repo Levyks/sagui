@@ -80,6 +80,14 @@ fn column(board: Board, index: usize, title: &'static str, action: &'static str)
 
 fn view(board: Board) -> impl View {
     let files = board.files;
+    // Dropped or chosen, the files are of one type.
+    let add = move |added: Vec<system::PickedFile>| {
+        files.set(added.iter().map(|file| file.name().to_owned()).collect());
+    };
+    let choose = move || {
+        let picker = system::FilePicker::new().kinds([".txt", ".md"]).multiple();
+        let _ = system::pick_files(picker, add);
+    };
     col![
         row![
             column(board, 0, "Open", "Done"),
@@ -87,16 +95,21 @@ fn view(board: Board) -> impl View {
         ]
         .gap(16),
         drop_zone(
-            card(label(move || match files.with(|f| f.join(", ")) {
-                text if text.is_empty() => "Drop text files here".to_owned(),
-                text => text,
-            }))
+            card(
+                row![
+                    label(move || match files.with(|f| f.join(", ")) {
+                        text if text.is_empty() => "Drop text files here".to_owned(),
+                        text => text,
+                    })
+                    .flex(1),
+                    button("Choose files").on_click(choose),
+                ]
+                .align(Alignment::Center),
+            )
             .padding(Insets::uniform(16.0)),
         )
         .accept_extensions(["txt", "md"])
-        .on_files(move |dropped, _| {
-            files.set(dropped.iter().map(|file| file.name().to_owned()).collect());
-        })
+        .on_files(move |dropped, _| add(dropped))
         .test_id("files"),
     ]
     .gap(16)
@@ -149,5 +162,10 @@ mod tests {
         let at = ui.by_test_id("files").center();
         ui.drop_files(at, ["/a/photo.png", "/a/notes.md", "/a/todo.TXT"]);
         assert_eq!(board.files.get(), ["notes.md", "todo.TXT"]);
+        let chosen = system::PickedFile::from_bytes("plan.txt", "", *b"");
+        ui.system().pick(vec![chosen]);
+        ui.button("Choose files").click();
+        ui.run_tasks();
+        assert_eq!(board.files.get(), ["plan.txt"]);
     }
 }

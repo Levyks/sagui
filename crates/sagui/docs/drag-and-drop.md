@@ -1,7 +1,7 @@
 # Drag and drop
 
 Values can be dragged between views of one window, and files can be dropped from the
-file manager. `examples/drag_drop.rs` shows both.
+file manager, on the desktop and in a browser. `examples/drag_drop.rs` shows both.
 
 ## Between views
 
@@ -61,24 +61,39 @@ language.
 
 ## Files from other applications
 
-```rust,ignore
-drop_zone(card(label("Drop images here")))
-    .accept_extensions(["png", "jpg"])
-    .on_files(|files, info| {
-        // One call for each drop.
+```rust
+fn import(notes: RwSignal<Vec<String>>) -> impl View {
+    // Dropped or chosen, the files are of one type.
+    let add = move |files: Vec<system::PickedFile>| {
         for file in files {
-            println!("{}: {:?}", file.name(), file.read());
+            if let Ok(bytes) = file.read() {
+                notes.update(|n| n.push(String::from_utf8_lossy(&bytes).into_owned()));
+            }
         }
-    })
+    };
+    let choose = move || {
+        let picker = system::FilePicker::new().kinds([".txt"]).multiple();
+        let _ = system::pick_files(picker, add);
+    };
+    drop_zone(col![
+        text("Drop your notes here"),
+        button("Choose files").on_click(choose),
+    ])
+    .accept_extensions(["txt"])
+    .on_files(move |files, _| add(files))
+}
 ```
 
-The files are those that [`pick_files`](system.md) gives too: a name, a MIME type, a size
-and `read()`. On a desktop `file.path()` says where the file is.
+`on_files` runs once for each drop, with all the files that were accepted and the place
+they were dropped at. They are the `PickedFile`s that [`pick_files`](system.md) gives too:
+`name()`, `mime()`, `size()` and `read()`. On a desktop `path()` says where the file is.
+Reading a large file takes a while: there, do it on a thread of its own. The button is for
+people who do not drag, and for phones.
 
 `drop_zone` is outlined while files it would take are over it; `on_drag_over` and
 `drop_highlight` work on it too. On a desktop `App::on_file_drop` still runs once per
 file, wherever it was dropped, and a file nothing takes also reaches the root widget as
-`Event::FileDropped`. Give the same action a button for people who do not drag.
+`Event::FileDropped`. Neither happens in a browser, where files have no path.
 
 | Platform | Files dropped | Which view |
 | --- | --- | --- |
@@ -265,12 +280,12 @@ that scrolls out of view does not end the drag.
 
 ## To and from other applications
 
-Investigated for 0.5 with winit 0.30 and `windows-sys`. Only files coming in work, as
+Investigated for the desktop with winit 0.30 and `windows-sys`. Only files coming in work, as
 above. Nothing else is shipped.
 
 | Direction | What | State |
 | --- | --- | --- |
-| In | Files | Windows, macOS, X11. Not Wayland or web |
+| In | Files | Windows, macOS, X11 and browsers. Not Wayland |
 | In | Text, HTML, images, links | Nowhere. winit ignores them; on Windows the cursor shows that they are refused |
 | Out | Anything, files or text | Nowhere. winit has no way to start a system drag |
 

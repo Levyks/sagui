@@ -628,6 +628,48 @@ mod system_services {
 }
 
 /// docs/system.md, files and folders
+mod dropped_files {
+    use sagui::headless::{TestApp, TestHarness};
+    use sagui::prelude::*;
+
+    fn import(notes: RwSignal<Vec<String>>) -> impl View {
+        // Dropped or chosen, the files are of one type.
+        let add = move |files: Vec<system::PickedFile>| {
+            for file in files {
+                if let Ok(bytes) = file.read() {
+                    notes.update(|n| n.push(String::from_utf8_lossy(&bytes).into_owned()));
+                }
+            }
+        };
+        let choose = move || {
+            let picker = system::FilePicker::new().kinds([".txt"]).multiple();
+            let _ = system::pick_files(picker, add);
+        };
+        drop_zone(col![
+            text("Drop your notes here"),
+            button("Choose files").on_click(choose),
+        ])
+        .accept_extensions(["txt"])
+        .on_files(move |files, _| add(files))
+    }
+
+    #[test]
+    fn notes_are_dropped_or_chosen() {
+        let notes = signal(Vec::new());
+        let note = |text: &str| system::PickedFile::from_bytes("a.txt", "", text);
+        let mut ui: TestHarness = TestApp::builder()
+            .size(300, 200)
+            .mount(move || import(notes));
+        let at = ui.by_text("Drop your notes here").center();
+        let picture = system::PickedFile::from_bytes("b.png", "", *b"x");
+        ui.drop_files(at, [note("dropped"), picture]);
+        ui.system().pick(vec![note("chosen")]);
+        ui.button("Choose files").click();
+        ui.run_tasks();
+        assert_eq!(notes.get(), ["dropped", "chosen"]);
+    }
+}
+
 mod system_folders {
     use sagui::headless::TestHarness;
     use sagui::prelude::*;
@@ -1902,6 +1944,10 @@ fn the_snippets_are_the_ones_compiled() {
         ("docs/custom-widgets.md", &[]),
         ("docs/async-work.md", &[]),
         ("docs/navigation.md", &[]),
+        (
+            "docs/drag-and-drop.md",
+            &["## Files from other applications"],
+        ),
         (
             "docs/navigation-and-feedback.md",
             &[
