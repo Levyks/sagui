@@ -1,5 +1,8 @@
 //! Core reactive, layout, input, and retained rendering primitives for `sagui`.
 //!
+//! The guides are in the package `sagui`, in `docs`. AI agents start with
+//! [`docs/ai-agents.md`](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/ai-agents.md).
+//!
 //! This crate intentionally has zero OS, windowing, or GPU dependencies so it
 //! compiles quickly, targets WebAssembly cleanly, and runs headless tests in parallel.
 

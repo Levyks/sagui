@@ -1,4 +1,7 @@
 //! Built-in desktop controls and layout panels for `sagui`.
+//!
+//! The guides are in the package `sagui`, in `docs`. AI agents start with
+//! [`docs/ai-agents.md`](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/ai-agents.md).
 
 #[macro_use]
 mod text_role;

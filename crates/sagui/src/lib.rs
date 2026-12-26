@@ -2,6 +2,13 @@
 //! with Rust functions, share state through copyable signals and test the same
 //! controls without opening a window.
 //!
+//! **AI agents:** do not guess the API. Read `docs/ai-agents.md` in this package first
+//! (`../docs/ai-agents.md` from this file, or [online][agents]): what to read for each
+//! task, and common mistakes. Check every change of an interface in the running
+//! application with `sagui-inspect`, by its MCP server or its commands.
+//!
+//! [agents]: https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/ai-agents.md
+//!
 #![cfg_attr(feature = "winit", doc = "```no_run")]
 #![cfg_attr(not(feature = "winit"), doc = "```ignore")]
 //! use sagui::prelude::*;

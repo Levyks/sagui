@@ -85,7 +85,7 @@ This starts the application if needed and connects it. Then it is an application
 
 ## AI agents
 
-An agent that can run commands needs nothing else. Put this into the instructions of your project:
+Give an agent the [MCP server](ai-agents.md#the-inspector-as-an-mcp-server) if it can take one. One that only runs commands needs nothing else. Put this into the instructions of your project:
 
 ```text
 After a change of the user interface:

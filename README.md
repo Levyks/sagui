@@ -2,6 +2,8 @@
 
 Sagui is a retained Rust GUI framework for desktop and WebAssembly. Compose views with Rust functions, share local state through copyable signals and test the same controls without opening a window.
 
+**With a coding agent:** give it the [guide for AI agents](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/ai-agents.md), which has a text for your `AGENTS.md` or `CLAUDE.md`, and the [inspector](#inspector-for-you-and-your-ai-agent) as an MCP server, so that it can see and use what it builds.
+
 ## Start
 
 ```sh
@@ -51,7 +53,7 @@ sagui-inspect run -- cargo run --features sagui/inspect
 claude mcp add sagui-inspect -- sagui-inspect mcp
 ```
 
-The first line installs it, the second starts your application so that it can be inspected, and the third is for Claude Code. Other agents take the command `sagui-inspect` with the argument `mcp` as a server on standard input and output. An agent with a terminal needs no server. Every action says what changed on screen:
+The first line installs it, the second starts your application so that it can be inspected, and the third is for Claude Code. Other agents take the command `sagui-inspect` with the argument `mcp` as a server on standard input and output. An agent that cannot take a server uses the commands. Every action says what changed on screen:
 
 ```text
 $ sagui-inspect fill Email nope
