@@ -519,8 +519,15 @@ impl UiTree {
     }
 
     /// Moves the hover to `hit`, telling every node that lost it.
+    #[inline(never)]
     pub(super) fn set_hovered(&mut self, hit: Option<NodeId>) {
-        if hit == self.hovered {
+        // One that took the place of a removed view inside it is not marked yet.
+        let marked = |id| {
+            self.nodes
+                .get(id)
+                .is_some_and(|n| n.flags.contains(NodeFlags::HOVERED))
+        };
+        if hit == self.hovered && hit.is_none_or(marked) {
             return;
         }
         let old_path = self
@@ -528,17 +535,17 @@ impl UiTree {
             .map(|id| self.ancestor_path(id))
             .unwrap_or_default();
         let new_path = hit.map(|id| self.ancestor_path(id)).unwrap_or_default();
-        if let Some(old) = self.hovered {
-            if let Some(node) = self.nodes.get_mut(old) {
-                node.flags.remove(NodeFlags::HOVERED);
+        // Not every node of the path is marked: it would redraw the page for each
+        // widget the pointer crosses.
+        for &id in old_path.iter().chain(&new_path) {
+            if let Some(node) = self.nodes.get_mut(id) {
+                let over = hit == Some(id)
+                    || node.flags.contains(NodeFlags::FOCUSABLE) && new_path.contains(&id);
+                if node.flags.contains(NodeFlags::HOVERED) != over {
+                    node.flags.set(NodeFlags::HOVERED, over);
+                    self.mark_node_paint_dirty(id);
+                }
             }
-            self.mark_node_paint_dirty(old);
-        }
-        if let Some(new) = hit {
-            if let Some(node) = self.nodes.get_mut(new) {
-                node.flags.insert(NodeFlags::HOVERED);
-            }
-            self.mark_node_paint_dirty(new);
         }
         self.hovered = hit;
         for id in old_path {

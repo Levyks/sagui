@@ -221,7 +221,8 @@ pub struct ContainerTokens {
 pub struct RowTokens {
     /// Row height.
     pub height: f32,
-    /// Corner radius of the selection and hover fill.
+    /// Corner radius of the selection and hover fill in lists, trees and sidebars.
+    /// The rows of a table are square.
     pub radius: f32,
     /// Space left and right of the content.
     pub padding_x: f32,

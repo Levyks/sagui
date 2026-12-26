@@ -8,7 +8,7 @@ use sagui_core::animation::Lerp;
 use sagui_core::color::Color;
 use sagui_core::geometry::{Point, Rect, RoundedRect, Size};
 use sagui_core::render::PaintCx;
-use sagui_core::style::{FontFamily, FontSpec, TextStyle, Theme};
+use sagui_core::style::{Colors, FontFamily, FontSpec, TextStyle, Theme};
 use sagui_core::tree::{NodeFlags, TreeLayoutCx};
 
 pub(crate) fn rounded(rect: Rect, radius: f32) -> RoundedRect {
@@ -198,16 +198,26 @@ pub(crate) fn paint_check(
 /// Selection or hover behind a list, table or tree row. `focused` is whether the
 /// widget holding the row has the focus.
 pub(crate) fn row(cx: &mut PaintCx<'_>, rect: Rect, focused: bool, selected: bool, hovered: bool) {
-    let theme = cx.theme();
-    let (c, row) = (theme.colors, theme.row);
-    let fill = match () {
-        () if selected && focused => c.selection,
-        () if selected => c.selection_inactive,
-        () if hovered => c.hover,
-        () => return,
-    };
-    cx.fill_rounded_rect(rounded(rect, row.radius), fill);
-    if selected && row.accent_bar > 0.0 {
+    if let Some(fill) = row_color(&cx.theme().colors, focused, selected, hovered) {
+        cx.fill_rounded_rect(rounded(rect, cx.theme().row.radius), fill);
+    }
+    if selected {
+        accent_bar(cx, rect, focused);
+    }
+}
+
+pub(crate) fn row_color(c: &Colors, focused: bool, selected: bool, hovered: bool) -> Option<Color> {
+    match () {
+        () if selected && focused => Some(c.selection),
+        () if selected => Some(c.selection_inactive),
+        () => hovered.then_some(c.hover),
+    }
+}
+
+/// The mark at the start of a selected row, in themes that have one.
+pub(crate) fn accent_bar(cx: &mut PaintCx<'_>, rect: Rect, focused: bool) {
+    let (c, row) = (cx.theme().colors, cx.theme().row);
+    if row.accent_bar > 0.0 {
         let inset = rect.height() * 0.25;
         let bar = Rect::new(
             rect.x0,

@@ -236,3 +236,35 @@ fn a_press_on_empty_space_of_a_popup_keeps_it_open() {
     ui.click_at(Point::new(150., text.y0 + 50.));
     assert!(ui.has_open_popups());
 }
+
+/// Whether anything on screen is filled with the theme's hover colour.
+fn lit(ui: &TestApp) -> bool {
+    let hover = Theme::default().colors.hover;
+    ui.commands().iter().any(|c| {
+        matches!(c, sagui::core::render::RenderCommand::FillRoundedRect { brush, .. } if *brush == hover.into())
+    })
+}
+
+#[test]
+fn a_clickable_card_stays_lit_over_what_is_in_it() {
+    let shown = signal(true);
+    let place = NodeRef::new();
+    let inside = place.clone();
+    let chart = move || text("chart").size(200, 40).bind_ref(inside.clone());
+    let card = metric_card("Servers", "3")
+        .chart(when(shown, chart))
+        .on_click(|| {});
+    let mut ui = app(move || col![card, spacer()].stretch().size(300, 280));
+    let chart = ui.bounds_of(place.id().unwrap()).center();
+    assert!(!lit(&ui));
+    ui.move_to(chart);
+    ui.pump_frame();
+    assert!(lit(&ui), "over the chart");
+    // What is under the pointer goes away: the card is still there.
+    shown.set(false);
+    ui.pump_frame();
+    assert!(lit(&ui), "the chart is gone");
+    ui.move_to(Point::new(150., 270.));
+    ui.pump_frame();
+    assert!(!lit(&ui), "beside the card");
+}

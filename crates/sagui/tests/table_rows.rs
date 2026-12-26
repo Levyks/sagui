@@ -296,7 +296,9 @@ fn max_rows_outside_a_scroll_view_and_in_too_little_room() {
 fn tints(ui: &TestApp) -> usize {
     ui.commands()
         .iter()
-        .filter(|c| matches!(c, RenderCommand::FillRoundedRect { brush: Brush::Solid(c), .. } if c.a == 34))
+        .filter(
+            |c| matches!(c, RenderCommand::FillRect { brush: Brush::Solid(c), .. } if c.a == 34),
+        )
         .count()
 }
 
@@ -413,4 +415,78 @@ fn a_wheel_over_a_list_or_code_box_with_nothing_to_scroll_moves_the_page() {
     wheel_passes_on_at_the_end(|| list(people(30), |p| p.0), "long list");
     wheel_moves_page(|| code_box("one line"), "short code box");
     wheel_passes_on_at_the_end(|| code_box("line\n".repeat(40)), "long code box");
+}
+
+/// The square and round fills in the theme's hover colour.
+fn hover_fills(ui: &TestApp) -> (Vec<Rect>, usize) {
+    let hover: Brush = Theme::default().colors.hover.into();
+    let square = ui.commands().iter().filter_map(|c| match c {
+        RenderCommand::FillRect { rect, brush } if *brush == hover => Some(*rect),
+        _ => None,
+    });
+    let round = ui
+        .commands()
+        .iter()
+        .filter(|c| matches!(c, RenderCommand::FillRoundedRect { brush, .. } if *brush == hover));
+    (square.collect(), round.count())
+}
+
+#[test]
+fn the_highlight_fills_a_row_and_is_round_only_in_a_corner() {
+    let round = (0.0, 0.0, 8.0, 8.0);
+    let mut ui = TestApp::builder().size(400, 300).mount(move || {
+        let rows = table(people(3), |p| p.0)
+            .columns([name().flex(1.0)])
+            .max_rows(3)
+            .frameless()
+            .edge_padding(10.0)
+            .corner_radii(round);
+        col![rows].stretch()
+    });
+    let whole = table_bounds(&mut ui);
+    let middle = row(&mut ui, "Person 1");
+    // Over the padding at the edge too.
+    for x in [whole.x0 + 2., middle.center().x, whole.x1 - 2.] {
+        ui.move_to(Point::new(x, middle.center().y));
+        ui.pump_frame();
+        let fill = Rect::new(whole.x0, middle.y0, whole.x1, middle.y1);
+        assert_eq!(hover_fills(&ui), (vec![fill], 0));
+    }
+    let last = row(&mut ui, "Person 2");
+    ui.move_to(last.center());
+    ui.pump_frame();
+    assert_eq!(hover_fills(&ui), (vec![], 1));
+}
+
+#[test]
+fn only_a_header_that_does_something_lights_up_and_dividers_do_not_interrupt_it() {
+    let mut ui = TestApp::builder().size(400, 300).mount(|| {
+        table(people(3), |p| p.0).columns([
+            name().width(150.0),
+            number().width(100.0),
+            Column::view("View", |_: Row<(u32, String)>| text("x")).width(100.0),
+        ])
+    });
+    let whole = table_bounds(&mut ui);
+    let header = |ui: &mut TestApp, name| ui.by_role(Role::ColumnHeader).name(name).bounds();
+    let (first, view) = (header(&mut ui, "Name"), header(&mut ui, "View"));
+    let y = first.center().y;
+    let mut lit = |x: f64| {
+        ui.move_to(Point::new(x, y));
+        ui.pump_frame();
+        let (square, round) = hover_fills(&ui);
+        square.len() + round
+    };
+    // Every step from the first column through the second, over their divider.
+    for step in 0..60 {
+        let x = first.center().x + f64::from(step) * 2.;
+        assert_eq!(lit(x), 1, "at {x}");
+    }
+    assert_eq!(lit(view.center().x), 0, "nothing to sort by");
+    let columns =
+        || table(people(3), |p| p.0).columns([name().width(150.0), number().width(100.0)]);
+    let on = Point::new(first.x1 - whole.x0, y - whole.y0);
+    assert_eq!(cursor_over(columns(), on), CursorType::ResizeEW);
+    let beside = Point::new(first.center().x - whole.x0, y - whole.y0);
+    assert_eq!(cursor_over(columns(), beside), CursorType::Default);
 }

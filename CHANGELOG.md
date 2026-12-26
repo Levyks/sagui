@@ -21,6 +21,8 @@ A new look, new data controls, Android and an inspector, with breaking changes. 
 - `winit` without any renderer feature is a compile error which names them.
 - `TrayIconConfig` has a new field, `tooltip_source`, for a tooltip that follows a signal or the language.
 
+- The highlight of a table row or header is square and fills it, and a header lights up only if a click on it sorts or selects. A focusable widget stays `HOVERED` while the pointer is over a view inside it, so a clickable card no longer goes dark over its chart.
+
 **New controls**
 
 - `select`: search that ignores case and accents, several choices as chips, groups, disabled items, items made from typed text, your own rows, and remote sources with paging, loading, errors and retry. `select_of` takes any type that implements `Choice`.

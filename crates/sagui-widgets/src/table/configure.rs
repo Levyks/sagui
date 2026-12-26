@@ -171,7 +171,7 @@ impl Plugin for Configure {
                 pos,
                 button: MouseButton::Right,
                 ..
-            } if table.core.header.contains(pos) => {
+            } if table.core.to_edges(table.core.header).contains(pos) => {
                 cx.open_popup(pos, crate::popup_menu(self.menu(table)));
                 Some(Propagation::Stop)
             }

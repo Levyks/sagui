@@ -60,6 +60,9 @@ bitflags! {
     pub struct NodeFlags: u8 {
         const NEEDS_LAYOUT = 1 << 0;
         const NEEDS_PAINT  = 1 << 1;
+        /// The pointer is over the widget. A focusable widget stays hovered while the
+        /// pointer is over a view inside it, as a card does over its chart; any
+        /// other only while nothing inside it is under the pointer.
         const HOVERED      = 1 << 2;
         const PRESSED      = 1 << 3;
         const FOCUSABLE     = 1 << 4;
@@ -1812,7 +1815,8 @@ impl UiTree {
             self.give_up_pan();
         }
         if self.hovered == Some(id) {
-            self.hovered = None;
+            // The widgets around it are still under the pointer.
+            self.hovered = self.nodes.get(id).and_then(|node| node.parent);
             self.dispatch_direct(id, &Event::PointerLeave);
         }
         let Some(node) = self.nodes.remove(id) else {
@@ -2509,13 +2513,12 @@ impl UiTree {
         {
             self.give_up_pan();
         }
-        if let Some(id) = self.hovered.filter(|&id| !self.can_interact(id)) {
-            self.hovered = None;
-            if let Some(node) = self.nodes.get_mut(id) {
-                node.flags.remove(NodeFlags::HOVERED);
-            }
-            self.mark_node_paint_dirty(id);
-            self.dispatch_direct(id, &Event::PointerLeave);
+        let mut hovered = self.hovered;
+        while let Some(id) = hovered.filter(|&id| !self.can_interact(id)) {
+            hovered = self.nodes.get(id).and_then(|node| node.parent);
+        }
+        if hovered != self.hovered {
+            self.set_hovered(hovered);
         }
         if let Some(id) = self.focused.filter(|&id| !self.can_interact(id)) {
             let covered = self

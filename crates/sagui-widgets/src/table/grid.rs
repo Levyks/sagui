@@ -13,7 +13,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::{
     color::Color,
     event::{Event, Propagation},
-    geometry::{BoxConstraints, Point, Rect, Size},
+    geometry::{BoxConstraints, Point, Rect, RoundedRect, RoundedRectRadii, Size},
     id::{NodeId, SignalId},
     localization::{Localization, Message},
     reactive::{self, RwSignal},
@@ -46,7 +46,6 @@ pub(crate) enum Hover {
     None,
     Line(usize),
     Header(usize),
-    Divider(usize),
 }
 
 /// Sizes taken from the theme at the last layout.
@@ -62,6 +61,8 @@ pub(crate) struct Look {
     pub text: f64,
     /// Between the frame and the rows.
     pub inset: f64,
+    /// The corners of the frame, inside its line.
+    pub corner: f64,
     pub check: f64,
     pub icon: f64,
     pub font: f64,
@@ -90,6 +91,7 @@ impl Look {
             pad: padding.unwrap_or(f64::from(theme.row.padding_x)),
             text: f64::from(theme.typography.body.line_height),
             inset: f64::from(theme.floating.padding),
+            corner: (f64::from(theme.container.radius) - 1.).max(0.),
             check: f64::from(theme.check.size),
             icon: f64::from(theme.metrics.icon_size),
             font: f64::from(theme.typography.body.size),
@@ -263,6 +265,8 @@ pub(crate) struct Core {
     /// way widens it.
     pub resizing: Option<(usize, f64, f64, f64)>,
     pub pressed_header: Option<usize>,
+    /// The pointer is on a divider, or drags one.
+    pub on_divider: bool,
 
     pub bounds: Rect,
     pub header: Rect,
@@ -280,6 +284,10 @@ pub(crate) struct Core {
     pub border: f64,
     pub header_style: Option<TextStyle>,
     pub cell_padding: Option<f64>,
+    /// `.edge_padding()`, over the frame's.
+    pub edge_padding: Option<f64>,
+    /// `.corner_radii()`, over the frame's.
+    pub corners: Option<RoundedRectRadii>,
     pub tone: Option<super::tone::Paint>,
 }
 
@@ -356,13 +364,82 @@ impl Core {
         self.lines.total()
     }
 
-    /// The right edge of a row's fill: before the thumb while the rows scroll.
-    pub fn rows_end(&self, theme: &sagui_core::style::Theme) -> f64 {
-        if self.height_of_content() > self.body.height() {
-            self.body.x1 - crate::chrome::scrollbar_gutter(theme)
+    /// Inside the frame: what the fills of rows and headers reach.
+    pub fn edge(&self) -> Rect {
+        self.bounds.inset(-self.border)
+    }
+
+    /// `rect` with the padding left and right of the columns, where it reaches it.
+    #[inline(never)]
+    pub fn to_edges(&self, rect: Rect) -> Rect {
+        let edge = self.edge();
+        let x0 = if rect.x0 <= self.body.x0 {
+            edge.x0
         } else {
-            self.body.x1
+            rect.x0
+        };
+        let x1 = if rect.x1 >= self.body.x1 {
+            edge.x1
+        } else {
+            rect.x1
+        };
+        Rect::new(x0, rect.y0, x1, rect.y1)
+    }
+
+    /// Which corners of the table `rect` lies in, from the top left clockwise, and
+    /// their radius.
+    fn round_corners(&self, rect: Rect) -> ([bool; 4], f64) {
+        let edge = self.edge();
+        let radii = self.corners.unwrap_or_else(|| {
+            RoundedRectRadii::from_single_radius(if self.border > 0. {
+                self.look.corner
+            } else {
+                0.
+            })
+        });
+        let (left, right) = (rect.x0 < edge.x0 + 0.5, rect.x1 > edge.x1 - 0.5);
+        let (top, bottom) = (rect.y0 < edge.y0 + 0.5, rect.y1 > edge.y1 - 0.5);
+        let corners = [
+            (left && top, radii.top_left),
+            (right && top, radii.top_right),
+            (right && bottom, radii.bottom_right),
+            (left && bottom, radii.bottom_left),
+        ]
+        .map(|(there, radius)| if there { radius } else { 0. });
+        let radius = corners.into_iter().fold(0., f64::max);
+        (corners.map(|corner| corner > 0.), radius)
+    }
+
+    /// Fills all of a row or header, square but in the corners of the table.
+    #[inline(never)]
+    pub fn fill(&self, cx: &mut PaintCx<'_>, rect: Rect, color: Color) {
+        let rect = rect.intersect(self.edge());
+        let ([tl, tr, br, bl], radius) = self.round_corners(rect);
+        if radius <= 0. {
+            cx.fill_rect(rect, color);
+            return;
         }
+        // Renderers know one radius for all corners: the square ones are cut off.
+        let past = |round: bool| if round { 0. } else { radius };
+        let whole = Rect::new(
+            rect.x0 - past(tl || bl),
+            rect.y0 - past(tl || tr),
+            rect.x1 + past(tr || br),
+            rect.y1 + past(bl || br),
+        );
+        cx.with_clip(rect, |cx| {
+            cx.fill_rounded_rect(RoundedRect::from_rect(whole, radius), color);
+        });
+    }
+
+    /// The keyboard's ring inside a row, cell or header.
+    #[inline(never)]
+    pub fn ring(&self, cx: &mut PaintCx<'_>, rect: Rect) {
+        let theme = cx.theme();
+        let (color, width) = (theme.colors.focus_ring, f64::from(theme.button.focus_width));
+        let (_, radius) = self.round_corners(rect);
+        let shape = RoundedRect::from_rect(rect.inset(-width * 0.5), radius);
+        cx.stroke_rounded_rect(shape, color, width);
     }
 
     /// The body with the horizontal scrollbar's strip, which is its track.
@@ -446,16 +523,17 @@ impl Core {
                 Hover::None => {}
                 Hover::Line(line) => {
                     let (y, height) = (self.line_top(line), self.lines.height(line));
-                    cx.request_paint_in(Rect::new(self.body.x0, y, self.body.x1, y + height));
+                    let edge = self.edge();
+                    cx.request_paint_in(Rect::new(edge.x0, y, edge.x1, y + height));
                 }
-                Hover::Header(_) | Hover::Divider(_) => cx.request_paint_in(self.header),
+                Hover::Header(_) => cx.request_paint_in(self.to_edges(self.header)),
             }
         }
         self.hover = hover;
     }
 
     pub fn line_at(&self, position: Point) -> Option<usize> {
-        if !self.body.contains(position) {
+        if !self.to_edges(self.body).contains(position) {
             return None;
         }
         let y = self.content_y(position);
@@ -463,8 +541,10 @@ impl Core {
     }
 
     pub fn column_at(&self, position: Point) -> Option<usize> {
+        // The padding at an edge belongs to the column beside it.
+        let x = position.x - self.body.x0;
         self.columns
-            .at(position.x - self.body.x0, self.scroll.x)
+            .at(x.min(self.body.width() - 0.01).max(0.), self.scroll.x)
             .map(|placed| placed.column)
     }
 
@@ -925,11 +1005,12 @@ impl Inner {
         let core = &mut self.core;
         let inner = bounds.inset(-core.border);
         // Without a frame the rows go to the edges of what is around.
-        let inset = if core.border > 0. {
-            core.look.inset.min(inner.width() / 2.)
-        } else {
-            0.
+        let inset = match core.edge_padding {
+            Some(padding) => padding,
+            None if core.border > 0. => core.look.inset,
+            None => 0.,
         };
+        let inset = inset.min(inner.width() / 2.);
         let top = (inner.y0 + core.look.header).min(inner.y1);
         // Totals of no rows are only an empty strip.
         let footer = if core.has_footer && core.rows > 0 {
@@ -1623,7 +1704,8 @@ impl Widget for TableWidget {
     }
 
     fn cursor(&self) -> Option<CursorType> {
-        self.plugins.iter().find_map(|p| p.cursor())
+        let asked = self.plugins.iter().find_map(|p| p.cursor());
+        asked.or(self.inner.core.on_divider.then_some(CursorType::ResizeEW))
     }
 
     fn debug_name(&self) -> &'static str {

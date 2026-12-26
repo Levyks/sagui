@@ -7,7 +7,7 @@ use super::header::text_x;
 use crate::CheckState;
 use sagui_core::{
     event::{Event, Modifiers, MouseButton, Propagation},
-    geometry::{Point, Rect},
+    geometry::{Point, Rect, RoundedRect},
     render::PaintCx,
     tree::{Cx, NodeFlags},
 };
@@ -22,19 +22,25 @@ pub(crate) fn paint(table: &Inner, cx: &mut PaintCx<'_>, bounds: Rect, state: No
         cx.fill_rounded_rect(frame, c.surface);
         cx.stroke_rounded_rect(frame, if focus { c.focus_ring } else { c.hairline }, 1.);
     } else if focus {
-        let frame = crate::chrome::rounded(bounds.inset(-0.5), theme.row.radius);
+        let radius = core.corners.map_or(f64::from(theme.row.radius), |r| {
+            r.bottom_left.max(r.top_left)
+        });
+        let frame = RoundedRect::from_rect(bounds.inset(-0.5), radius);
         cx.stroke_rounded_rect(frame, c.focus_ring, 1.);
     }
-    cx.with_clip(core.body, |cx| {
+    let edge = core.edge();
+    cx.with_clip(core.to_edges(core.body), |cx| {
         for shown in &table.frame {
             match core.line(shown.line) {
                 Line::Row(row) if shown.token.is_some() => row_line(table, cx, shown, row, state),
                 Line::Row(_) | Line::More => placeholder(table, cx, shown),
                 Line::Group(group) => group_line(table, cx, shown, group, state),
             }
-            if core.row_lines {
+            // At the end of a frame its own line is there.
+            let framed = core.border > 0. || core.corners.is_some();
+            if core.row_lines && !(framed && shown.bottom > edge.y1 - 0.5) {
                 cx.fill_rect(
-                    Rect::new(core.body.x0, shown.bottom - 1., core.body.x1, shown.bottom),
+                    Rect::new(edge.x0, shown.bottom - 1., edge.x1, shown.bottom),
                     c.hairline,
                 );
             }
@@ -58,18 +64,19 @@ fn row_line(table: &Inner, cx: &mut PaintCx<'_>, shown: &Shown, row: usize, stat
     let (c, look) = (theme.colors, table.core.look);
     let core = &table.core;
     let focused = state.contains(NodeFlags::FOCUSED);
-    let area = Rect::new(
-        core.body.x0,
-        shown.y0 + 1.,
-        core.rows_end(theme),
-        shown.y1 - 1.,
-    );
+    let area = Rect::new(core.edge().x0, shown.y0, core.edge().x1, shown.y1)
+        .intersect(core.to_edges(core.body));
     let selected = table.model.selected(row);
     let enabled = table.model.enabled(row);
     let hovered = enabled && core.hover == Hover::Line(shown.line);
-    crate::chrome::row(cx, area, focused, selected, hovered);
-    if let Some(tone) = &core.tone {
-        tone(cx, row, area);
+    if let Some(color) = crate::chrome::row_color(&c, focused, selected, hovered) {
+        core.fill(cx, area, color);
+    }
+    if selected {
+        crate::chrome::accent_bar(cx, area, focused);
+    }
+    if let Some(tint) = core.tone.as_ref().and_then(|tone| tone(&c, row)) {
+        core.fill(cx, area, tint);
     }
     for &column in &core.shown {
         let spec = &core.specs[column];
@@ -133,26 +140,26 @@ fn row_line(table: &Inner, cx: &mut PaintCx<'_>, shown: &Shown, row: usize, stat
         && core.cursor_is(shown.token)
         && (state.contains(NodeFlags::FOCUS_VISIBLE) || core.cell_navigation && focused)
     {
-        let width = f64::from(theme.button.focus_width);
         let ring = if core.cell_navigation {
             core.span(core.column).map(|(x0, x1)| {
                 let (z0, z1) = core.zone(core.column);
-                Rect::new(x0.max(z0), shown.y0, x1.min(z1), shown.y1)
+                core.to_edges(Rect::new(x0.max(z0), shown.y0, x1.min(z1), shown.y1))
             })
         } else {
             Some(area)
         };
         if let Some(ring) = ring {
-            cx.stroke_rounded_rect(
-                crate::chrome::rounded(ring.inset(-width * 0.5), theme.row.radius),
-                c.focus_ring,
-                width,
-            );
+            core.ring(cx, ring);
         }
     }
     if shown.bottom > shown.y1 {
         cx.fill_rect(
-            Rect::new(core.body.x0, shown.bottom - 1., core.body.x1, shown.bottom),
+            Rect::new(
+                core.edge().x0,
+                shown.bottom - 1.,
+                core.edge().x1,
+                shown.bottom,
+            ),
             c.hairline,
         );
     }
@@ -195,30 +202,19 @@ fn group_line(table: &Inner, cx: &mut PaintCx<'_>, shown: &Shown, group: usize, 
     let theme = cx.theme();
     let (c, core) = (theme.colors, &table.core);
     let look = core.look;
-    let area = Rect::new(
-        core.body.x0,
-        shown.y0 + 1.,
-        core.rows_end(theme),
-        shown.y1 - 1.,
-    );
+    let area = Rect::new(core.edge().x0, shown.y0, core.edge().x1, shown.y1)
+        .intersect(core.to_edges(core.body));
     let name = &core.groups[group].1;
     let current = matches!(&core.cursor, Some(At::Group(g)) if g == name);
     let focused = state.contains(NodeFlags::FOCUSED);
-    cx.fill_rounded_rect(
-        crate::chrome::rounded(area, theme.row.radius),
-        if core.hover == Hover::Line(shown.line) {
-            c.hover
-        } else {
-            c.window
-        },
-    );
+    let fill = if core.hover == Hover::Line(shown.line) {
+        c.hover
+    } else {
+        c.window
+    };
+    core.fill(cx, area, fill);
     if current && focused {
-        let width = f64::from(theme.button.focus_width);
-        cx.stroke_rounded_rect(
-            crate::chrome::rounded(area.inset(-width * 0.5), theme.row.radius),
-            c.focus_ring,
-            width,
-        );
+        core.ring(cx, area);
     }
     let middle = (shown.y0 + shown.y1) * 0.5;
     let x = core.body.x0 + look.pad;

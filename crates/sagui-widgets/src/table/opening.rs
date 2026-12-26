@@ -50,7 +50,7 @@ impl Plugin for ClickOpen {
             button: MouseButton::Left,
             ..
         } = *event
-            && table.core.body.contains(pos)
+            && table.core.to_edges(table.core.body).contains(pos)
             && cx.pressed_control_inside()
         {
             self.forget();

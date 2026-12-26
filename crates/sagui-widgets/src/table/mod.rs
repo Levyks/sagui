@@ -39,7 +39,7 @@ use crate::{BadgeTone, CheckState, MenuItem};
 use column::{Data, Kind, Spec};
 use grid::{Core, Inner, Plugin, Slots, TableWidget, Words};
 use sagui_core::{
-    geometry::{Point, Rect},
+    geometry::{Point, Rect, RoundedRectRadii},
     id::NodeId,
     reactive::{Bind, Binding, IntoReactive, RwSignal, signal},
     style::TextStyle,
@@ -110,6 +110,8 @@ struct Plain<K: 'static> {
     frameless: bool,
     header_style: Option<TextStyle>,
     cell_padding: Option<f64>,
+    edge_padding: Option<f64>,
+    corners: Option<RoundedRectRadii>,
 }
 
 impl<K> Default for Plain<K> {
@@ -138,6 +140,8 @@ impl<K> Default for Plain<K> {
             frameless: false,
             header_style: None,
             cell_padding: None,
+            edge_padding: None,
+            corners: None,
         }
     }
 }
@@ -441,6 +445,40 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
         self
     }
 
+    /// The space between the left and right edge of the table and its columns, in
+    /// DIPs. The highlight of a row covers it. Default: none for a
+    /// [`frameless`](Self::frameless) table, else the padding of the theme's menus.
+    pub fn edge_padding(mut self, padding: impl Into<f64>) -> Self {
+        self.plain.edge_padding = Some(padding.into().max(0.0));
+        self
+    }
+
+    /// The round corners of what a [`frameless`](Self::frameless) table fills, given
+    /// as `(top left, top right, bottom right, bottom left)`. The highlight of a row
+    /// or header that lies in such a corner is as round.
+    ///
+    /// ```
+    /// use sagui_widgets::{Column, card, hseparator, label, table, vstack};
+    /// # use sagui_core::{geometry::Insets, reactive::signal, style::Theme};
+    /// let names = signal(vec!["Ada".to_owned()]);
+    /// let round = f64::from(Theme::default().container.radius) - 1.0;
+    /// // Up to the edges of the card, inside its line.
+    /// card(vstack((
+    ///     label("Names"),
+    ///     hseparator().line_margin(0.0),
+    ///     table(names, |name| name.clone())
+    ///         .columns([Column::text("Name", |name: &String| name)])
+    ///         .frameless()
+    ///         .edge_padding(8.0)
+    ///         .corner_radii((0.0, 0.0, round, round)),
+    /// )))
+    /// .padding(Insets::new(1.0, 1.0, 1.0, 1.0));
+    /// ```
+    pub fn corner_radii(mut self, radii: impl Into<RoundedRectRadii>) -> Self {
+        self.plain.corners = Some(radii.into());
+        self
+    }
+
     /// Tints single rows. `None` leaves a row as it is. The tint is see-through,
     /// so selection and hover stay visible under it. Signals the function reads
     /// are followed. Colour is not enough on its own: say the same in a cell.
@@ -630,6 +668,8 @@ struct Parts {
     frameless: bool,
     header_style: Option<TextStyle>,
     cell_padding: Option<f64>,
+    edge_padding: Option<f64>,
+    corners: Option<RoundedRectRadii>,
 }
 
 /// Number and date marks of the app's language, before anything reads a cell.
@@ -709,6 +749,7 @@ fn assemble(
         measured: None,
         resizing: None,
         pressed_header: None,
+        on_divider: false,
         bounds: Rect::ZERO,
         header: Rect::ZERO,
         body: Rect::ZERO,
@@ -720,6 +761,8 @@ fn assemble(
         border: if parts.frameless { 0. } else { 1. },
         header_style: parts.header_style,
         cell_padding: parts.cell_padding,
+        edge_padding: parts.edge_padding,
+        corners: parts.corners,
         tone: parts.tone,
     };
     if parts.follow_end {
@@ -841,6 +884,8 @@ fn finish<K: Clone + Eq + Hash + 'static>(
         frameless: plain.frameless,
         header_style: plain.header_style,
         cell_padding: plain.cell_padding,
+        edge_padding: plain.edge_padding,
+        corners: plain.corners,
     };
     let model = model::Items::new(engine.clone(), picks, made.cells, plain.on_activate);
     let any_view = plain.reorder_any_view;

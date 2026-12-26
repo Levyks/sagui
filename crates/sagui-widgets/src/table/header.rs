@@ -22,10 +22,25 @@ pub(crate) fn cell(core: &Core, column: usize) -> Option<Rect> {
 }
 
 pub(crate) fn column_at(core: &Core, p: Point) -> Option<usize> {
-    if !core.header.contains(p) {
+    if !core.to_edges(core.header).contains(p) {
         return None;
     }
     core.column_at(p)
+}
+
+/// Whether a click on the header of a column does anything. Only such a header
+/// answers to the pointer.
+#[inline(never)]
+fn clickable(table: &Inner, column: usize) -> bool {
+    let spec = &table.core.specs[column];
+    match spec.kind {
+        Kind::Check => table.model.multiple(),
+        Kind::Data => {
+            spec.sortable != Some(false)
+                && table.model.sortable(column, spec.sortable == Some(true))
+        }
+        Kind::Expander => false,
+    }
 }
 
 /// The column whose divider is at `p`, and `1` if dragging right widens it.
@@ -52,11 +67,10 @@ pub(crate) fn divider_at(core: &Core, p: Point) -> Option<(usize, f64)> {
 /// Cycles one column through ascending, descending and unsorted. With
 /// `additive` (Shift) the other sorted columns stay.
 pub(crate) fn sort(table: &mut Inner, column: usize, additive: bool) {
-    let core = &table.core;
-    let spec = &core.specs[column];
-    if spec.sortable == Some(false) || !table.model.sortable(column, spec.sortable == Some(true)) {
+    if !clickable(table, column) {
         return;
     }
+    let core = &table.core;
     let id = core.ids[column].clone();
     let mut sort = core.saved.sort.clone();
     let at = sort.iter().position(|s| s.column == id);
@@ -124,12 +138,11 @@ pub(crate) fn event(table: &mut Inner, cx: &mut Cx<'_>, event: &Event) -> Option
                 resize(core, column, width + (pos.x - origin) * sign);
                 return Some(Propagation::Stop);
             }
-            let hover = if let Some((column, _)) = divider_at(core, pos) {
-                Hover::Divider(column)
-            } else {
-                Hover::Header(column_at(core, pos)?)
-            };
-            core.set_hover(cx, hover);
+            // Over a divider too, which the pointer passes on its way from one
+            // column to the next: only its shape tells that it can be dragged.
+            core.on_divider = divider_at(core, pos).is_some();
+            let column = column_at(core, pos)?;
+            core.set_hover(cx, Hover::Header(column));
             Some(Propagation::Continue)
         }
         Event::PointerDown {
@@ -137,7 +150,7 @@ pub(crate) fn event(table: &mut Inner, cx: &mut Cx<'_>, event: &Event) -> Option
             button: MouseButton::Left,
             click_count,
             ..
-        } if table.core.header.contains(pos) => {
+        } if table.core.to_edges(table.core.header).contains(pos) => {
             let core = &mut table.core;
             core.header_cursor = None;
             if let Some((column, sign)) = divider_at(core, pos) {
@@ -264,23 +277,18 @@ pub(crate) fn paint(table: &Inner, cx: &mut PaintCx<'_>, state: NodeFlags) {
     let core = &table.core;
     let theme = cx.theme();
     let (c, look) = (theme.colors, core.look);
-    let radius = theme.row.radius;
-    cx.with_clip(core.header, |cx| {
+    cx.with_clip(core.to_edges(core.header), |cx| {
         for &column in &core.shown {
             let (Some(rect), Some((x0, x1))) = (cell(core, column), core.span(column)) else {
                 continue;
             };
+            let whole = core.to_edges(rect);
+            let pressed = core.pressed_header == Some(column);
+            if (pressed || core.hover == Hover::Header(column)) && clickable(table, column) {
+                core.fill(cx, whole, if pressed { c.pressed } else { c.hover });
+            }
             cx.with_clip(rect, |cx| {
                 let spec = &core.specs[column];
-                let hovered = core.hover == Hover::Header(column) && spec.sortable != Some(false);
-                if hovered || core.pressed_header == Some(column) {
-                    let fill = if core.pressed_header == Some(column) {
-                        c.pressed
-                    } else {
-                        c.hover
-                    };
-                    cx.fill_rounded_rect(crate::chrome::rounded(rect.inset(-1.), radius), fill);
-                }
                 if spec.kind == Kind::Check && table.model.multiple() {
                     crate::chrome::check_box(
                         cx,
@@ -292,21 +300,13 @@ pub(crate) fn paint(table: &Inner, cx: &mut PaintCx<'_>, state: NodeFlags) {
                 } else {
                     title(core, cx, column, table.headings.get(column), x0, x1);
                 }
-                if core.header_cursor == Some(column) && state.contains(NodeFlags::FOCUSED) {
-                    cx.stroke_rounded_rect(
-                        crate::chrome::rounded(rect.inset(-1.), radius),
-                        c.focus_ring,
-                        f64::from(theme.button.focus_width),
-                    );
-                }
             });
+            if core.header_cursor == Some(column) && state.contains(NodeFlags::FOCUSED) {
+                core.ring(cx, whole);
+            }
         }
-        // The divider under the pointer, or being dragged.
-        let divider = match (core.resizing, core.hover) {
-            (Some((column, ..)), _) | (None, Hover::Divider(column)) => Some(column),
-            _ => None,
-        };
-        if let Some(column) = divider
+        // The divider being dragged.
+        if let Some((column, ..)) = core.resizing
             && let (Some(placed), Some((x0, x1))) = (core.columns.find(column), core.span(column))
         {
             let edge = if placed.zone == super::layout::Zone::Right {
