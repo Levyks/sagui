@@ -375,7 +375,7 @@ impl NavigationViewWidget {
         Rect::new(area.x0, area.y0, area.x1 - 1.0, area.y1)
     }
 
-    fn max_offset(&self, bounds: Rect) -> f64 {
+    pub(super) fn max_offset(&self, bounds: Rect) -> f64 {
         (self.content_h - self.rows_area(bounds).height()).max(0.0)
     }
 

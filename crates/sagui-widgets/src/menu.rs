@@ -1014,6 +1014,13 @@ fn check_mark(cx: &mut PaintCx<'_>, rect: Rect, color: Color) {
 }
 
 impl Widget for PopupMenuWidget {
+    fn touch_info(&self, bounds: Rect) -> sagui_core::tree::TouchInfo {
+        sagui_core::tree::TouchInfo::default().at(
+            Point::new(0.0, self.scroll),
+            Point::new(0.0, self.content_height - bounds.height()),
+        )
+    }
+
     fn scrolls_when_short(&self) -> bool {
         true
     }

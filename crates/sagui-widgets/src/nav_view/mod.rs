@@ -741,6 +741,13 @@ impl Widget for NavigationViewWidget {
         self.open && !self.header_rect.contains(position) && !self.footer_rect.contains(position)
     }
 
+    fn touch_info(&self, bounds: Rect) -> sagui_core::tree::TouchInfo {
+        sagui_core::tree::TouchInfo::scrolls(self.scroll_track(bounds), false, false).at(
+            Point::new(0.0, self.offset),
+            Point::new(0.0, self.max_offset(bounds)),
+        )
+    }
+
     fn claims_touch_drag(&self, pos: Point, _dx: f64, _dy: f64, bounds: Rect) -> bool {
         !self.uses_bar()
             && self

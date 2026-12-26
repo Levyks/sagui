@@ -24,6 +24,11 @@ struct Shared {
     used: Rc<Cell<bool>>,
     /// Whether the finger that is down is the application's, `None` until it moved.
     claimed: Cell<Option<bool>>,
+    /// The ways in which a finger from where this one came down would be the
+    /// application's, see `UiTree::finger_directions`.
+    ways: Cell<u8>,
+    /// When and where it came down, in milliseconds and CSS pixels.
+    down: Cell<(f64, f64, f64)>,
     /// Whether a second finger came, so that the fingers zoom the page.
     pinching: Cell<bool>,
     /// Whose the current wheel gesture is (`true`, the application's) and when it
@@ -91,6 +96,34 @@ fn zoomed(window: &Window) -> bool {
         .ok()
         .and_then(|scale| scale.as_f64())
         .is_some_and(|scale| scale > 1.01)
+}
+
+/// A finger that has rested this long, in milliseconds, holds what it is on.
+const HOLD: f64 = 250.0;
+
+/// Where the first finger is, in CSS pixels.
+fn finger_at(event: &Event) -> Option<(f64, f64)> {
+    let touch = event.dyn_ref::<TouchEvent>()?.touches();
+    let first = js_sys::Reflect::get_u32(&touch, 0).ok()?;
+    let read = |name: &str| js_sys::Reflect::get(&first, &name.into()).ok()?.as_f64();
+    Some((read("clientX")?, read("clientY")?))
+}
+
+impl Shared {
+    /// Whose a finger is that has moved less than the application waits for. Safari asks
+    /// once, at the very first movement, and does not take a finger later on.
+    fn expects(&self, event: &Event) -> bool {
+        let (since, x0, y0) = self.down.get();
+        let Some((x, y)) = finger_at(event) else {
+            return true;
+        };
+        let (dx, dy) = (x - x0, y - y0);
+        if event.time_stamp() - since > HOLD || dx == 0.0 && dy == 0.0 {
+            return true;
+        }
+        let way = (dy.atan2(dx) / std::f64::consts::FRAC_PI_4).round() as i32;
+        self.ways.get() >> way.rem_euclid(8) & 1 == 1
+    }
 }
 
 /// How many fingers are down.
@@ -164,6 +197,9 @@ impl PageShare {
             if fingers(&event) < 2 {
                 held.claimed.set(None);
                 held.pinching.set(false);
+                if let Some((x, y)) = finger_at(&event) {
+                    held.down.set((event.time_stamp(), x, y));
+                }
             } else if held.claimed.get() != Some(true) {
                 // A gesture the application has begun stays with it.
                 held.pinching.set(true);
@@ -187,8 +223,8 @@ impl PageShare {
         });
         let (held, own) = (shared.clone(), canvas.clone());
         share.listen(target, "touchmove", move |event| {
-            // The first move decides, and may come before the application could.
-            if !held.pinching.get() && (held.claimed.get() != Some(false) || !page_scrolls(&own)) {
+            let taken = || held.claimed.get().unwrap_or_else(|| held.expects(&event));
+            if !held.pinching.get() && (taken() || !page_scrolls(&own)) {
                 event.prevent_default();
             }
         });
@@ -319,6 +355,11 @@ impl PageShare {
     /// Records whether the application took the press of a side button.
     pub(crate) fn side_button(&self, taken: bool) {
         self.shared.side.set(taken);
+    }
+
+    /// Records which ways the finger that came down would be the application's.
+    pub(crate) fn finger_down(&self, ways: u8) {
+        self.shared.ways.set(ways);
     }
 
     /// Records whose the moving finger is.

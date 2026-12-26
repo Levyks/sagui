@@ -536,8 +536,7 @@ impl Widget for VirtualPane {
     }
 
     fn touch_info(&self, _: Rect) -> sagui_core::tree::TouchInfo {
-        let (view, x, y) = self.rows.scroll_viewport();
-        let mut info = sagui_core::tree::TouchInfo::scrolls(view, x, y);
+        let mut info = self.rows.touch_info();
         info.places = self.places;
         info
     }

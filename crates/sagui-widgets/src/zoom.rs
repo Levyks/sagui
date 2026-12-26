@@ -140,6 +140,12 @@ impl Widget for Zoom {
         self.name = localization.message(Message::Zoom).to_string();
     }
 
+    fn touch_info(&self, bounds: Rect) -> sagui_core::tree::TouchInfo {
+        let room = |size: f64| size * (self.scale - 1.0);
+        let max = Point::new(room(bounds.width()), room(bounds.height()));
+        sagui_core::tree::TouchInfo::default().at(Point::ORIGIN - self.offset, max)
+    }
+
     fn child_clip(&self, bounds: Rect, _: usize) -> Option<ChildClip> {
         Some(ChildClip::rect(bounds))
     }

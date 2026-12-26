@@ -89,9 +89,40 @@ pub struct TouchInfo {
     /// Set by a list that tells its items apart by their place: it counts the changes
     /// after which a view inside may stand for another item.
     pub places: Option<RwSignal<u64>>,
+    /// Whether a finger that moves left, right, up or down from here would move
+    /// something now. A list at its start has no use for one that moves down. A browser
+    /// asks before it gives the finger to the page. Without it, what
+    /// [`scrolls`](Self::scrolls) counts, both ways.
+    pub pans: Option<[bool; 4]>,
 }
 
+/// Only a browser asks for [`TouchInfo::pans`]. Other release builds leave the answers
+/// out; a debug build has them, for tests.
+const SHARED: bool = cfg!(any(target_arch = "wasm32", debug_assertions));
+
 impl TouchInfo {
+    /// Sets [`pans`](Self::pans) for content that is at `offset` of `max`.
+    #[must_use]
+    #[inline(always)]
+    pub fn at(self, offset: Point, max: Point) -> Self {
+        self.pans([
+            offset.x < max.x - 0.5,
+            offset.x > 0.5,
+            offset.y < max.y - 0.5,
+            offset.y > 0.5,
+        ])
+    }
+
+    /// Sets [`pans`](Self::pans): left, right, up and down.
+    #[must_use]
+    #[inline(always)]
+    pub fn pans(mut self, pans: [bool; 4]) -> Self {
+        if SHARED {
+            self.pans = Some(pans);
+        }
+        self
+    }
+
     pub fn selection(ends: Option<[Option<Rect>; 2]>) -> Self {
         Self {
             selection: ends,
@@ -276,6 +307,52 @@ impl UiTree {
         self.theme.floating.sheets
             && self.theme.metrics.control_height >= 40.0
             && self.viewport.width < PHONE
+    }
+
+    /// Which ways a finger at `pos` would do something here: one bit for each of the
+    /// eight directions, from the right on over down. For a host that has to know before
+    /// the finger has moved far.
+    #[doc(hidden)]
+    pub fn finger_directions(&self, pos: Point) -> u8 {
+        const WAYS: [(f64, f64); 8] = [
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (0.0, 1.0),
+            (-1.0, 1.0),
+            (-1.0, 0.0),
+            (-1.0, -1.0),
+            (0.0, -1.0),
+            (1.0, -1.0),
+        ];
+        let Some(hit) = self.hit_test(pos) else {
+            return 0;
+        };
+        let mut pans = [false; 4];
+        for id in self.ancestor_path(hit) {
+            let node = &self.nodes[id];
+            let Some(widget) = &node.widget else {
+                continue;
+            };
+            let info = widget.touch_info(node.bounds);
+            let scrolls = info.scrolls.filter(|(area, ..)| area.contains(pos));
+            let own = match (info.pans, scrolls) {
+                (Some(own), _) if info.scrolls.is_none() || scrolls.is_some() => own,
+                (None, Some((_, x, y))) => [x, x, y, y],
+                _ => continue,
+            };
+            for (all, own) in pans.iter_mut().zip(own) {
+                *all |= own;
+            }
+        }
+        let [left, right, up, down] = pans;
+        (0..).zip(WAYS).fold(0, |ways, (i, (x, y))| {
+            let used = x < 0.0 && left
+                || x > 0.0 && right
+                || y < 0.0 && up
+                || y > 0.0 && down
+                || self.claims_touch_drag(pos, x * 10.0, y * 10.0);
+            ways | u8::from(used) << i
+        })
     }
 
     // --- What a touch screen adds ---

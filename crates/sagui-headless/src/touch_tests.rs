@@ -2,7 +2,7 @@
 
 use super::*;
 use TouchPhase::{Cancelled, Ended, Moved, Started};
-use sagui_core::reactive::RwSignal;
+use sagui_core::reactive::{RwSignal, signal};
 use sagui_widgets::{
     button, hsplitter, label, list, numeric_up_down, scroll_viewer, slider, vstack,
 };
@@ -351,4 +351,61 @@ fn splitter_bar_and_scrollbar_thumb_can_be_dragged() {
     app.touch(Started, 0, p(195.0, 150.0));
     app.touch(Moved, 0, p(195.0, 160.0));
     assert!((y_of(&app, "middle") - (dragged + 10.0)).abs() < 0.01);
+}
+
+/// What a browser is told when a finger comes down, before it has moved.
+#[cfg(debug_assertions)]
+#[test]
+fn a_host_learns_which_ways_a_finger_would_be_used() {
+    let [right, down, left, up] = [0u8, 2, 4, 6].map(|bit| 1 << bit);
+    let (mut app, _) = page();
+    let at = p(50.0, 150.0);
+    let ways = |app: &TestHarness| app.tree.finger_directions(at) & (right | down | left | up);
+    // At its start the content only moves up, with the finger.
+    assert_eq!(ways(&app), up);
+    app.wheel_at(at, 0.0, -1.0);
+    app.pump_frame();
+    assert_eq!(ways(&app), up | down);
+    app.wheel_at(at, 0.0, -5000.0);
+    app.pump_frame();
+    assert_eq!(ways(&app), down);
+
+    let value = signal(50.0);
+    let app = TestHarness::new(slider(value, 0.0, 100.0).width(200.0)).with_size(200.0, 40.0);
+    let y = 20.0;
+    let beside = app.tree.finger_directions(p(20.0, y));
+    assert_eq!(beside & (right | down | left | up), right | left);
+    assert_eq!(beside, !(down | up), "slanted ones slide too");
+    assert_eq!(
+        app.tree.finger_directions(p(100.0, y)),
+        0xff,
+        "on the thumb"
+    );
+}
+
+#[test]
+fn a_slider_keeps_a_slanted_finger_and_any_on_its_thumb() {
+    let drag = |from: Point, by: (f64, f64)| {
+        let value = signal(50.0);
+        let page = scroll_viewer(vstack((
+            slider(value, 0.0, 100.0).width(200.0),
+            label("more").frame_size(180.0, 1900.0),
+        )));
+        let mut app = TestHarness::new(page).with_size(200.0, 200.0);
+        app.touch(Started, 0, from);
+        for step in 1..=5 {
+            let part = f64::from(step) / 5.0;
+            app.touch(Moved, 0, p(from.x + by.0 * part, from.y + by.1 * part));
+        }
+        app.touch(Ended, 0, p(from.x + by.0, from.y + by.1));
+        value.get()
+    };
+    let y = 16.0;
+    assert_ne!(drag(p(40.0, y), (30.0, 40.0)), 50.0, "slanted");
+    assert_eq!(
+        drag(p(40.0, y), (5.0, 60.0)),
+        50.0,
+        "down, beside the thumb"
+    );
+    assert_ne!(drag(p(100.0, y), (25.0, 60.0)), 50.0, "on the thumb");
 }

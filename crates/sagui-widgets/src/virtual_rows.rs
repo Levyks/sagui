@@ -895,14 +895,18 @@ impl VirtualRows {
         self.scroll_to(next)
     }
 
-    /// For `Widget::touch_info`.
-    pub fn scroll_viewport(&self) -> (Rect, bool, bool) {
+    pub fn touch_info(&self) -> sagui_core::tree::TouchInfo {
         let more = self.content() > self.main(self.viewport.size().to_vec2().to_point()) + 0.5;
-        (
-            self.viewport,
-            self.horizontal && more,
-            !self.horizontal && more,
-        )
+        let sideways = self.horizontal;
+        let along = |v: f64| {
+            if sideways {
+                Point::new(v, 0.0)
+            } else {
+                Point::new(0.0, v)
+            }
+        };
+        sagui_core::tree::TouchInfo::scrolls(self.viewport, sideways && more, !sideways && more)
+            .at(along(self.scroll), along(self.max_scroll()))
     }
 
     pub fn on_scrollbar(&self, pos: Point) -> bool {

@@ -1184,6 +1184,7 @@ impl Widget for TreeWidget {
             false,
             self.content_height() > bounds.height() + 0.5,
         )
+        .at(Point::new(0., self.scroll), self.max_offset())
     }
 
     fn claims_touch_drag(&self, p: Point, _: f64, _: f64, b: Rect) -> bool {

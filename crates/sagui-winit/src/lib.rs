@@ -2264,6 +2264,10 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 #[cfg(target_arch = "wasm32")]
                 if let Some(page) = &self.page_share {
                     page.claimed(self.touch.claim());
+                    if touch.phase == winit::event::TouchPhase::Started {
+                        let pos = logical_point(touch.location, scale);
+                        page.finger_down(self.tree.finger_directions(pos));
+                    }
                 }
                 if (self.tree.needs_redraw() || self.touch.is_flinging())
                     && let Some(w) = &self.window

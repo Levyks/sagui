@@ -81,6 +81,16 @@ impl Track {
         Rect::from_center_size(self.point(t), Size::new(side, side))
     }
 
+    /// Whether a finger that came down at `pos` and moves this way drags a thumb. On a
+    /// thumb, always. Beside one, unless it clearly goes across, to scroll the page.
+    fn keeps_finger(self, pos: Point, dx: f64, dy: f64, thumbs: &[f64]) -> bool {
+        let (along, across) = if self.vertical { (dy, dx) } else { (dx, dy) };
+        along.abs() * 2.0 >= across.abs()
+            || thumbs
+                .iter()
+                .any(|&t| self.thumb_rect(t).inflate(6.0, 6.0).contains(pos))
+    }
+
     /// The bar with the part from `from` to `to` filled.
     fn paint(self, cx: &mut PaintCx<'_>, from: f64, to: f64, style: SliderStyle) {
         let width = style.track_height.max(0.0).min(self.thumb);
@@ -619,13 +629,9 @@ impl Widget for SliderWidget {
         self.layout.paint_text(cx, bounds, &self.text, disabled);
     }
 
-    /// Sideways drags move the thumb; vertical ones still scroll the page.
-    fn claims_touch_drag(&self, _pos: Point, dx: f64, dy: f64, _bounds: Rect) -> bool {
-        if self.vertical {
-            dy.abs() >= dx.abs()
-        } else {
-            dx.abs() >= dy.abs()
-        }
+    fn claims_touch_drag(&self, pos: Point, dx: f64, dy: f64, bounds: Rect) -> bool {
+        let t = fraction(self.cached_value, self.min, self.max);
+        self.layout.track_in(bounds).keeps_finger(pos, dx, dy, &[t])
     }
 
     fn event(
@@ -1036,8 +1042,12 @@ impl Widget for RangeWidget {
         self.layout.paint_text(cx, bounds, &self.text, disabled);
     }
 
-    fn claims_touch_drag(&self, _pos: Point, dx: f64, dy: f64, _bounds: Rect) -> bool {
-        dx.abs() >= dy.abs()
+    fn claims_touch_drag(&self, pos: Point, dx: f64, dy: f64, bounds: Rect) -> bool {
+        let (min, max) = self.handles.range.get();
+        let ends = self.handles.values.get().map(|v| fraction(v, min, max));
+        self.layout
+            .track_in(bounds)
+            .keeps_finger(pos, dx, dy, &ends)
     }
 
     fn event(

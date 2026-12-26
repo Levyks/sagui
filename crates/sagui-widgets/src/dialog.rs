@@ -356,6 +356,10 @@ impl Backdrop {
 }
 
 impl Widget for Backdrop {
+    fn touch_info(&self, _: Rect) -> sagui_core::tree::TouchInfo {
+        sagui_core::tree::TouchInfo::default().pans([false, false, false, self.is_sheet.get()])
+    }
+
     fn measure(
         &mut self,
         cx: &mut TreeLayoutCx<'_>,

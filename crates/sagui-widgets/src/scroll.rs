@@ -1305,7 +1305,7 @@ impl Widget for ScrollViewerWidget {
 
     fn touch_info(&self, bounds: Rect) -> sagui_core::tree::TouchInfo {
         let max = self.max_offset();
-        sagui_core::tree::TouchInfo::scrolls(bounds, max.x > 0.5, max.y > 0.5)
+        sagui_core::tree::TouchInfo::scrolls(bounds, max.x > 0.5, max.y > 0.5).at(self.offset, max)
     }
 
     fn claims_touch_drag(&self, pos: Point, _dx: f64, _dy: f64, bounds: Rect) -> bool {

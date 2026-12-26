@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.5.1
+
+- In a browser on an iPhone, a list or table at its start or end no longer keeps a finger that could scroll the page. Safari decides at the first movement, before sagui had. `TouchInfo::at` lets a widget of your own that scrolls say which way it can.
+- A slider is easier to drag with a finger: on the thumb it keeps every movement, and beside it also a slanted one.
+- The guide on [writing a widget](crates/sagui/docs/custom-widgets.md#dragging-with-a-finger) says how a widget that is dragged keeps the finger.
+
 ## 0.5.0
 
 A new look, new data controls, Android and an inspector, with breaking changes. Read [Migrating from 0.4](crates/sagui/docs/migrating-to-0.5.md) before upgrading.

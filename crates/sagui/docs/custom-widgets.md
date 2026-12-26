@@ -133,6 +133,16 @@ fn claims_touch_drag(&self, _: Point, dx: f64, dy: f64, _: Rect) -> bool {
 }
 ```
 
+A widget that scrolls by itself, with `Event::PointerPan`, also says which way it still
+can: Safari gives the finger to the page or to the application at its first movement.
+
+```rust,ignore
+fn touch_info(&self, bounds: Rect) -> TouchInfo {
+    TouchInfo::scrolls(bounds, false, self.max > 0.5)
+        .at(Point::new(0.0, self.offset), Point::new(0.0, self.max))
+}
+```
+
 Claim no more than you need, or people cannot scroll past the widget on a phone. A mouse
 never needs this, so try such a widget with touch.
 

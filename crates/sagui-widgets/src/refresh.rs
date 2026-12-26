@@ -104,6 +104,10 @@ impl Refresh {
 }
 
 impl Widget for Refresh {
+    fn touch_info(&self, _: Rect) -> sagui_core::tree::TouchInfo {
+        sagui_core::tree::TouchInfo::default().pans([false, false, false, !self.busy])
+    }
+
     fn localization_changed(&mut self, localization: &Localization) {
         self.name = localization.message(Message::Refresh).to_string();
     }

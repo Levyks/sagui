@@ -51,5 +51,33 @@ export async function fingers(tab, root) {
   expect((await demo('showcase/', 'equalizer', 200, 180, 90, 20)).kept, 'the curve of the equalizer does not follow a finger');
   expect((await demo('components/slider/', 'sliders', 100, 60, 0, -150)).by > 60, 'the page does not scroll from a slider');
   expect((await demo('components/button/', 'button', 100, 60, 0, -150)).by > 60, 'the page does not scroll from a demo');
+  // Safari asks whose the finger is at its first movement, however small, and does not
+  // change its mind. Chrome waits longer, so such a movement is made by hand. Tells
+  // whether the demo keeps the finger.
+  const first = (x, y, dx, dy) => tab.run(`(async () => {
+    const r = canvas.getBoundingClientRect(), wait = (ms) => new Promise((done) => setTimeout(done, ms));
+    const send = (kind, x, y) => {
+      const at = { identifier: 1, target: canvas, clientX: r.x + x, clientY: r.y + y };
+      const pointer = { pointerId: 7, pointerType: 'touch', isPrimary: true, bubbles: true, cancelable: true, clientX: at.clientX, clientY: at.clientY };
+      const touches = kind === 'end' ? [] : [new Touch(at)];
+      canvas.dispatchEvent(new PointerEvent({ start: 'pointerdown', move: 'pointermove', end: 'pointerup' }[kind], { ...pointer, buttons: kind === 'end' ? 0 : 1 }));
+      const event = new TouchEvent('touch' + kind, { touches, targetTouches: touches, changedTouches: [new Touch(at)], bubbles: true, cancelable: true });
+      canvas.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    // Only a real finger can be captured.
+    canvas.setPointerCapture = () => {};
+    send('start', ${x}, ${y});
+    const kept = send('move', ${x + dx}, ${y + dy});
+    send('end', ${x + dx}, ${y + dy});
+    await wait(700);
+    return kept;
+  })()`);
+  await demo('components/slider/', 'sliders', 60, 200, 0, 0);
+  expect(await first(100, 60, 2, 1), 'Safari would take a finger that slides from a slider');
+  expect(!(await first(230, 60, 0, 2)), 'Safari could not scroll the page from beside the thumb of a slider');
+  await demo('components/virtual/', 'virtual_items', 150, 5, 0, 0);
+  expect(!(await first(150, 150, 0, 2)), 'Safari could not scroll the page back from the start of a list');
+  expect(await first(150, 150, 0, -2), 'Safari would take a finger that scrolls a list');
   return [...problems, ...tab.problems];
 }

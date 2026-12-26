@@ -247,6 +247,16 @@ impl Swipe {
 }
 
 impl Widget for Swipe {
+    fn touch_info(&self, _: Rect) -> sagui_core::tree::TouchInfo {
+        let open = self.offset != 0.0;
+        sagui_core::tree::TouchInfo::default().pans([
+            open || self.room(-1.0) > 0.0,
+            open || self.room(1.0) > 0.0,
+            false,
+            false,
+        ])
+    }
+
     // Open, everything here is for the actions, or closes them.
     fn hit_test_overlay(&self, bounds: Rect, pos: sagui_core::geometry::Point) -> bool {
         self.offset != 0.0 && !self.held && bounds.contains(pos)
