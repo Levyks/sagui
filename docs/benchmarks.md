@@ -113,7 +113,8 @@ private bytes, in MiB.
 
 **Most of the memory of the others is the graphics card's driver.** It loads
 into every program that draws with OpenGL, Vulkan or Direct3D 12, and how much it
-takes depends on the card. iced, Slint and Floem can draw without it, so they are
+takes depends on the card: the [laptop below](#on-a-laptop-with-intel-graphics) gives
+other numbers and another order. iced, Slint and Floem can draw without it, so they are
 listed both ways. sagui's default on Windows is Direct2D, which uses the card
 too; GDI does not.
 
@@ -159,11 +160,66 @@ What to know when reading them:
   card are the same files as those with it, told to draw differently, so a build
   made for that alone would be smaller.
 - **Idle processor time** was 0% for all but three. GPUI used 0.7% of a core.
-  egui and Floem kept a whole core busy, which is a fault of this PC's graphics
-  driver and not theirs: the busy thread belongs to `amdvlk64.dll`, and Floem
-  used nothing when told to draw with Direct3D 12.
+  egui and Floem kept a whole core busy, which comes from this PC's graphics
+  driver and not from them: the busy thread belongs to `amdvlk64.dll`, and Floem
+  used nothing when told to draw with Direct3D 12. On the [laptop with Intel
+  graphics](#on-a-laptop-with-intel-graphics) neither does it.
 - **Start** is not compared. A window was on the screen after 21 to 32 ms in every
   program but GPUI (114 ms), but that does not say when something is drawn in it.
+
+## On a laptop with Intel graphics
+
+The same program files on a Core 7 250U with Intel Graphics (driver
+32.0.101.7084), 32 GB, plugged in, with the "Balanced" power plan of Windows 11.
+The processor load was 3% before and 0% after. Three rounds for the windows and
+the drawing, seven for the probe.
+
+Memory as above, Task Manager / private bytes in MiB:
+
+| Program | Draws with | List of 2,000 rows | Counter |
+| --- | --- | ---: | ---: |
+| **sagui**, GDI | GDI | 5.7 / 6.4 | 2.8 / 3.4 |
+| **sagui**, software | processor | 12.4 / 13.1 | 8.0 / 9.2 |
+| **sagui**, default | Direct2D | 27.6 / 43.0 | 24.5 / 39.7 |
+| **sagui**, wgpu | wgpu | 102.1 / 129.0 | 93.6 / 119.7 |
+| Slint | OpenGL | 28.5 / 44.9 | 25.1 / 41.3 |
+| Slint, software | processor | 5.9 / 6.7 | 3.5 / 4.2 |
+| Vizia | OpenGL | | 30.1 / 46.4 |
+| GPUI | Direct3D 11 | | 32.0 / 59.6 |
+| iced | wgpu | 75.0 / 102.8 | 72.0 / 99.8 |
+| iced, tiny-skia | processor | 9.2 / 10.8 | 4.0 / 5.1 |
+| Floem | wgpu | 215.1 / 243.9 | 209.4 / 237.9 |
+| Floem, tiny-skia | processor | 51.2 / 71.1 | 47.1 / 66.1 |
+| egui | wgpu | 250.7 / 282.5 | 250.0 / 281.8 |
+
+What differs from the PC with the Radeon:
+
+- Slint with OpenGL takes about as much memory as sagui's default, not four times
+  as much, and Vizia only a little more.
+- sagui's own wgpu renderer takes more than iced.
+- egui uses no processor time while idle, and Floem at most 0.8% of a core. GPUI uses
+  2.2%. No sagui program used any.
+
+Milliseconds for a frame at 1920 × 1080, 0.4.1 → 0.5:
+
+| Page | Change | GDI | Direct2D | Software |
+| --- | --- | ---: | ---: | ---: |
+| Tree | all of it | 3.05 → 3.15 | 1.31 → 1.25 | 1.84 → 1.87 |
+| Tree | scrolled | 3.20 → 3.35 | 1.29 → 1.19 | 1.59 → 2.01 |
+| Tree | pointer over a row | 3.32 → 0.42 | 1.30 → 0.79 | 1.74 → 0.22 |
+| Table | all of it | 3.57 → 4.02 | 1.45 → 1.55 | 2.50 → 2.82 |
+| Table | scrolled | 3.53 → 3.80 | 1.43 → 1.49 | 1.84 → 2.83 |
+| Table | pointer over a row | 4.03 → 1.45 | 1.41 → 1.29 | 1.65 → 0.48 |
+| Chart | all of it | 221 → 26.3 | 198 → 1.77 | 30.3 → 29.8 |
+| Chart | a button over it | 158 → 0.13 | 203 → 0.66 | 0.06 → 0.06 |
+
+The rounds differ more here than on the desktop PC, by up to two or three times for
+the smallest changes. Scrolling with the software renderer and at 3840 × 2160 with
+GDI (8.0 → 10.2 ms for the tree) is slower than in 0.4.1 here too.
+
+The speed of the widgets is close to that of the desktop PC: selecting in a tree
+of 100,000 leaves went from 18.4 ms to 3.6 µs, and showing a list of 100,000 rows
+from 0.07 ms to 1.7 ms with a number as the key and 12.2 ms with a text.
 
 ## Reproduce on Windows
 
