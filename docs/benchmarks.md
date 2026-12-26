@@ -100,105 +100,12 @@ The counter example with all its dependencies, two runs in seconds.
 | release | clean | 51 | 47 |
 | release | after an edit | 20 | 12 |
 
-### Sizes
-
-Programs are larger. [Binary size](../crates/sagui/docs/binary-size.md) has the sizes of the examples
-in both versions, the reasons and what you can do about it.
-
-## Beside other frameworks
-
-The same day and PC, five rounds over all programs. The sources of the first
-group are in `benchmarks/competitors`. Memory is what Task Manager shows /
-private bytes, in MiB.
-
-**Most of the memory of the others is the graphics card's driver.** It loads
-into every program that draws with OpenGL, Vulkan or Direct3D 12, and how much it
-takes depends on the card: the [laptop below](#on-a-laptop-with-intel-graphics) gives
-other numbers and another order. iced, Slint and Floem can draw without it, so they are
-listed both ways. sagui's default on Windows is Direct2D, which uses the card
-too; GDI does not.
-
-A window with a virtualized list of 2,000 rows:
-
-| Program | Draws with | Size | Memory |
-| --- | --- | ---: | ---: |
-| **sagui**, default | Direct2D | 2.33 MiB | 17.8 / 32.5 |
-| **sagui**, `gdi,a11y,dialogs` | GDI | 2.26 MiB | 4.9 / 5.6 |
-| **sagui**, `sw,a11y,dialogs` | processor | 3.36 MiB | 10.6 / 11.3 |
-| **sagui**, `wgpu,a11y,dialogs` | wgpu | 8.00 MiB | 79.6 / 148.7 |
-| Slint 1.19 | OpenGL | 15.87 MiB | 79.6 / 215.5 |
-| Slint 1.19, software | processor | 15.87 MiB | 5.1 / 5.9 |
-| iced 0.14 | wgpu | 10.68 MiB | 134.9 / 315.7 |
-| iced 0.14, tiny-skia | processor | 10.68 MiB | 7.9 / 9.4 |
-| egui (eframe 0.38) | wgpu | 14.88 MiB | 141.6 / 523.6 |
-| Floem 0.2 | wgpu | 14.67 MiB | 267.2 / 459.6 |
-| Floem 0.2, tiny-skia | processor | 14.67 MiB | 36.6 / 143.9 |
-
-A counter with a few buttons:
-
-| Program | Draws with | Size | Memory |
-| --- | --- | ---: | ---: |
-| **sagui**, default | Direct2D | 1.55 MiB | 17.3 / 31.2 |
-| **sagui**, `gdi` | GDI | 1.01 MiB | 2.6 / 3.3 |
-| **sagui**, `sw` | processor | 2.24 MiB | 7.7 / 9.0 |
-| **sagui**, `wgpu` | wgpu | 6.77 MiB | 69.4 / 137.0 |
-| GPUI 0.3 | Direct3D 11 | 12.47 MiB | 17.8 / 37.7 |
-| Slint 1.19 | OpenGL | 12.10 MiB | 77.2 / 209.9 |
-| Slint 1.19, software | processor | 12.10 MiB | 3.3 / 4.1 |
-| iced 0.14 | wgpu | 10.73 MiB | 132.1 / 312.9 |
-| iced 0.14, tiny-skia | processor | 10.73 MiB | 3.6 / 4.8 |
-| Vizia 0.4 | OpenGL | 20.63 MiB | 131.2 / 288.5 |
-| egui (eframe 0.37) | wgpu | 14.43 MiB | 136.7 / 518.6 |
-| Floem 0.2 | wgpu | 12.38 MiB | 264.3 / 451.6 |
-| Floem 0.2, tiny-skia | processor | 12.38 MiB | 31.4 / 138.8 |
-
-What to know when reading them:
-
-- The programs show the same content but not the same features. Styling, input
-  methods and accessibility differ.
-- Size counts everything a program was built with. The rows without the graphics
-  card are the same files as those with it, told to draw differently, so a build
-  made for that alone would be smaller.
-- **Idle processor time** was 0% for all but three. GPUI used 0.7% of a core.
-  egui and Floem kept a whole core busy, which comes from this PC's graphics
-  driver and not from them: the busy thread belongs to `amdvlk64.dll`, and Floem
-  used nothing when told to draw with Direct3D 12. On the [laptop with Intel
-  graphics](#on-a-laptop-with-intel-graphics) neither does it.
-- **Start** is not compared. A window was on the screen after 21 to 32 ms in every
-  program but GPUI (114 ms), but that does not say when something is drawn in it.
-
-## On a laptop with Intel graphics
+### The same on a laptop with Intel graphics
 
 The same program files on a Core 7 250U with Intel Graphics (driver
 32.0.101.7084), 32 GB, plugged in, with the "Balanced" power plan of Windows 11.
-The processor load was 3% before and 0% after. Three rounds for the windows and
-the drawing, seven for the probe.
-
-Memory as above, Task Manager / private bytes in MiB:
-
-| Program | Draws with | List of 2,000 rows | Counter |
-| --- | --- | ---: | ---: |
-| **sagui**, GDI | GDI | 5.7 / 6.4 | 2.8 / 3.4 |
-| **sagui**, software | processor | 12.4 / 13.1 | 8.0 / 9.2 |
-| **sagui**, default | Direct2D | 27.6 / 43.0 | 24.5 / 39.7 |
-| **sagui**, wgpu | wgpu | 102.1 / 129.0 | 93.6 / 119.7 |
-| Slint | OpenGL | 28.5 / 44.9 | 25.1 / 41.3 |
-| Slint, software | processor | 5.9 / 6.7 | 3.5 / 4.2 |
-| Vizia | OpenGL | | 30.1 / 46.4 |
-| GPUI | Direct3D 11 | | 32.0 / 59.6 |
-| iced | wgpu | 75.0 / 102.8 | 72.0 / 99.8 |
-| iced, tiny-skia | processor | 9.2 / 10.8 | 4.0 / 5.1 |
-| Floem | wgpu | 215.1 / 243.9 | 209.4 / 237.9 |
-| Floem, tiny-skia | processor | 51.2 / 71.1 | 47.1 / 66.1 |
-| egui | wgpu | 250.7 / 282.5 | 250.0 / 281.8 |
-
-What differs from the PC with the Radeon:
-
-- Slint with OpenGL takes about as much memory as sagui's default, not four times
-  as much, and Vizia only a little more.
-- sagui's own wgpu renderer takes more than iced.
-- egui uses no processor time while idle, and Floem at most 0.8% of a core. GPUI uses
-  2.2%. No sagui program used any.
+The processor load was 3% before and 0% after. Three rounds for the drawing,
+seven for the probe.
 
 Milliseconds for a frame at 1920 × 1080, 0.4.1 → 0.5:
 
@@ -220,6 +127,74 @@ GDI (8.0 → 10.2 ms for the tree) is slower than in 0.4.1 here too.
 The speed of the widgets is close to that of the desktop PC: selecting in a tree
 of 100,000 leaves went from 18.4 ms to 3.6 µs, and showing a list of 100,000 rows
 from 0.07 ms to 1.7 ms with a number as the key and 12.2 ms with a text.
+
+### Sizes
+
+Programs are larger. [Binary size](../crates/sagui/docs/binary-size.md) has the sizes of the examples
+in both versions, the reasons and what you can do about it.
+
+## Beside other frameworks
+
+The same day, on the laptop with Intel graphics described above, three rounds
+over all programs. The sources of the first group are in
+`benchmarks/competitors`. Memory is what Task Manager shows / private bytes, in
+MiB.
+
+**Most of the memory of the programs that use the graphics card is its driver**,
+so it is different on another PC. iced, Slint and Floem can also draw without the
+card, so they are listed both ways. sagui's default on Windows is Direct2D,
+which uses the card too; GDI does not.
+
+A window with a virtualized list of 2,000 rows:
+
+| Program | Draws with | Size | Memory |
+| --- | --- | ---: | ---: |
+| **sagui**, default | Direct2D | 2.33 MiB | 27.6 / 43.0 |
+| **sagui**, `gdi,a11y,dialogs` | GDI | 2.26 MiB | 5.7 / 6.4 |
+| **sagui**, `sw,a11y,dialogs` | processor | 3.36 MiB | 12.4 / 13.1 |
+| **sagui**, `wgpu,a11y,dialogs` | wgpu | 8.00 MiB | 102.1 / 129.0 |
+| Slint 1.19 | OpenGL | 15.87 MiB | 28.5 / 44.9 |
+| Slint 1.19, software | processor | 15.87 MiB | 5.9 / 6.7 |
+| iced 0.14 | wgpu | 10.68 MiB | 75.0 / 102.8 |
+| iced 0.14, tiny-skia | processor | 10.68 MiB | 9.2 / 10.8 |
+| egui (eframe 0.38) | wgpu | 14.88 MiB | 250.7 / 282.5 |
+| Floem 0.2 | wgpu | 14.67 MiB | 215.1 / 243.9 |
+| Floem 0.2, tiny-skia | processor | 14.67 MiB | 51.2 / 71.1 |
+
+A counter with a few buttons:
+
+| Program | Draws with | Size | Memory |
+| --- | --- | ---: | ---: |
+| **sagui**, default | Direct2D | 1.55 MiB | 24.5 / 39.7 |
+| **sagui**, `gdi` | GDI | 1.01 MiB | 2.8 / 3.4 |
+| **sagui**, `sw` | processor | 2.24 MiB | 8.0 / 9.2 |
+| **sagui**, `wgpu` | wgpu | 6.77 MiB | 93.6 / 119.7 |
+| GPUI 0.3 | Direct3D 11 | 12.47 MiB | 32.0 / 59.6 |
+| Slint 1.19 | OpenGL | 12.10 MiB | 25.1 / 41.3 |
+| Slint 1.19, software | processor | 12.10 MiB | 3.5 / 4.2 |
+| iced 0.14 | wgpu | 10.73 MiB | 72.0 / 99.8 |
+| iced 0.14, tiny-skia | processor | 10.73 MiB | 4.0 / 5.1 |
+| Vizia 0.4 | OpenGL | 20.63 MiB | 30.1 / 46.4 |
+| egui (eframe 0.37) | wgpu | 14.43 MiB | 250.0 / 281.8 |
+| Floem 0.2 | wgpu | 12.38 MiB | 209.4 / 237.9 |
+| Floem 0.2, tiny-skia | processor | 12.38 MiB | 47.1 / 66.1 |
+
+What to know when reading them:
+
+- The programs show the same content but not the same features. Styling, input
+  methods and accessibility differ.
+- Size counts everything a program was built with. The rows without the graphics
+  card are the same files as those with it, told to draw differently, so a build
+  made for that alone would be smaller.
+- **Idle processor time** was 0% for all but two: GPUI used 2.2% of a core, and
+  Floem 0.8% with the list.
+- **Start** is not compared. A window was on the screen after 22 to 40 ms in every
+  program but GPUI (103 ms), but that does not say when something is drawn in it.
+- **On the desktop PC with the Radeon** the order is different. The counter took
+  17 MiB with sagui's default and 69 with its wgpu renderer, 18 with GPUI, 77 with
+  Slint, 131 with Vizia, 132 with iced, 137 with egui and 264 with Floem. Its Vulkan
+  driver also kept a core busy in egui and Floem while they were idle, which did not
+  happen on the laptop. That is why this comparison is from the laptop.
 
 ## Reproduce on Windows
 
