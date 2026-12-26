@@ -168,6 +168,12 @@ fn the_dot_glides_to_the_next_point() {
     // Leaving and coming back does not bring it from where it was.
     ui.move_to(Point::new(bounds.x1 + 50., bounds.y1 + 50.));
     ui.pump_frame();
+    // It fades out where it was.
+    assert_eq!(dot(&ui), Some(last));
+    for _ in 0..20 {
+        ui.advance_time(Duration::from_millis(8));
+        ui.pump_frame();
+    }
     assert_eq!(dot(&ui), None);
     ui.move_to(at(0.5));
     ui.pump_frame();
@@ -217,4 +223,66 @@ fn the_dots_are_calm_over_jagged_values() {
         assert!((1.5..3.5).contains(&x), "{x} in {places:?}");
         assert!(y.abs() < 40., "{y} in {places:?}");
     }
+}
+
+/// The box around the values, and how strongly it shows.
+fn values_box(ui: &TestApp) -> Option<(Rect, u8)> {
+    use sagui::core::render::RenderCommand;
+    let mut boxes = ui
+        .commands()
+        .iter()
+        .rev()
+        .filter_map(|command| match command {
+            RenderCommand::FillRoundedRect {
+                rect,
+                brush: Brush::Solid(color),
+            } => Some((rect.rect(), color.a)),
+            _ => None,
+        });
+    boxes.next()
+}
+
+#[test]
+fn the_values_follow_the_pointer_and_fade() {
+    use std::time::Duration;
+    let mut ui = few(false);
+    let frame = |ui: &mut TestApp| {
+        ui.advance_time(Duration::from_millis(30));
+        ui.pump_frame();
+    };
+    ui.move_to(Point::new(60., 100.));
+    ui.pump_frame();
+    frame(&mut ui);
+    let faint = values_box(&ui).unwrap().1;
+    (0..5).for_each(|_| frame(&mut ui));
+    let (first, full) = values_box(&ui).unwrap();
+    assert!(0 < faint && faint < full, "{faint} {full}");
+
+    // The nearest time stays the same, the values move at once.
+    ui.move_to(Point::new(70., 100.));
+    ui.pump_frame();
+    assert_eq!(values_box(&ui).unwrap().0.x0, first.x0 + 10.);
+    // On whole pixels, as text is.
+    ui.move_to(Point::new(70.4, 100.));
+    ui.pump_frame();
+    assert_eq!(values_box(&ui).unwrap().0.x0, first.x0 + 10.);
+    // From "In  0" to "In  10" and back it does not get narrower.
+    ui.move_to(Point::new(170., 100.));
+    ui.pump_frame();
+    ui.expect_text("In  10");
+    let wide = values_box(&ui).unwrap().0.width();
+    ui.move_to(Point::new(60., 100.));
+    ui.pump_frame();
+    ui.expect_text("In  0");
+    assert_eq!(values_box(&ui).unwrap().0.width(), wide);
+
+    ui.move_to(Point::new(1000., 1000.));
+    frame(&mut ui);
+    frame(&mut ui);
+    assert!(values_box(&ui).unwrap().1 < full);
+    (0..5).for_each(|_| frame(&mut ui));
+    assert_eq!(values_box(&ui), None);
+    let frames = ui.frames_rendered();
+    frame(&mut ui);
+    assert_eq!(ui.frames_rendered(), frames);
 }

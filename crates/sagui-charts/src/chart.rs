@@ -7,13 +7,15 @@ use crate::{
     scale::{Axis, Runs, extent, reduce, time_label, time_ticks},
     strings::{Strings, strings},
 };
+use sagui::core::animation::Transition;
 use sagui::core::id::SignalId;
 use sagui::core::reactive::{self, FxHashSet, ReactiveProp};
 use sagui::core::tree::ReactiveInvalidation;
 use sagui::localization::{LocaleFormats, Localization};
 use sagui::widget_prelude::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 type Format = Rc<dyn Fn(f64) -> String>;
 
@@ -21,8 +23,8 @@ type Format = Rc<dyn Fn(f64) -> String>;
 /// `times`, in seconds since the Unix epoch, ascending. A value that is not
 /// finite is a gap.
 ///
-/// Resting the pointer on it shows the values of the nearest time, and the line
-/// glides there from the time before. With the
+/// Resting the pointer on it shows the values of the nearest time beside the
+/// pointer, and a line glides there from the time before. With the
 /// focus, Left and Right move along the times, Page Up and Page Down jump by a
 /// tenth, Home and End go to the ends and Escape hides the line.
 ///
@@ -167,6 +169,8 @@ impl View for LineChart {
                 hover: None,
                 cursor: None,
                 glide: Glide::default(),
+                strength: Transition::default(),
+                last: Cell::default(),
             },
             Default::default(),
         )
@@ -209,7 +213,23 @@ struct Chart {
     cursor: Option<usize>,
     /// Moves the line under the pointer from one time to the next.
     glide: Glide,
+    /// How strongly the line, the dots and the values show.
+    strength: Transition,
+    last: Cell<Last>,
 }
+
+/// What was under the pointer last, which fades out after it left.
+#[derive(Clone, Copy, Default)]
+struct Last {
+    index: usize,
+    /// Where the values are, across the window.
+    x: f64,
+    /// The widest they were. They do not shrink while the pointer moves.
+    width: f64,
+}
+
+/// How long the values take to come and go.
+const FADE: Duration = Duration::from_millis(120);
 
 /// Space above the plot, so that the top label is not cut.
 const TOP: f64 = 8.;
@@ -352,7 +372,48 @@ impl Chart {
         )
     }
 
-    fn tooltip(&self, cx: &mut PaintCx<'_>, bounds: Rect, x: f64, index: usize) {
+    /// The line, a dot for each series and the values at `last`.
+    fn paint_values(
+        &self,
+        cx: &mut PaintCx<'_>,
+        bounds: Rect,
+        plot: Rect,
+        last: &mut Last,
+        strength: f64,
+    ) {
+        let index = last.index;
+        // The line and the height of each dot move on their own, which evens out the way
+        // over jagged values.
+        let place = (self.x_of(plot, self.times[index]) - plot.x0) / plot.width();
+        let x = plot.x0 + self.glide.toward(cx, place, plot.width()) * plot.width();
+        let theme = cx.theme();
+        let (control, surface) = (theme.colors.control, theme.colors.surface);
+        cx.draw_line(Point::new(x, plot.y0), Point::new(x, plot.y1), control, 1.);
+        for (i, series) in self.series.iter().enumerate() {
+            let Some(&value) = series.values.get(index).filter(|v| v.is_finite()) else {
+                series.glide.hide();
+                continue;
+            };
+            let place = (self.y_of(plot, value) - plot.y0) / plot.height();
+            let y = plot.y0 + series.glide.toward(cx, place, plot.height()) * plot.height();
+            let center = Point::new(x, y);
+            let color = series
+                .source
+                .color
+                .unwrap_or_else(|| series_color(cx.theme(), i));
+            cx.fill_circle(center, 9. * strength, color.with_alpha(48));
+            cx.fill_circle(center, 5., surface);
+            cx.fill_circle(center, 3.5, color);
+        }
+        if self.shown(plot).is_some() {
+            // Beside the pointer, which it follows without delay, or the line of the keys.
+            last.x = self.hover.map_or(x, |at| at.clamp(plot.x0, plot.x1));
+        }
+        self.tooltip(cx, bounds, last);
+    }
+
+    fn tooltip(&self, cx: &mut PaintCx<'_>, bounds: Rect, last: &mut Last) {
+        let Last { index, x, .. } = *last;
         let theme = cx.theme();
         let (text, muted) = (theme.colors.text, theme.colors.muted);
         let size = f64::from(theme.typography.caption.size);
@@ -372,8 +433,10 @@ impl Chart {
             .iter()
             .map(|row| measure(row) + 28.)
             .fold(measure(&time) + 16., f64::max)
+            .max(last.width)
             .min(bounds.width() - 8.)
             .ceil();
+        last.width = width;
         let height = line * (self.series.len() + 1) as f64 + 12.;
         // Beside the line, on the side with more room.
         let left = if x + 12. + width <= bounds.x1 - 2. {
@@ -381,7 +444,10 @@ impl Chart {
         } else {
             (x - 12. - width).max(bounds.x0 + 2.)
         };
-        let top = bounds.y0 + self.top();
+        // On whole pixels, as its texts are: they would shake in it while it moves.
+        let scale = cx.dpi_scale();
+        let whole = |at: f64| (at * scale).round() / scale;
+        let (left, top) = (whole(left), whole(bounds.y0 + self.top()));
         let rect = Rect::new(left, top, left + width, top + height);
         cx.draw_floating(rect);
         cx.draw_text(time, Point::new(left + 8., top + 6.), size, muted);
@@ -619,34 +685,24 @@ impl Widget for Chart {
 
     fn paint_overlay(&self, cx: &mut PaintCx<'_>, bounds: Rect, _: NodeFlags) {
         let plot = self.plot(bounds);
-        let Some(index) = self.shown(plot) else {
+        let shown = self.shown(plot);
+        let on = shown.is_some();
+        let strength = self
+            .strength
+            .toward(cx, u32::from(on), f64::from(u8::from(on)), FADE);
+        let mut last = self.last.get();
+        let index = shown.unwrap_or(last.index);
+        if strength <= 0. && !on || index >= self.len() {
             self.glide.hide();
             self.series.iter().for_each(|s| s.glide.hide());
+            self.last.set(Last::default());
             return;
-        };
-        // The line and the height of each dot move on their own, which evens out the way
-        // over jagged values.
-        let place = (self.x_of(plot, self.times[index]) - plot.x0) / plot.width();
-        let x = plot.x0 + self.glide.toward(cx, place, plot.width()) * plot.width();
-        let theme = cx.theme();
-        let (control, surface) = (theme.colors.control, theme.colors.surface);
-        cx.draw_line(Point::new(x, plot.y0), Point::new(x, plot.y1), control, 1.);
-        for (i, series) in self.series.iter().enumerate() {
-            let Some(&value) = series.values.get(index).filter(|v| v.is_finite()) else {
-                series.glide.hide();
-                continue;
-            };
-            let place = (self.y_of(plot, value) - plot.y0) / plot.height();
-            let y = plot.y0 + series.glide.toward(cx, place, plot.height()) * plot.height();
-            let center = Point::new(x, y);
-            let color = series
-                .source
-                .color
-                .unwrap_or_else(|| series_color(cx.theme(), i));
-            cx.fill_circle(center, 5., surface);
-            cx.fill_circle(center, 3.5, color);
         }
-        self.tooltip(cx, bounds, x, index);
+        last.index = index;
+        cx.faded(strength, |cx| {
+            self.paint_values(cx, bounds, plot, &mut last, strength)
+        });
+        self.last.set(last);
     }
 
     fn event(
@@ -662,11 +718,11 @@ impl Widget for Chart {
         let plot = self.plot(bounds);
         match *event {
             Event::PointerMove { pos, .. } | Event::PointerDown { pos, .. } => {
-                let before = self.shown(plot);
+                let before = self.hover;
                 self.hover = bounds.contains(pos).then_some(pos.x);
                 // The pointer takes over from the keys.
                 self.cursor = None;
-                if before != self.shown(plot) {
+                if before != self.hover {
                     cx.request_paint();
                 }
             }

@@ -12,7 +12,8 @@ What people write before reading the guides now does what they meant. Two of the
 **Changed**
 
 - `segmented`, `radio_group` and `select` show strings without a `.label(..)`. Options of another type without one still show nothing, which debug builds now say on standard error.
-- The line and the dots under the pointer in a `line_chart` glide from one time to the next. They jumped before.
+- The line and the dots under the pointer in a `line_chart` glide from one time to the next, the values follow the pointer, and all of them fade in and out. They jumped before.
+- `PaintCx::faded` paints something at a part of its strength, for a widget of your own in which something comes or goes.
 - `assert_accessible` in headless tests fails for a radio button or segment without a name.
 - A widget of your own that wraps a view measures it with `TreeLayoutCx::measure_wrapped`, or calls `wraps` after measuring, to keep its width too. One that draws a label above its control returns `NodeFlags::CAPTIONED` from `initial_flags`. `NodeFlags` has 16 bits.
 

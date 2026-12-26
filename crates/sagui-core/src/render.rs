@@ -966,6 +966,16 @@ impl<'a> PaintCx<'a> {
     }
 
     #[inline]
+    /// Paints what `draw` paints at `alpha` of its strength, for something that comes or
+    /// goes. Pictures keep theirs.
+    pub fn faded(&mut self, alpha: f64, draw: impl FnOnce(&mut Self)) {
+        let start = self.list.commands.len();
+        draw(self);
+        if alpha < 1.0 {
+            self.list.fade(start, alpha);
+        }
+    }
+
     pub fn dpi_scale(&self) -> f64 {
         self.dpi_scale
     }
