@@ -375,6 +375,13 @@ pub(crate) enum Delivery<T> {
 /// is linked into an application that only has local items.
 pub(crate) trait Driver<T> {
     fn drain(&self) -> Vec<Delivery<T>>;
+    /// Puts the rows that came where they belong. Returns whether any did.
+    fn deliver(
+        &self,
+        rows: &mut Vec<Option<T>>,
+        sparse: &mut bool,
+        keys: &mut dyn super::Slots<T>,
+    ) -> bool;
     fn control(&self) -> &dyn Control;
 }
 
@@ -685,6 +692,52 @@ impl<T: 'static> RemoteSource<T> {
 impl<T> Driver<T> for RemoteSource<T> {
     fn drain(&self) -> Vec<Delivery<T>> {
         std::mem::take(&mut self.mail.deliveries.borrow_mut())
+    }
+
+    fn deliver(
+        &self,
+        rows: &mut Vec<Option<T>>,
+        sparse: &mut bool,
+        keys: &mut dyn super::Slots<T>,
+    ) -> bool {
+        let deliveries = self.drain();
+        let any = !deliveries.is_empty();
+        for delivery in deliveries {
+            let Delivery::Page {
+                reset,
+                offset,
+                items,
+                total,
+                more,
+            } = delivery
+            else {
+                rows.clear();
+                keys.clear();
+                continue;
+            };
+            if reset {
+                rows.clear();
+            }
+            // With a total the list is sparse and pages land where they were asked
+            // for. Without one it only grows.
+            *sparse = total.is_some() || *sparse && !reset;
+            let page = super::Page {
+                reset,
+                offset,
+                len: items.len(),
+                total,
+                more,
+                sparse: *sparse,
+            };
+            let slots = keys.place(&page, &items);
+            rows.resize_with(keys.len(), || None);
+            for (item, slot) in items.into_iter().zip(slots) {
+                if let Some(slot) = slot {
+                    rows[slot as usize] = Some(item);
+                }
+            }
+        }
+        any
     }
 
     fn control(&self) -> &dyn Control {

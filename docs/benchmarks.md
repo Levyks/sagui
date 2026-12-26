@@ -86,10 +86,10 @@ A window with a virtualized list of 2,000 rows:
 
 | Program | Draws with | Size | Memory |
 | --- | --- | ---: | ---: |
-| **sagui**, default | Direct2D | 2.33 MiB | 27.6 / 43.0 |
-| **sagui**, `gdi,a11y,dialogs` | GDI | 2.26 MiB | 5.7 / 6.4 |
-| **sagui**, `sw,a11y,dialogs` | processor | 3.36 MiB | 12.4 / 13.1 |
-| **sagui**, `wgpu,a11y,dialogs` | wgpu | 8.00 MiB | 102.1 / 129.0 |
+| **sagui**, default | Direct2D | 2.23 MiB | 27.6 / 43.0 |
+| **sagui**, `gdi,a11y,dialogs` | GDI | 2.16 MiB | 5.7 / 6.4 |
+| **sagui**, `sw,a11y,dialogs` | processor | 3.26 MiB | 12.4 / 13.1 |
+| **sagui**, `wgpu,a11y,dialogs` | wgpu | 7.90 MiB | 102.1 / 129.0 |
 | Slint 1.19 | OpenGL | 15.87 MiB | 28.5 / 44.9 |
 | Slint 1.19, software | processor | 15.87 MiB | 5.9 / 6.7 |
 | iced 0.14 | wgpu | 10.68 MiB | 75.0 / 102.8 |
@@ -102,10 +102,10 @@ A counter with a few buttons:
 
 | Program | Draws with | Size | Memory |
 | --- | --- | ---: | ---: |
-| **sagui**, default | Direct2D | 1.55 MiB | 24.5 / 39.7 |
-| **sagui**, `gdi` | GDI | 1.01 MiB | 2.8 / 3.4 |
-| **sagui**, `sw` | processor | 2.24 MiB | 8.0 / 9.2 |
-| **sagui**, `wgpu` | wgpu | 6.77 MiB | 93.6 / 119.7 |
+| **sagui**, default | Direct2D | 1.52 MiB | 24.5 / 39.7 |
+| **sagui**, `gdi` | GDI | 0.99 MiB | 2.8 / 3.4 |
+| **sagui**, `sw` | processor | 2.22 MiB | 8.0 / 9.2 |
+| **sagui**, `wgpu` | wgpu | 6.74 MiB | 93.6 / 119.7 |
 | GPUI 0.3 | Direct3D 11 | 12.47 MiB | 32.0 / 59.6 |
 | Slint 1.19 | OpenGL | 12.10 MiB | 25.1 / 41.3 |
 | Slint 1.19, software | processor | 12.10 MiB | 3.5 / 4.2 |

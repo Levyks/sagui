@@ -177,33 +177,44 @@ impl<C: ViewTuple> StackPanel<C> {
 impl<C: ViewTuple> View for StackPanel<C> {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
-        let id = {
-            let child_ids = self.children.build_all(tree);
-            tree.insert_widget(
-                StackPanelWidget {
-                    source_orientation: self.orientation,
-                    source_spacing: self.spacing,
-                    source_padding: self.padding,
-                    source_align: self.align,
-                    source_background: self.background,
-                    orientation: Orientation::Vertical,
-                    spacing: 0.0,
-                    padding: Insets::ZERO,
-                    explicit_alignment: self.explicit_alignment,
-                    align: Alignment::Start,
-                    background: None,
-                    child_sizes: Vec::new(),
-                    line_up: self.line_up,
-                    control_child: self.control_child,
-                    controls: Vec::new(),
-                    line: ControlLine::default(),
-                    control: None,
-                },
-                child_ids,
-            )
-        };
-        modifiers.apply(tree, id)
+        let child_ids = self.children.build_all(tree);
+        place(
+            tree,
+            StackPanelWidget {
+                source_orientation: self.orientation,
+                source_spacing: self.spacing,
+                source_padding: self.padding,
+                source_align: self.align,
+                source_background: self.background,
+                orientation: Orientation::Vertical,
+                spacing: 0.0,
+                padding: Insets::ZERO,
+                explicit_alignment: self.explicit_alignment,
+                align: Alignment::Start,
+                background: None,
+                child_sizes: Vec::new(),
+                line_up: self.line_up,
+                control_child: self.control_child,
+                controls: Vec::new(),
+                line: ControlLine::default(),
+                control: None,
+            },
+            child_ids,
+            modifiers,
+        )
     }
+}
+
+/// Once, not for every combination of children.
+#[inline(never)]
+fn place(
+    tree: &mut UiTree,
+    widget: StackPanelWidget,
+    children: smallvec::SmallVec<[NodeId; 8]>,
+    modifiers: sagui_core::tree::Modifiers,
+) -> NodeId {
+    let id = tree.insert_widget(widget, children);
+    modifiers.apply(tree, id)
 }
 
 impl Widget for StackPanelWidget {

@@ -31,11 +31,52 @@ impl SortValue {
 }
 
 type Compare<T> = Rc<dyn Fn(&T, &T) -> Ordering>;
+type Values<'a> = &'a [Vec<SortValue>];
+type IsSorted<T> = fn(&[T], &[Sorter<T>], &[u32], Values<'_>) -> bool;
+type Sort<T> = fn(&[T], &[Sorter<T>], &mut [u32], Values<'_>);
+
+/// A comparison of two items, and the sort made for their type. A sort is some
+/// kilobytes, so it is named here, where a comparison is given, and not by every
+/// table: sorting by cached values needs none of it.
+pub(crate) struct Comparer<T> {
+    compare: Compare<T>,
+    is_sorted: IsSorted<T>,
+    sort: Sort<T>,
+}
+
+impl<T> Clone for Comparer<T> {
+    fn clone(&self) -> Self {
+        Self {
+            compare: self.compare.clone(),
+            is_sorted: self.is_sorted,
+            sort: self.sort,
+        }
+    }
+}
+
+impl<T> Comparer<T> {
+    pub fn new(compare: Compare<T>) -> Self {
+        // Compiled per item type, so that a comparison stays one call.
+        Self {
+            compare,
+            is_sorted: |items, sorters, rows, values| {
+                rows.is_sorted_by(|a, b| {
+                    self::compare(sorters, items, values, *a, *b) != Ordering::Greater
+                })
+            },
+            sort: |items, sorters, rows, values| {
+                rows.sort_by(|a, b| self::compare(sorters, items, values, *a, *b));
+            },
+        }
+    }
+}
 
 /// How one sorted column orders two items.
 pub(crate) enum SortBy<T> {
     Value(Rc<dyn Fn(&T) -> SortValue>),
-    Compare(Compare<T>),
+    Compare(Comparer<T>),
+    /// A remote source puts its rows in order itself.
+    Source,
 }
 
 pub(crate) struct Sorter<T> {
@@ -53,8 +94,7 @@ pub(crate) trait Columns {
     /// changed. A column with a comparator caches nothing and returns `None`.
     fn refresh(&self, column: usize, cache: &mut Vec<SortValue>) -> Option<bool>;
     /// For items with a comparator column: whether `rows` is in order, and
-    /// putting it in order. Both are compiled per item type, so that a
-    /// comparison stays one call to the comparator.
+    /// putting it in order.
     fn is_sorted(&self, rows: &[u32], values: &[Vec<SortValue>]) -> bool;
     fn sort(&self, rows: &mut [u32], values: &[Vec<SortValue>]);
 }
@@ -94,12 +134,22 @@ impl<T> Columns for (&[T], &[Sorter<T>]) {
     }
 
     fn is_sorted(&self, rows: &[u32], values: &[Vec<SortValue>]) -> bool {
-        rows.is_sorted_by(|a, b| compare(self.1, self.0, values, *a, *b) != Ordering::Greater)
+        comparer(self.1).is_none_or(|by| (by.is_sorted)(self.0, self.1, rows, values))
     }
 
     fn sort(&self, rows: &mut [u32], values: &[Vec<SortValue>]) {
-        rows.sort_by(|a, b| compare(self.1, self.0, values, *a, *b));
+        if let Some(by) = comparer(self.1) {
+            (by.sort)(self.0, self.1, rows, values);
+        }
     }
+}
+
+/// The first comparison among the columns. All of them carry the same sort.
+fn comparer<T>(sorters: &[Sorter<T>]) -> Option<&Comparer<T>> {
+    sorters.iter().find_map(|sorter| match &sorter.by {
+        SortBy::Compare(by) => Some(by),
+        _ => None,
+    })
 }
 
 /// The order of two slots by every column, then by source position.
@@ -115,7 +165,8 @@ fn compare<T>(
     for (column, sorter) in sorters.iter().enumerate() {
         let order = match &sorter.by {
             SortBy::Value(_) => values[column][i].compare(&values[column][j]),
-            SortBy::Compare(compare) => compare(&items[i], &items[j]),
+            SortBy::Compare(by) => (by.compare)(&items[i], &items[j]),
+            SortBy::Source => Ordering::Equal,
         };
         let order = if sorter.sort.descending {
             order.reverse()

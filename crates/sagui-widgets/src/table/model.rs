@@ -253,9 +253,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Cells for Typed<T, K> {
                     (Some(compare), _) => SortBy::Compare(compare.clone()),
                     (None, Some(value)) => SortBy::Value(value),
                     // A remote source orders the rows itself.
-                    (None, None) if self.engine.is_remote() => {
-                        SortBy::Compare(Rc::new(|_: &T, _: &T| std::cmp::Ordering::Equal))
-                    }
+                    (None, None) if self.engine.is_remote() => SortBy::Source,
                     (None, None) => return None,
                 };
                 Some(Sorter {

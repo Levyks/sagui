@@ -57,15 +57,15 @@ impl<K: Clone + Eq + Hash> Keys<K> {
     /// Takes the keys of a local model. Call only when one of them changed: the
     /// caller scans for that itself, so the usual answer, no, costs one call
     /// per row and hashes nothing.
-    pub fn assign(&mut self, len: usize, key: &dyn Fn(usize) -> K, changed: &mut Changed<K>) {
-        let mut slots = Vec::with_capacity(len);
-        let mut by_key = FxHashMap::with_capacity_and_hasher(len, Default::default());
-        for index in 0..len {
-            let key = key(index);
+    ///
+    /// They come in one go, as this is compiled for keys and not for items: a
+    /// closure would be a second call for each row.
+    pub fn assign(&mut self, slots: Vec<Option<K>>, changed: &mut Changed<K>) {
+        let mut by_key = FxHashMap::with_capacity_and_hasher(slots.len(), Default::default());
+        for (index, key) in slots.iter().flatten().enumerate() {
             if let Some(other) = by_key.insert(key.clone(), index as u32) {
                 panic!("duplicate item key at source positions {other} and {index}");
             }
-            slots.push(Some(key));
         }
         let old = std::mem::replace(self, Self { slots, by_key });
         // Nothing is mounted for the first fill, so it lists nothing.
@@ -73,6 +73,24 @@ impl<K: Clone + Eq + Hash> Keys<K> {
             self.note_changes(old, changed);
         }
         changed.moved = true;
+    }
+
+    /// [`place`](Self::place), after forgetting every key where the page is the first
+    /// of an answer.
+    pub fn replace(
+        &mut self,
+        page: &Page,
+        key: &dyn Fn(usize) -> K,
+        changed: &mut Changed<K>,
+    ) -> Vec<Option<u32>> {
+        let old = page.reset.then(|| std::mem::take(self));
+        let slots = self.place(page, key, changed);
+        if let Some(old) = old.filter(|old| !old.by_key.is_empty()) {
+            changed.moved = true;
+            changed.updated = true;
+            self.note_changes(old, changed);
+        }
+        slots
     }
 
     /// Places the keys of a page that starts at `offset`, and returns the slot

@@ -851,31 +851,42 @@ impl<C: View> ScrollViewer<C> {
 impl<C: View> View for ScrollViewer<C> {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
-        let id = {
-            let child_id = self.child.build(tree);
-            tree.insert_widget(
-                ScrollViewerWidget {
-                    background: self.background,
-                    scroll_step: self.scroll_step,
-                    fixed_width: self.fixed_width,
-                    fixed_height: self.fixed_height,
-                    h_vis: self.h_vis,
-                    v_vis: self.v_vis,
-                    offset: Point::ZERO,
-                    dpi: 1.0,
-                    link: ScrollLink::new(self.handle),
-                    content_size: Size::ZERO,
-                    viewport_size: Size::ZERO,
-                    overlay: self.overlay,
-                    room: Size::ZERO,
-                    scrollbar: VScrollbar::default(),
-                    h_scrollbar: Scrollbar::horizontal(),
-                },
-                smallvec![child_id],
-            )
-        };
-        modifiers.apply(tree, id)
+        let child_id = self.child.build(tree);
+        place(
+            tree,
+            ScrollViewerWidget {
+                background: self.background,
+                scroll_step: self.scroll_step,
+                fixed_width: self.fixed_width,
+                fixed_height: self.fixed_height,
+                h_vis: self.h_vis,
+                v_vis: self.v_vis,
+                offset: Point::ZERO,
+                dpi: 1.0,
+                link: ScrollLink::new(self.handle),
+                content_size: Size::ZERO,
+                viewport_size: Size::ZERO,
+                overlay: self.overlay,
+                room: Size::ZERO,
+                scrollbar: VScrollbar::default(),
+                h_scrollbar: Scrollbar::horizontal(),
+            },
+            child_id,
+            modifiers,
+        )
     }
+}
+
+/// Once, not for every type of child.
+#[inline(never)]
+fn place(
+    tree: &mut UiTree,
+    widget: ScrollViewerWidget,
+    child: NodeId,
+    modifiers: sagui_core::tree::Modifiers,
+) -> NodeId {
+    let id = tree.insert_widget(widget, smallvec![child]);
+    modifiers.apply(tree, id)
 }
 
 impl ScrollViewerWidget {

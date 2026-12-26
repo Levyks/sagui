@@ -15,11 +15,11 @@ profile settings.
 
 | Settings | counter | form |
 |---|---:|---:|
-| stock | 1.18 MiB | 2.33 MiB |
-| `lto = "fat"`, `codegen-units = 1` | 1.02 MiB | 2.13 MiB |
-| `strip = true` | 1.18 MiB | 2.33 MiB |
-| `panic = "abort"` | 0.79 MiB | 1.50 MiB |
-| all of them | 0.71 MiB | 1.42 MiB |
+| stock | 1.15 MiB | 2.21 MiB |
+| `lto = "fat"`, `codegen-units = 1` | 0.99 MiB | 1.98 MiB |
+| `strip = true` | 1.15 MiB | 2.21 MiB |
+| `panic = "abort"` | 0.78 MiB | 1.44 MiB |
+| all of them | 0.70 MiB | 1.37 MiB |
 
 ```toml
 [profile.release]
@@ -29,7 +29,7 @@ strip = true
 panic = "abort"
 ```
 
-**`lto` and `codegen-units = 1`** remove 9 to 13%. The cost is build time: the
+**`lto` and `codegen-units = 1`** remove 10 to 13%. The cost is build time: the
 release build no longer uses several cores for the last step, and relinking
 after a small change takes much longer.
 
@@ -62,12 +62,12 @@ for the first time adds its code once. Then each further page adds:
 | A further page with | stock | `panic = "abort"` |
 |---|---:|---:|
 | text, a check box and two buttons | 12 KiB | 5 KiB |
-| a form of five fields with its own struct | 22 KiB | 10 KiB |
-| a table of an item type used before | 10 KiB | 5 KiB |
-| a table of a new item type | 77 KiB | 32 KiB |
-| a list of a new item type | 31 KiB | 16 KiB |
-| a tree of a new item type | 41 KiB | 23 KiB |
-| a select of a new item type | 38 KiB | 19 KiB |
+| a form of five fields with its own struct | 25 KiB | 10 KiB |
+| a table of an item type used before | 11 KiB | 5 KiB |
+| a table of a new item type | 64 KiB | 25 KiB |
+| a list of a new item type | 27 KiB | 14 KiB |
+| a tree of a new item type | 31 KiB | 20 KiB |
+| a select of a new item type | 35 KiB | 16 KiB |
 
 Growth is linear in the number of pages. Measure it for your toolchain with
 `python benchmarks/growth.py --profiles stock abort`.
@@ -91,7 +91,7 @@ Sizes in bytes. "fat LTO" is the profile of this repository (`lto = "fat"`,
 
 | Example | fat LTO | stock | abort |
 |---|---:|---:|---:|
-| counter | 1,066,496 | 1,233,408 | 828,416 |
-| permissions | 2,006,528 | 2,202,624 | 1,441,792 |
-| form | 2,234,880 | 2,441,728 | 1,571,328 |
-| data_table | 2,049,536 | 2,228,224 | 1,489,920 |
+| counter | 1,040,896 | 1,203,200 | 817,152 |
+| permissions | 1,863,680 | 2,092,032 | 1,376,256 |
+| form | 2,076,160 | 2,314,752 | 1,510,400 |
+| data_table | 1,911,296 | 2,121,216 | 1,427,968 |

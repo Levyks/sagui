@@ -2,7 +2,7 @@
 //! done with it.
 use super::edit::{CellEditor, Editing, EditorFactory};
 use crate::date::SimpleDate;
-use crate::engine::{Row, SortValue};
+use crate::engine::{Comparer, Row, SortValue};
 use crate::label::{IntoTextSource, TextSource};
 use crate::rich_text::{Cutter, TextTrimming};
 use sagui_core::localization::{DateOrder, Localization};
@@ -17,7 +17,6 @@ use std::{cmp::Ordering, rc::Rc};
 
 pub(crate) type Text<T> = Rc<dyn Fn(&T) -> String>;
 pub(crate) type SortKey<T> = Rc<dyn Fn(&T) -> SortValue>;
-pub(crate) type Compare<T> = Rc<dyn Fn(&T, &T) -> Ordering>;
 pub(crate) type CellView<T> = Rc<dyn Fn(Row<T>) -> AnyView>;
 pub(crate) type Footer<T> = Rc<dyn Fn(&mut dyn Iterator<Item = &T>) -> String>;
 pub(crate) type Format = Rc<dyn Fn(f64) -> String>;
@@ -82,7 +81,7 @@ pub(crate) enum Value<T: 'static> {
 /// The parts of a column that read items.
 pub(crate) struct Data<T: 'static> {
     pub value: Value<T>,
-    pub compare: Option<Compare<T>>,
+    pub compare: Option<Comparer<T>>,
     pub footer: Option<Footer<T>>,
     pub editor: Option<EditorFactory<T>>,
 }
@@ -506,9 +505,9 @@ impl<T: 'static> Column<T> {
             let text: Text<T> = Rc::new(text);
             *slot = Some(text.clone());
             if self.data.compare.is_none() {
-                self.data.compare = Some(Rc::new(move |a, b| {
+                self.data.compare = Some(Comparer::new(Rc::new(move |a, b| {
                     SortValue::from_cell(&text(a)).compare(&SortValue::from_cell(&text(b)))
-                }));
+                })));
             }
         }
         self
@@ -516,7 +515,7 @@ impl<T: 'static> Column<T> {
 
     /// Sorts by comparing items.
     pub fn sort_by(mut self, compare: impl Fn(&T, &T) -> Ordering + 'static) -> Self {
-        self.data.compare = Some(Rc::new(compare));
+        self.data.compare = Some(Comparer::new(Rc::new(compare)));
         self
     }
 

@@ -348,24 +348,54 @@ impl Drop for BuildGuard {
 }
 impl<C: ViewTuple> View for Form<C> {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.mount(|tree| {
-            assert!(
-                self.state.0.submit.borrow().upgrade().is_none(),
-                "FormState already belongs to a mounted form"
-            );
-            let callback = Rc::new(RefCell::new(self.submit));
-            *self.state.0.submit.borrow_mut() = Rc::downgrade(&callback);
-            let guard = BuildGuard::enter(&self.state);
-            let gap = self
-                .gap
-                .unwrap_or_else(|| ReactiveProp::Static(f64::from(tree.theme().metrics.gap_field)));
-            let child = vstack(self.children).gap(gap).build(tree);
-            drop(guard);
-            let id = tree.insert_widget(FormWidget(self.state, callback), smallvec![child]);
-            let id = crate::stack::padded(tree, id, self.padding, true);
-            self.modifiers.apply(tree, id)
-        })
+        let mut children = Some(self.children);
+        let mut build = |tree: &mut UiTree, gap| {
+            let children = children.take().expect("a form is built once");
+            vstack(children).gap(gap).build(tree)
+        };
+        let (state, submit, gap) = (self.state, self.submit, self.gap);
+        mount_form(
+            tree,
+            &mut build,
+            state,
+            submit,
+            gap,
+            self.padding,
+            self.modifiers,
+        )
     }
+}
+
+/// Builds the column of fields, given the gap between them.
+type BuildFields<'a> = dyn FnMut(&mut UiTree, ReactiveProp<f64>) -> NodeId + 'a;
+
+/// The part of [`Form::build`] that does not know its fields.
+#[inline(never)]
+fn mount_form(
+    tree: &mut UiTree,
+    build: &mut BuildFields<'_>,
+    state: FormState,
+    submit: Option<Submit>,
+    gap: Option<ReactiveProp<f64>>,
+    padding: Option<ReactiveProp<Insets>>,
+    modifiers: Modifiers,
+) -> NodeId {
+    tree.mount(|tree| {
+        assert!(
+            state.0.submit.borrow().upgrade().is_none(),
+            "FormState already belongs to a mounted form"
+        );
+        let callback = Rc::new(RefCell::new(submit));
+        *state.0.submit.borrow_mut() = Rc::downgrade(&callback);
+        let guard = BuildGuard::enter(&state);
+        let gap =
+            gap.unwrap_or_else(|| ReactiveProp::Static(f64::from(tree.theme().metrics.gap_field)));
+        let child = build(tree, gap);
+        drop(guard);
+        let id = tree.insert_widget(FormWidget(state, callback), smallvec![child]);
+        let id = crate::stack::padded(tree, id, padding, true);
+        modifiers.apply(tree, id)
+    })
 }
 
 // Keep the callback alive only until this mount is removed. It may hold a
@@ -497,19 +527,32 @@ impl<V: View> View for FormField<V> {
             .accessible_label(self.title.clone())
             .build(tree);
         let required = UNMARKED.replace(outer);
-        let mut title = label(self.title).field_label().boxed();
-        if required {
-            let marker = crate::label::localized_label(Message::RequiredMarker).muted();
-            title = hstack((title, marker)).gap(gap).boxed();
-        }
-        let mut column = vstack((title, Built(control)))
-            .gap(gap)
-            .stretch()
-            .fill_width();
-        column = column.control_child(1);
-        let id = column.build(tree);
-        self.modifiers.apply(tree, id)
+        titled(tree, self.title, control, required, gap, self.modifiers)
     }
+}
+
+/// The part of [`FormField::build`] that does not know its control.
+#[inline(never)]
+fn titled(
+    tree: &mut UiTree,
+    title: TextSource,
+    control: NodeId,
+    required: bool,
+    gap: f64,
+    modifiers: Modifiers,
+) -> NodeId {
+    let mut title = label(title).field_label().boxed();
+    if required {
+        let marker = crate::label::localized_label(Message::RequiredMarker).muted();
+        title = hstack((title, marker)).gap(gap).boxed();
+    }
+    let mut column = vstack((title, Built(control)))
+        .gap(gap)
+        .stretch()
+        .fill_width();
+    column = column.control_child(1);
+    let id = column.build(tree);
+    modifiers.apply(tree, id)
 }
 
 /// A custom control that takes part in forms, see [`form_field`].

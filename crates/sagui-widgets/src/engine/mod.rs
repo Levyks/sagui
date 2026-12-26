@@ -24,7 +24,7 @@ mod tests;
 
 pub(crate) use diff::Changed;
 pub(crate) use navigation::{Move, TypeAhead, step};
-pub(crate) use order::{Headings, SortBy, SortValue, Sorter, hide};
+pub(crate) use order::{Comparer, Headings, SortBy, SortValue, Sorter, hide};
 pub(crate) use remote::{Delivery, Driver, Status, request};
 pub use remote::{Query, Remote, Reply, Sort, remote};
 pub use row::Row;
@@ -34,7 +34,8 @@ pub(crate) use selection::{Selection, Selector};
 pub use source::IntoSource;
 pub(crate) use source::Source;
 
-use diff::{Keys, Page};
+use diff::Keys;
+pub(crate) use diff::Page;
 use order::{Sorted, Visible};
 use sagui_core::{
     id::SignalId,
@@ -763,75 +764,35 @@ impl<T: 'static, K> Typed<T, K> {
     }
 }
 
-impl<T: 'static, K: Clone + Eq + Hash> Typed<T, K> {
-    fn take_remote(
-        &mut self,
-        deliveries: Vec<Delivery<T>>,
-        keys: &mut Keys<K>,
-        changed: &mut Changed<K>,
-    ) -> bool {
-        let mut any = false;
-        for delivery in deliveries {
-            any = true;
-            match delivery {
-                Delivery::Clear => {
-                    self.rows.clear();
-                    let old = std::mem::take(keys);
-                    keys.note_changes(old, changed);
-                }
-                Delivery::Page {
-                    reset,
-                    offset,
-                    items,
-                    total,
-                    more,
-                } => {
-                    let page = Page {
-                        reset,
-                        offset,
-                        len: items.len(),
-                        total,
-                        more,
-                        sparse: false,
-                    };
-                    self.place(page, items, keys, changed)
-                }
-            }
-        }
-        any
+/// The keys of the rows that a remote source delivers, whatever type they are.
+pub(crate) trait Slots<T> {
+    /// Forgets every row.
+    fn clear(&mut self);
+    /// Gives the items of a page their slots, `None` for one past the total.
+    fn place(&mut self, page: &Page, items: &[T]) -> Vec<Option<u32>>;
+    /// How many slots there are.
+    fn len(&self) -> usize;
+}
+
+struct Placing<'a, T: 'static, K> {
+    key: &'a KeyOf<T, K>,
+    keys: &'a mut Keys<K>,
+    changed: &'a mut Changed<K>,
+}
+
+impl<T: 'static, K: Clone + Eq + Hash> Slots<T> for Placing<'_, T, K> {
+    fn clear(&mut self) {
+        let old = std::mem::take(self.keys);
+        self.keys.note_changes(old, self.changed);
     }
 
-    fn place(
-        &mut self,
-        mut page: Page,
-        items: Vec<T>,
-        keys: &mut Keys<K>,
-        changed: &mut Changed<K>,
-    ) {
-        let old = page.reset.then(|| {
-            self.rows.clear();
-            std::mem::take(keys)
-        });
-        // With a total the list is sparse and pages land where they were asked
-        // for. Without one it only grows.
-        self.sparse = page.total.is_some() || self.sparse && !page.reset;
-        page.sparse = self.sparse;
-        let key = &self.key;
-        let slots = keys.place(&page, &|i| key(&items[i]), changed);
-        self.rows.resize_with(keys.slots.len(), || None);
-        for (item, slot) in items.into_iter().zip(slots) {
-            if let Some(slot) = slot {
-                self.rows[slot as usize] = Some(item);
-            }
-        }
-        match old {
-            Some(old) if !old.by_key.is_empty() => {
-                changed.moved = true;
-                changed.updated = true;
-                keys.note_changes(old, changed);
-            }
-            _ => {}
-        }
+    fn place(&mut self, page: &Page, items: &[T]) -> Vec<Option<u32>> {
+        let key = self.key;
+        self.keys.replace(page, &|i| key(&items[i]), self.changed)
+    }
+
+    fn len(&self) -> usize {
+        self.keys.slots.len()
     }
 }
 
@@ -852,7 +813,7 @@ impl<T: 'static, K: Clone + Eq + Hash> Items<K> for Typed<T, K> {
                             .zip(&keys.slots)
                             .all(|(item, old)| old.as_ref() == Some(&key(item)));
                     if !same {
-                        keys.assign(items.len(), &|i| key(&items[i]), changed);
+                        keys.assign(items.iter().map(|item| Some(key(item))).collect(), changed);
                         if let Some(kept) = &mut self.kept {
                             kept.forget(&changed.removed);
                         }
@@ -865,7 +826,15 @@ impl<T: 'static, K: Clone + Eq + Hash> Items<K> for Typed<T, K> {
             }
             Backend::Remote(driver) => {
                 let _ = driver.control().version();
-                self.take_remote(driver.drain(), keys, changed)
+                driver.deliver(
+                    &mut self.rows,
+                    &mut self.sparse,
+                    &mut Placing {
+                        key: &self.key,
+                        keys,
+                        changed,
+                    },
+                )
             }
         }
     }

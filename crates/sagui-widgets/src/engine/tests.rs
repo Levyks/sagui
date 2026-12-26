@@ -148,7 +148,9 @@ fn filter_and_several_sort_columns_change_only_the_order_on_screen() {
     engine.set_sort(vec![sorter(
         "name",
         true,
-        SortBy::Compare(Rc::new(|a: &Item, b: &Item| a.name.cmp(&b.name))),
+        SortBy::Compare(Comparer::new(Rc::new(|a: &Item, b: &Item| {
+            a.name.cmp(&b.name)
+        }))),
     )]);
     // Descending keeps equal rows in source order.
     let ids = |engine: &TestEngine| {
@@ -216,10 +218,10 @@ fn a_one_item_update_neither_rekeys_nor_resorts() {
     engine.set_sort(vec![sorter(
         "name",
         false,
-        SortBy::Compare(Rc::new(move |a: &Item, b: &Item| {
+        SortBy::Compare(Comparer::new(Rc::new(move |a: &Item, b: &Item| {
             count.set(count.get() + 1);
             a.name.cmp(&b.name)
-        })),
+        }))),
     )]);
     let count = filtered.clone();
     engine.set_filter(Some(Rc::new(move |_: &Item| {
@@ -842,7 +844,11 @@ fn engine_bench() {
     };
     let text = |i: &Item| i.name.clone();
     let value = || SortBy::Value(Rc::new(|i: &Item| SortValue::from_cell(&i.name)));
-    let compare = || SortBy::Compare(Rc::new(|a: &Item, b: &Item| a.name.cmp(&b.name)));
+    let compare = || {
+        SortBy::Compare(Comparer::new(Rc::new(|a: &Item, b: &Item| {
+            a.name.cmp(&b.name)
+        })))
+    };
 
     for sorted in [None, Some("text column"), Some("comparator")] {
         println!("\nengine, sort: {}", sorted.unwrap_or("none"));

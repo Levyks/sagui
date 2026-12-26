@@ -1421,6 +1421,16 @@ fn observers_of(runtime: &mut ReactiveRuntime, id: SignalId) -> Vec<Weak<dyn Fn(
 }
 
 fn write_signal_update<T: 'static>(id: SignalId, f: impl FnOnce(&mut T)) {
+    // A shell: every type and every closure would get a copy of the rest.
+    let mut f = Some(f);
+    write_shared(id, &mut |value| {
+        let value = value.downcast_mut::<T>().expect("RwSignal type mismatch");
+        f.take().expect("a write runs once")(value);
+    });
+}
+
+#[inline(never)]
+fn write_shared(id: SignalId, f: &mut dyn FnMut(&mut dyn Any)) {
     let value = RUNTIME.with(|rt| {
         let runtime = rt.borrow();
         assert!(
@@ -1441,8 +1451,7 @@ fn write_signal_update<T: 'static>(id: SignalId, f: impl FnOnce(&mut T)) {
         let mut value = value
             .try_borrow_mut()
             .expect("Sagui: finish reading this signal before writing to it");
-        let value = value.downcast_mut::<T>().expect("RwSignal type mismatch");
-        catch_unwind(AssertUnwindSafe(|| f(value)))
+        catch_unwind(AssertUnwindSafe(|| f(&mut *value)))
     };
     let callbacks = RUNTIME.with(|rt| {
         let mut runtime = rt.borrow_mut();

@@ -301,25 +301,35 @@ impl<C: View> Border<C> {
 impl<C: View> View for Border<C> {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
-        let id = {
-            let child_id = self.child.build(tree);
-
-            tree.insert_widget(
-                BorderWidget {
-                    padding_prop: self.padding,
-                    padding: Insets::ZERO,
-                    background: self.background,
-                    border_color: self.border_color,
-                    border_width: self.border_width,
-                    corner_radius: self.corner_radius,
-                    themed_surface: self.themed_surface,
-                    uneven: self.uneven,
-                },
-                smallvec![child_id],
-            )
-        };
-        modifiers.apply(tree, id)
+        let child_id = self.child.build(tree);
+        place(
+            tree,
+            BorderWidget {
+                padding_prop: self.padding,
+                padding: Insets::ZERO,
+                background: self.background,
+                border_color: self.border_color,
+                border_width: self.border_width,
+                corner_radius: self.corner_radius,
+                themed_surface: self.themed_surface,
+                uneven: self.uneven,
+            },
+            child_id,
+            modifiers,
+        )
     }
+}
+
+/// Once, not for every type of child.
+#[inline(never)]
+fn place(
+    tree: &mut UiTree,
+    widget: BorderWidget,
+    child: NodeId,
+    modifiers: sagui_core::tree::Modifiers,
+) -> NodeId {
+    let id = tree.insert_widget(widget, smallvec![child]);
+    modifiers.apply(tree, id)
 }
 
 impl Widget for BorderWidget {

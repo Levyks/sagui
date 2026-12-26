@@ -155,7 +155,14 @@ impl<V: View + 'static> View for Dialog<V> {
     fn build(self, tree: &mut UiTree) -> NodeId {
         tree.insert_widget(
             Host {
-                dialog: self,
+                open: self.open,
+                alive: self.alive,
+                content: Rc::new(move |tree| (self.content)().build(tree)),
+                title: self.title,
+                width: self.width,
+                sheet: self.sheet,
+                light: self.light,
+                handlers: self.handlers,
                 cached_open: false,
                 handle: None,
             },
@@ -165,13 +172,23 @@ impl<V: View + 'static> View for Dialog<V> {
 }
 
 /// Sits where the dialog was declared and opens its overlay.
-struct Host<V> {
-    dialog: Dialog<V>,
+struct Host {
+    open: Binding<bool>,
+    alive: RwSignal<()>,
+    content: Build,
+    title: Option<TextSource>,
+    width: Option<f64>,
+    sheet: Option<bool>,
+    light: bool,
+    handlers: Handlers,
     cached_open: bool,
     handle: Option<PopupHandle>,
 }
 
-impl<V: View + 'static> Widget for Host<V> {
+/// Builds the content of a dialog, whose type only this knows.
+type Build = Rc<dyn Fn(&mut UiTree) -> NodeId>;
+
+impl Widget for Host {
     fn is_collapsed(&self) -> bool {
         true
     }
@@ -181,7 +198,7 @@ impl<V: View + 'static> Widget for Host<V> {
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let (next, deps) = reactive::track_reads(|| self.dialog.open.get());
+        let (next, deps) = reactive::track_reads(|| self.open.get());
         let changed = next != self.cached_open;
         self.cached_open = next;
         (changed, deps)
@@ -195,7 +212,7 @@ impl<V: View + 'static> Widget for Host<V> {
         if self.handle.is_some_and(|h| tree.is_popup_open(h)) {
             return false;
         }
-        let (open, alive) = (self.dialog.open.clone(), self.dialog.alive);
+        let (open, alive) = (self.open.clone(), self.alive);
         let options = PopupOptions::new()
             // Closed by anything else, such as its place being hidden.
             .on_close(move |_| {
@@ -209,13 +226,13 @@ impl<V: View + 'static> Widget for Host<V> {
             .dismiss(Dismiss::Manual);
         let content = Content {
             alive,
-            open: self.dialog.open.clone(),
-            content: self.dialog.content.clone(),
-            title: self.dialog.title.clone(),
-            width: self.dialog.width,
-            sheet: self.dialog.sheet,
-            light: self.dialog.light,
-            handlers: self.dialog.handlers.clone(),
+            open: self.open.clone(),
+            content: self.content.clone(),
+            title: self.title.clone(),
+            width: self.width,
+            sheet: self.sheet,
+            light: self.light,
+            handlers: self.handlers.clone(),
         };
         self.handle = Some(tree.show_popup(Some(self_id), Point::ORIGIN, options, content));
         true
@@ -240,10 +257,10 @@ pub(crate) fn close_with_content(open: Binding<bool>, alive: RwSignal<()>) {
     });
 }
 
-struct Content<V> {
+struct Content {
     alive: RwSignal<()>,
     open: Binding<bool>,
-    content: Rc<dyn Fn() -> V>,
+    content: Build,
     title: Option<TextSource>,
     width: Option<f64>,
     sheet: Option<bool>,
@@ -259,13 +276,13 @@ impl View for Built {
     }
 }
 
-impl<V: View> View for Content<V> {
+impl View for Content {
     fn build(self, tree: &mut UiTree) -> NodeId {
         tree.mount(|tree| {
             close_with_content(self.open.clone(), self.alive);
             let outer = BUILDING.replace(true);
             let outer_offer = OFFERED.take();
-            let body = (self.content)().build(tree);
+            let body = (self.content)(tree);
             BUILDING.set(outer);
             let offered = OFFERED.replace(outer_offer);
             let heading = self.title.clone().map(|t| label(t).heading());

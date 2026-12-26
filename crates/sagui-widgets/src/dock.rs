@@ -161,26 +161,37 @@ impl<C: DockTuple> DockPanel<C> {
 impl<C: DockTuple> View for DockPanel<C> {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
-        let id = {
-            let (ids, docks) = self.children.build_docked(tree);
-            tree.insert_widget(
-                DockPanelWidget {
-                    docks,
-                    source_last_child_fill: self.last_child_fill,
-                    source_spacing: self.spacing,
-                    source_padding: self.padding,
-                    source_background: self.background,
-                    last_child_fill: true,
-                    spacing: 0.0,
-                    padding: Insets::ZERO,
-                    background: None,
-                    child_sizes: Vec::new(),
-                },
-                ids,
-            )
-        };
-        modifiers.apply(tree, id)
+        let (ids, docks) = self.children.build_docked(tree);
+        place(
+            tree,
+            DockPanelWidget {
+                docks,
+                source_last_child_fill: self.last_child_fill,
+                source_spacing: self.spacing,
+                source_padding: self.padding,
+                source_background: self.background,
+                last_child_fill: true,
+                spacing: 0.0,
+                padding: Insets::ZERO,
+                background: None,
+                child_sizes: Vec::new(),
+            },
+            ids,
+            modifiers,
+        )
     }
+}
+
+/// Once, not for every combination of children.
+#[inline(never)]
+fn place(
+    tree: &mut UiTree,
+    widget: DockPanelWidget,
+    children: SmallVec<[NodeId; 8]>,
+    modifiers: sagui_core::tree::Modifiers,
+) -> NodeId {
+    let id = tree.insert_widget(widget, children);
+    modifiers.apply(tree, id)
 }
 
 impl Widget for DockPanelWidget {

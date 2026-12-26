@@ -3,6 +3,6 @@
   "target": "wasm32-unknown-unknown",
   "features": "canvas",
   "examples": {
-    "web_counter": { "limit": 2185216 }
+    "web_counter": { "limit": 2134016 }
   }
 }

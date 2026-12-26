@@ -1857,6 +1857,13 @@ impl UiTree {
 
     /// Build a retained subtree with automatic disposal of local signals and effects.
     pub fn mount(&mut self, build: impl FnOnce(&mut Self) -> NodeId) -> NodeId {
+        // A shell: every view would get a copy of the rest.
+        let mut build = Some(build);
+        self.mount_shared(&mut |tree| build.take().expect("a view is built once")(tree))
+    }
+
+    #[inline(never)]
+    fn mount_shared(&mut self, build: &mut dyn FnMut(&mut Self) -> NodeId) -> NodeId {
         let _host = crate::host::enter(crate::host::Host {
             dispatcher: self.dispatcher.clone(),
             timers: self.timers.clone(),
@@ -1932,7 +1939,17 @@ impl UiTree {
 
     pub fn insert_widget(
         &mut self,
-        mut widget: impl Widget,
+        widget: impl Widget,
+        children: SmallVec<[NodeId; 8]>,
+    ) -> NodeId {
+        self.insert_boxed(Box::new(widget), children)
+    }
+
+    /// [`insert_widget`](Self::insert_widget), once for all types of widget.
+    #[inline(never)]
+    fn insert_boxed(
+        &mut self,
+        mut widget: Box<dyn Widget>,
         children: SmallVec<[NodeId; 8]>,
     ) -> NodeId {
         if let Some(localization) = &self.localization {
@@ -1943,7 +1960,7 @@ impl UiTree {
         let (_changed, deps) = widget.update_reactive();
         let id = self.nodes.insert(Node {
             identity: None,
-            widget: Some(Box::new(widget)),
+            widget: Some(widget),
             parent: None,
             children: children.clone(),
             bounds: Rect::ZERO,

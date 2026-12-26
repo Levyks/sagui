@@ -2,10 +2,10 @@
 // which say how each was measured. A null is shown as "not measured yet".
 export type Measure = { name: string; note: string; value: string | null };
 export const sizes: Measure[] = [
-  { name: 'Counter', note: 'One file, GDI, fat LTO', value: '1.02 MiB' },
-  { name: 'The same, panic = "abort"', note: 'The smallest of the release settings', value: '0.71 MiB' },
-  { name: 'Form', note: 'Validation, a select and a date picker', value: '2.13 MiB' },
-  { name: 'Data table', note: 'Sorting, filtering and virtual rows', value: '1.95 MiB' },
+  { name: 'Counter', note: 'One file, GDI, fat LTO', value: '0.99 MiB' },
+  { name: 'The same, panic = "abort"', note: 'The smallest of the release settings', value: '0.70 MiB' },
+  { name: 'Form', note: 'Validation, a select and a date picker', value: '1.98 MiB' },
+  { name: 'Data table', note: 'Sorting, filtering and virtual rows', value: '1.82 MiB' },
   { name: 'Counter in the browser', note: 'WebAssembly after gzip, without its JavaScript', value: '397 KiB' },
 ];
 export const speeds: Measure[] = [
