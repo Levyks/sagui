@@ -33,6 +33,8 @@ pub fn theme(windows: bool, dark: bool, accent: u32, radius: f64, density: u32) 
     }
 }
 
+// Only the page in the browser reads it.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 struct Page {
     /// Finger-sized controls, whatever density is asked for.
     phone: bool,

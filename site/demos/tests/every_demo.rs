@@ -21,11 +21,12 @@ fn nothing_is_cut_off_and_everything_has_a_name() {
                 .theme(theme(false, false, 0, -1.0, density))
                 .mount(*build);
             // Collected, so that one run names them all.
-            if let Err(why) = catch_unwind(AssertUnwindSafe(|| ui.expect_no_overflow())) {
-                let why = why.downcast::<String>().unwrap();
-                wrong.push(format!("{name} at {width} x {height}: {why}"));
+            for check in [TestApp::expect_no_overflow, TestApp::assert_accessible] {
+                if let Err(why) = catch_unwind(AssertUnwindSafe(|| check(&ui))) {
+                    let why = why.downcast::<String>().unwrap();
+                    wrong.push(format!("{name} at {width} x {height}: {why}"));
+                }
             }
-            ui.assert_accessible();
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

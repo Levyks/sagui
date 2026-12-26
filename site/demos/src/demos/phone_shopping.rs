@@ -133,6 +133,7 @@ impl Shopping {
             .padding(16),
             virtual_list(self.items, move |item| self.row(item))
                 .key(|item| item.id)
+                .accessible_label("Shopping list")
                 .flex(1),
             bottom_sheet(self.adding, move || self.add_form()).title("Add to the list"),
         ]

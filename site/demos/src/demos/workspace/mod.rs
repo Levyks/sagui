@@ -200,6 +200,7 @@ impl Studio {
             ]
             .align(Alignment::Center),
             tree(self.entries, |entry| entry.name.clone())
+                .accessible_label("Files")
                 .children(|entry| &entry.inside)
                 .label(|entry| &entry.name)
                 .icon(|entry| Some(if entry.name.contains('.') {

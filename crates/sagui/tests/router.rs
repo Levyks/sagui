@@ -259,7 +259,9 @@ fn the_focus_goes_to_the_page_and_back_to_what_was_used() {
     let mut ui = app(router, &Log::default(), 10);
     ui.button("Next of Home").click();
     assert_eq!(focused(&ui), "Draft Server(\"next\")");
-    ui.press_key(Key::Left, Modifiers::ALT);
+    // Not with Alt+Left, which moves by a word in a field on a Mac.
+    assert!(ui.go_back());
+    ui.pump_frame();
     assert_eq!(focused(&ui), "Next of Home");
     // Another part of the window keeps it.
     ui.button("Sidebar").click();
