@@ -147,6 +147,7 @@ impl View for LineChart {
                         source,
                         name: String::new(),
                         values: Vec::new(),
+                        glide: Glide::default(),
                     })
                     .collect(),
                 times: Vec::new(),
@@ -176,6 +177,8 @@ struct Series {
     source: SeriesSource,
     name: String,
     values: Vec<f64>,
+    /// Moves the dot of the time under the pointer up and down.
+    glide: Glide,
 }
 
 /// What the reduced points were made for.
@@ -204,12 +207,9 @@ struct Chart {
     hover: Option<f64>,
     /// The time the keys chose.
     cursor: Option<usize>,
-    /// Moves the line and the dots from one time to the next.
+    /// Moves the line under the pointer from one time to the next.
     glide: Glide,
 }
-
-/// Times closer than this need no movement between them, in DIPs.
-const CLOSE: f64 = 4.;
 
 /// Space above the plot, so that the top label is not cut.
 const TOP: f64 = 8.;
@@ -268,19 +268,6 @@ impl Chart {
             n if time - self.times[n - 1] <= self.times[n] - time => n - 1,
             n => n,
         })
-    }
-
-    /// The value of the drawn line at `time`, on the way to the one at `index`.
-    fn value_at(&self, values: &[f64], time: f64, index: usize) -> Option<f64> {
-        let after = self.times.partition_point(|&t| t < time);
-        let ends = after.checked_sub(1).and_then(|before| {
-            let (a, b) = (*values.get(before)?, *values.get(after)?);
-            let (from, to) = (self.times[before], *self.times.get(after)?);
-            Some(a + (b - a) * (time - from) / (to - from))
-        });
-        // Beside a gap there is no line to follow.
-        let there = values.get(index).copied().filter(|v| v.is_finite())?;
-        Some(ends.filter(|v| v.is_finite()).unwrap_or(there))
     }
 
     fn shown(&self, plot: Rect) -> Option<usize> {
@@ -634,23 +621,24 @@ impl Widget for Chart {
         let plot = self.plot(bounds);
         let Some(index) = self.shown(plot) else {
             self.glide.hide();
+            self.series.iter().for_each(|s| s.glide.hide());
             return;
         };
-        let (from, to) = self.span();
-        let mut time = self.times[index];
-        if plot.width() > CLOSE * self.len() as f64 {
-            let place = (time - from) / (to - from);
-            time = from + self.glide.toward(cx, place, plot.width()) * (to - from);
-        }
-        let x = self.x_of(plot, time);
+        // The line and the height of each dot move on their own, which evens out the way
+        // over jagged values.
+        let place = (self.x_of(plot, self.times[index]) - plot.x0) / plot.width();
+        let x = plot.x0 + self.glide.toward(cx, place, plot.width()) * plot.width();
         let theme = cx.theme();
         let (control, surface) = (theme.colors.control, theme.colors.surface);
         cx.draw_line(Point::new(x, plot.y0), Point::new(x, plot.y1), control, 1.);
         for (i, series) in self.series.iter().enumerate() {
-            let Some(value) = self.value_at(&series.values, time, index) else {
+            let Some(&value) = series.values.get(index).filter(|v| v.is_finite()) else {
+                series.glide.hide();
                 continue;
             };
-            let center = Point::new(x, self.y_of(plot, value));
+            let place = (self.y_of(plot, value) - plot.y0) / plot.height();
+            let y = plot.y0 + series.glide.toward(cx, place, plot.height()) * plot.height();
+            let center = Point::new(x, y);
             let color = series
                 .source
                 .color

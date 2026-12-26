@@ -1,11 +1,11 @@
-//! The movement of the line under the pointer from one time to the next.
+//! The movement of the line and the dots under the pointer from one time to the next.
 
 use sagui::widget_prelude::PaintCx;
 use std::cell::Cell;
 use std::time::Duration;
 
 /// How long a move takes, about.
-const RESPONSE: Duration = Duration::from_millis(150);
+const RESPONSE: Duration = Duration::from_millis(120);
 
 /// A place that follows its target on a spring without swinging past it. It keeps its
 /// speed when the target changes on the way, so a pointer that crosses many points
@@ -18,7 +18,7 @@ pub(crate) struct Glide {
 
 #[derive(Clone, Copy)]
 struct Place {
-    /// Both in the plot's width and in seconds.
+    /// In parts of the plot, and those a second.
     x: f64,
     speed: f64,
     /// When it was painted last. `None` at rest.
@@ -30,9 +30,9 @@ impl Glide {
         self.at.set(None);
     }
 
-    /// Where to paint now on the way to `target`, both from 0 to 1 across a plot that is
-    /// `width` wide.
-    pub fn toward(&self, cx: &mut PaintCx<'_>, target: f64, width: f64) -> f64 {
+    /// Where to paint now on the way to `target`, both from 0 to 1 along a side of the plot that is
+    /// `length` long.
+    pub fn toward(&self, cx: &mut PaintCx<'_>, target: f64, length: f64) -> f64 {
         let now = cx.now();
         let rest = Place {
             x: target,
@@ -43,7 +43,7 @@ impl Glide {
             Some(place) => step(place, target, now),
             None => rest,
         };
-        let near = (next.x - target).abs() * width < 0.1 && next.speed.abs() * width < 2.;
+        let near = (next.x - target).abs() * length < 0.1 && next.speed.abs() * length < 2.;
         // Asks for the next frame, unless movement is turned off.
         let next = if near || cx.progress(now, RESPONSE) >= 1. {
             rest

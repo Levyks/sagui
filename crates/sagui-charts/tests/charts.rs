@@ -129,7 +129,7 @@ fn few(reduced: bool) -> TestApp {
 }
 
 #[test]
-fn the_dot_glides_along_the_line() {
+fn the_dot_glides_to_the_next_point() {
     use std::time::Duration;
     let mut ui = few(false);
     let bounds = ui.by_role(Role::Slider).bounds();
@@ -158,11 +158,7 @@ fn the_dot_glides_along_the_line() {
         .iter()
         .filter(|p| p.x > first.x + 1. && p.x < last.x - 1.);
     assert!(between.count() > 8, "{places:?}");
-    for p in &places {
-        let part = (p.x - first.x) / (last.x - first.x);
-        let line = first.y + (last.y - first.y) * part;
-        assert!((p.y - line).abs() < 0.01, "{p:?} is not on the line");
-    }
+    assert!(places.is_sorted_by(|a, b| a.y >= b.y), "{places:?}");
     // It has arrived, and nothing is drawn any more.
     let frames = ui.frames_rendered();
     ui.advance_time(Duration::from_millis(100));
@@ -192,4 +188,33 @@ fn the_dot_jumps_with_reduced_motion() {
     assert!(end.x > there.x + 100.);
     ui.pump_frame();
     assert_eq!(dot(&ui), Some(end));
+}
+
+/// Jagged values, less than 3 DIPs apart: a graph in half a window.
+#[test]
+fn the_dots_are_calm_over_jagged_values() {
+    use std::time::Duration;
+    let values = |i: u32| if i.is_multiple_of(2) { 10. } else { 90. };
+    let chart = line_chart((0..105).map(f64::from).collect::<Vec<_>>())
+        .series("In", (0..105).map(values).collect::<Vec<_>>())
+        .accessible_label("Messages")
+        .height(200);
+    let mut ui = TestApp::builder()
+        .size(310, 200)
+        .reduced_motion(false)
+        .mount(move || chart);
+    ui.pump_frame();
+    let mut places = Vec::new();
+    for frame in 0..60 {
+        ui.move_to(Point::new(100. + f64::from(frame) * 2.5, 100.));
+        ui.advance_time(Duration::from_millis(7));
+        ui.pump_frame();
+        places.push(dot(&ui).unwrap());
+    }
+    for pair in places.windows(2).skip(20) {
+        // The points are 140 DIPs above one another and the pointer moves 2.5 a frame.
+        let (x, y) = (pair[1].x - pair[0].x, pair[1].y - pair[0].y);
+        assert!((1.5..3.5).contains(&x), "{x} in {places:?}");
+        assert!(y.abs() < 40., "{y} in {places:?}");
+    }
 }
