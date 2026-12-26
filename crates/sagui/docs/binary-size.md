@@ -82,33 +82,16 @@ matters to you:
 - Write page and helper functions for concrete types. A generic function of your
   own that builds widgets is copied for every type it is used with.
 
-## The examples, 0.4.0 and 0.5.0
+## The examples
 
 Sizes in bytes. "fat LTO" is the profile of this repository (`lto = "fat"`,
 `codegen-units = 1`, `strip`); "abort" is stock release with `panic = "abort"`.
 `scripts/check-size.ps1` fails when an example is over its limit in
-`benchmarks/size-limits.json`, which holds the fat LTO sizes of 0.5.0 below.
+`benchmarks/size-limits.json`, which holds the fat LTO sizes below.
 
-| Example | Version | fat LTO | stock | abort |
-|---|---|---:|---:|---:|
-| counter | 0.4.0 | 1,013,760 | 1,149,440 | 822,272 |
-| | 0.5.0 | 1,066,496 (+5%) | 1,233,408 (+7%) | 828,416 (+1%) |
-| permissions | 0.4.0 | 1,282,560 | 1,397,760 | 966,144 |
-| | 0.5.0 | 2,006,528 (+56%) | 2,202,624 (+58%) | 1,441,792 (+49%) |
-| form | 0.4.0 | 1,672,192 | 1,757,696 | 1,218,048 |
-| | 0.5.0 | 2,234,880 (+34%) | 2,441,728 (+39%) | 1,571,328 (+29%) |
-| data_table | 0.4.0 | 1,423,360 | 1,526,272 | 1,091,584 |
-| | 0.5.0 | 2,049,536 (+44%) | 2,228,224 (+46%) | 1,489,920 (+36%) |
-
-Why the three grew:
-
-- **permissions**: half is a richer example (a search field with the text
-  editing engine, icons, a footer, a shortcut). Half is the same content costing
-  more: popup layers for the overflow menu of the tabs, the tree, and the focus
-  and theme handling every application has.
-- **form**: all of it is the same content doing more. Fields validate and carry
-  adornments, the select opens a virtualized list, the date picker has a
-  calendar, text editing is fuller.
-- **data_table**: nearly all of it is the same content. Columns resize and move,
-  rows are virtualized, with tooltips and keyboard navigation, and the filter
-  field has the fuller text editing.
+| Example | fat LTO | stock | abort |
+|---|---:|---:|---:|
+| counter | 1,066,496 | 1,233,408 | 828,416 |
+| permissions | 2,006,528 | 2,202,624 | 1,441,792 |
+| form | 2,234,880 | 2,441,728 | 1,571,328 |
+| data_table | 2,049,536 | 2,228,224 | 1,489,920 |

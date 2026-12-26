@@ -1,147 +1,86 @@
-# Benchmarks and methodology
+# Benchmarks
 
-## 0.4 versus 0.5
+Measured on 25 December 2026 on a Windows 11 laptop with integrated graphics and
+32 GB of memory, plugged in, with the "Balanced" power plan. The processor load
+was 3% before and 0% after. Everything is built with Rust 1.98.0 in release mode,
+with fat LTO, one codegen unit and stripped binaries. Numbers are medians. They
+are measurements of one machine, not promises.
 
-Measured on 25 December 2026 on Windows 11 x64 with a Ryzen 7 8700F, a Radeon
-RX 7600 (driver 32.0.32031.5009) and Rust 1.98.0. The PC was idle: the
-processor load was 0% before and 1% after. Everything is built in release mode
-with fat LTO, one codegen unit and stripped binaries, and the versions take
-turns. Numbers are medians.
+## Speed
 
-In short: 0.5 selects in a large tree thousands of times faster, redraws small
-changes several times faster, and builds faster after an edit. The new list does
-more work: showing 100,000 rows takes longer, and so does each event in it.
-Programs are larger.
+A program without a window, seven runs, p50 / p95. The times are the work of
+sagui, not the time until a screen shows it.
 
-### Speed
+| Operation | Time |
+| --- | ---: |
+| Process start to first frame reported | 18.5 ms |
+| First frame | 128 µs |
+| Checkbox click and resulting frame | 2.2 / 2.4 µs |
+| Select all and replace about 8 KiB of text | 203 / 301 µs |
+| Change list selection, 100,000 items | 8.2 / 8.9 µs |
+| Change tree selection, 100,000 leaves | 3.6 / 5.0 µs |
+| Replace a dynamic subtree | 1.7 / 2.0 µs |
 
-A headless probe, seven runs, p50 / p95.
+While nothing happens, no frame is drawn.
 
-| Operation | 0.4.0 | 0.5 |
+A list of 100,000 rows. The key of a row is a number or its text:
+
+| Operation | Number as key | Text as key |
 | --- | ---: | ---: |
-| First frame of the probe | 81 µs | 128 µs |
-| Process start to first frame reported | 17.7 ms | 17.7 ms |
-| 1,000 idle harness pumps | 0.8 / 0.9 µs | 3.2 / 3.2 µs |
-| Checkbox click and resulting frame | 1.7 / 1.8 µs | 2.6 / 2.7 µs |
-| Select all and replace about 8 KiB of text | 164 / 194 µs | 167 / 201 µs |
-| Change list selection, 100,000 items | 2.4 / 3.1 µs | 9.1 / 11.3 µs |
-| Change tree selection, 100,000 leaves | 18,043 / 19,653 µs | 3.7 / 4.8 µs |
-| Replace a dynamic subtree | 1.8 / 3.3 µs | 1.8 / 3.4 µs |
-
-No idle pump drew a frame in either version.
-
-A list of 100,000 rows. In 0.5 the key of a row is its text or a number:
-
-| Operation | 0.4.0 | 0.5, text as key | 0.5, number as key |
-| --- | ---: | ---: | ---: |
-| Create and show the list | 0.06 ms | 13.0 ms | 1.7 ms |
-| One wheel step | 3.7 µs | 16.8 µs | 14.1 µs |
-| One click on a row | 3.7 µs | 15.8 µs | 13.9 µs |
-| Change one row and show it | 0.4 ms | 26.2 ms | 0.3 ms |
+| Create and show the list | 1.7 ms | 12.2 ms |
+| One wheel step | 15.1 µs | 15.2 µs |
+| One click on a row | 15.4 µs | 16.6 µs |
+| Change one row and show it | 0.3 ms | 22.0 ms |
 
 **Give large lists a number as the key.** After a change of the rows the list reads
 all keys again, and copying 100,000 texts takes longer than a frame.
 
-Why the slower ones are slower:
+## Drawing
 
-- **Lists:** the 0.5 list is a new widget on the data engine that tables and
-  trees share. It selects by key, so it reads all keys when it is made. It also
-  keeps a keyboard cursor and draws rows with more states.
-- **Idle pumps and clicks:** each one now also looks for a due tooltip, native
-  views and a long press.
+Milliseconds for a frame, three runs. For Direct2D it is the processor time of the
+whole program, because the end of its frame waits for the screen. Time on the
+graphics card is not in it.
 
-### Drawing
-
-Milliseconds for a frame at 1920 × 1080, 0.4.1 → 0.5. For Direct2D it is the
-processor time of the whole program, because the end of its frame waits for the
-screen. Time on the graphics card is not in it.
+At 1920 × 1080:
 
 | Page | Change | GDI | Direct2D | Software |
 | --- | --- | ---: | ---: | ---: |
-| Tree | all of it | 3.55 → 3.45 | 1.09 → 1.00 | 1.09 → 1.17 |
-| Tree | scrolled | 3.54 → 3.55 | 1.09 → 1.02 | 1.07 → 1.22 |
-| Tree | pointer over a row | 3.58 → 0.46 | 1.09 → 0.47 | 0.87 → 0.14 |
-| Tree | a button | 0.58 → 0.25 | 1.02 → 0.51 | 1.75 → 0.03 |
-| Table | all of it | 4.21 → 3.60 | 1.20 → 1.27 | 1.37 → 1.02 |
-| Table | scrolled | 4.18 → 3.67 | 1.20 → 1.26 | 1.10 → 1.07 |
-| Table | pointer over a row | 4.26 → 0.87 | 1.20 → 0.52 | 1.02 → 0.17 |
-| Table | a button | 1.23 → 0.36 | 1.14 → 0.33 | 1.47 → 0.02 |
-| Chart | all of it | 200 → 29.1 | 164 → 1.72 | 31.2 → 30.7 |
-| Chart | a button over it | 126 → 0.06 | 164 → 0.40 | 0.03 → 0.04 |
+| Tree | all of it | 3.15 | 1.25 | 1.87 |
+| Tree | scrolled | 3.35 | 1.19 | 2.01 |
+| Tree | pointer over a row | 0.42 | 0.79 | 0.22 |
+| Tree | a button | 0.30 | 0.73 | 0.05 |
+| Table | all of it | 4.02 | 1.55 | 2.82 |
+| Table | scrolled | 3.80 | 1.49 | 2.83 |
+| Table | pointer over a row | 1.45 | 1.29 | 0.48 |
+| Table | a button | 0.69 | 1.14 | 0.06 |
+| Chart | all of it | 26.3 | 1.77 | 29.8 |
+| Chart | a button over it | 0.13 | 0.66 | 0.06 |
 
-At 3840 × 2160 whole frames take GDI about 12 ms and software 3 to 4 ms for the
-tree and the table. Scrolling there is up to a third slower than in 0.4.1 with
-GDI and software (GDI 11.8 → 13.1 ms for the tree, software 3.1 → 4.0 ms).
-Direct2D stays near 1 ms.
-
-### Memory and idle processor time
-
-MiB in Task Manager (private working set) / private bytes, three seconds after
-start, five runs.
-
-| Program | Renderer | 0.4.0 | 0.5 |
-| --- | --- | ---: | ---: |
-| counter | GDI | 2.7 / 3.5 | 2.6 / 3.3 |
-| counter | software | 7.6 / 9.0 | 7.7 / 9.0 |
-| data_table | GDI | 3.7 / 4.4 | 3.7 / 4.3 |
-| data_table | software | 9.5 / 10.3 | 8.7 / 9.5 |
-
-Replacing 80,000 subtrees leaves memory flat in both versions. No sagui program
-used measurable processor time while idle.
-
-### Build times
-
-The counter example with all its dependencies, two runs in seconds.
-
-| Profile | Build | 0.4.0 | 0.5 |
-| --- | --- | ---: | ---: |
-| dev | clean | 24–32 | 22–24 |
-| dev | after an edit | 1.3 | 1.3 |
-| release | clean | 51 | 47 |
-| release | after an edit | 20 | 12 |
-
-### Drawing on a second PC
-
-The same program files on a laptop with integrated graphics, plugged in. The
-processor load was 3% before and 0% after. Three rounds for the drawing, seven
-for the probe.
-
-Milliseconds for a frame at 1920 × 1080, 0.4.1 → 0.5:
+At 3840 × 2160:
 
 | Page | Change | GDI | Direct2D | Software |
 | --- | --- | ---: | ---: | ---: |
-| Tree | all of it | 3.05 → 3.15 | 1.31 → 1.25 | 1.84 → 1.87 |
-| Tree | scrolled | 3.20 → 3.35 | 1.29 → 1.19 | 1.59 → 2.01 |
-| Tree | pointer over a row | 3.32 → 0.42 | 1.30 → 0.79 | 1.74 → 0.22 |
-| Table | all of it | 3.57 → 4.02 | 1.45 → 1.55 | 2.50 → 2.82 |
-| Table | scrolled | 3.53 → 3.80 | 1.43 → 1.49 | 1.84 → 2.83 |
-| Table | pointer over a row | 4.03 → 1.45 | 1.41 → 1.29 | 1.65 → 0.48 |
-| Chart | all of it | 221 → 26.3 | 198 → 1.77 | 30.3 → 29.8 |
-| Chart | a button over it | 158 → 0.13 | 203 → 0.66 | 0.06 → 0.06 |
+| Tree | all of it | 8.13 | 1.20 | 5.85 |
+| Tree | scrolled | 10.2 | 1.24 | 7.30 |
+| Tree | pointer over a row | 0.83 | 0.85 | 0.96 |
+| Table | all of it | 7.94 | 1.15 | 6.37 |
+| Table | scrolled | 10.0 | 1.12 | 7.82 |
+| Table | pointer over a row | 1.48 | 0.86 | 1.21 |
+| Chart | all of it | 88.4 | 3.67 | 109 |
+| Chart | a button over it | 0.14 | 0.67 | 0.06 |
 
-The rounds differ more here than on the desktop PC, by up to two or three times for
-the smallest changes. Scrolling with the software renderer and at 3840 × 2160 with
-GDI (8.0 → 10.2 ms for the tree) is slower than in 0.4.1 here too.
-
-The speed of the widgets is close to that of the desktop PC: selecting in a tree
-of 100,000 leaves went from 18.4 ms to 3.6 µs, and showing a list of 100,000 rows
-from 0.07 ms to 1.7 ms with a number as the key and 12.2 ms with a text.
-
-### Sizes
-
-Programs are larger. [Binary size](../crates/sagui/docs/binary-size.md) has the sizes of the examples
-in both versions, the reasons and what you can do about it.
+The smallest changes differ between runs by up to two or three times.
 
 ## Beside other frameworks
 
-The same day, on the second PC, three rounds over all programs. The sources of the first group are in
-`benchmarks/competitors`. Memory is what Task Manager shows / private bytes, in
-MiB.
+Three rounds over all programs. The sources of the first group are in
+[`benchmarks/competitors`](../benchmarks/competitors). Memory is what Task Manager
+shows / private bytes, in MiB, three seconds after start.
 
 **Most of the memory of the programs that use the graphics card is its driver**,
-so it is different on another PC. iced, Slint and Floem can also draw without the
-card, so they are listed both ways. sagui's default on Windows is Direct2D,
-which uses the card too; GDI does not.
+so it depends on the PC. iced, Slint and Floem can also draw without the card, so
+they are listed both ways. sagui's default on Windows is Direct2D, which uses the
+card too; GDI does not.
 
 A window with a virtualized list of 2,000 rows:
 
@@ -189,133 +128,23 @@ What to know when reading them:
 - **Start** is not compared. A window was on the screen after 22 to 40 ms in every
   program but GPUI (103 ms), but that does not say when something is drawn in it.
 
-## Reproduce on Windows
+## Sizes
 
-Use PowerShell 7 with cached dependencies for both revisions. The
-[driver](../scripts/compare-releases.ps1) builds the same
-[headless probe](../scripts/headless_probe.rs) twice and copies each version's
-GDI benchmark into `target/perf`. It needs a clean baseline source directory and
-the current repository checkout.
+[Binary size](../crates/sagui/docs/binary-size.md) has the sizes of the examples,
+what makes a program grow and what you can do about it.
 
-```powershell
-$baseline = Join-Path $env:TEMP ("sagui-040-" + [guid]::NewGuid())
-New-Item -ItemType Directory -Path $baseline | Out-Null
-git archive v0.4.0 -o "$baseline/source.tar"
-tar -xf "$baseline/source.tar" -C $baseline
-./scripts/compare-releases.ps1 -Baseline $baseline -Runs 5
-```
-
-Raw measurements are in `target/perf/baseline.txt` and
-`target/perf/candidate.txt`. Add `-SummarizeOnly` to recompute the medians from
-these files. The drawing table comes from `cargo run --release` in
-`benchmarks/render`. The list, memory, framework and build-time figures come from
-separate one-off scripts.
-
-## Historical measurements
-
-The following tables predate the overhaul. They are preserved as historical context and cover different applications and test conditions. Do not combine these values with the paired comparison above.
-
-All numbers measure the artifacts in this repository — nothing is outsourced
-to vendor claims. **Historical numbers measured 2026-12-03** on a quiet Windows 11 machine with
-the workspace release profile (`lto = "fat"`, `codegen-units = 1`,
-`strip = true`). Sizes are in MiB (1 MiB = 1,048,576 bytes).
-
-You can reproduce every sagui row with `scripts/measure_benchmarks.sh` plus
-the commands at the bottom.
-
-### How measurements are taken
-
-**Binary size** — `cargo build --release` with the documented feature set,
-measuring the produced `.exe`.
-
-**Memory** — Windows performance counters: *Private Bytes* (committed memory
-the process alone owns) and *Working Set* (physical pages resident). Median of
-3 runs after a 3-second idle settle. **Every row is its own binary built with
-exactly one backend feature enabled** — there is no runtime backend selection
-anywhere in the measurement. A row's process necessarily runs the backend
-under test, and its binary contains nothing else. slint is measured in its
-default femtoVG configuration; the other frameworks have a single rendering
-stack by design.
-
-**Frame time** — `bench.exe` renders a fixed scene (975×700 physical at 1.25×
-DPI, 65 render commands: 21 fills, 11 strokes, 29 text runs, 2 clips) for 200
-frames per workload; reported numbers are medians across 5 consecutive process
-runs on an idle machine. Sub-millisecond rows vary ±50% run-to-run on a
-desktop OS — treat them as orders of magnitude, not precision measurements.
-
-- *full frame* — cost of rasterizing the entire scene after warmup;
-- *dirty 120×36* — the hot path: one small region changed, e.g. a label
-  updating. This is what interactive applications hit most of the time.
-
-### Rust GUI head-to-head (`bench_app`, 780×560 with 2,000-row virtualized list)
-
-All rows measured 2026-12-03 in a single session on the same quiet machine.
-Competitor numbers re-confirmed the original measurements almost exactly
-(egui 283/327 MiB, iced 103/142, slint 45/95, floem 243/287 RAM) — those
-rows were accurate; it was the sagui rows that needed correction.
-
-| Framework / Backend | Renderer | `.exe` Size | Private RAM | Working Set |
-| :--- | :--- | ---: | ---: | ---: |
-| **`sagui` — GDI+ (minimal)** (`winit,gdi`) | Win32 GDI/GDI+ | **1.01 MiB** | **5.7 MiB** | **19.4 MiB** |
-| **`sagui` — GDI+ (Windows)** (`winit,gdi,a11y,dialogs`) | Win32 GDI/GDI+ | **1.48 MiB** | **6.0 MiB** | **21.0 MiB** |
-| **`sagui` — Software (Windows)** (`winit,sw,a11y,dialogs`) | `tiny-skia` + `swash` | 2.63 MiB | 11.1 MiB | 25.5 MiB |
-| **`sagui` — Direct2D (Windows)** (`winit,d2d,a11y,dialogs`) | Win32 Direct2D | **1.48 MiB** | 43.6 MiB | 64.4 MiB |
-| **`sagui` — wgpu (Windows)** (`winit,wgpu,a11y,dialogs`) | `wgpu 29` + `swash` | 7.79 MiB | 82.8 MiB | 123.2 MiB |
-| `iced` 0.14 | `wgpu` + `tiny-skia` | 11.03 MiB | 102.8 MiB | 142.1 MiB |
-| `slint` 1.19 (femtoVG default) | FemtoVG (OpenGL) | 14.96 MiB | 45.0 MiB | 95.3 MiB |
-| `floem` 0.2 | `wgpu` + `tiny-skia` | 14.72 MiB | 243.3 MiB | 286.6 MiB |
-| `egui` (`eframe` 0.38) | `glow` (OpenGL) | 14.86 MiB | 283.1 MiB | 327.1 MiB |
-
-Notes on what these rows mean:
-
-- **GDI+ (minimal)** is the smallest real sagui application: no accessibility,
-  no OS dialogs, no DevTools, English-only.
-- **GDI+ (Windows app)** adds UIA accessibility and native dialogs — the
-  configuration a production native Windows tool would actually ship.
-- **GDI+ vs Direct2D binary size is nearly identical** (~1.48 MiB) — both
-  renderers live in the OS. What you pay for D2D is not binary size but GPU
-  driver memory: ~44 MiB private vs GDI+'s ~6 MiB.
-- **Software is the portable fallback**: it carries `tiny-skia`+`swash` in the
-  binary (~2.6 MiB) but needs no GPU driver, idling at ~11 MiB everywhere.
-- GPU renderers pay their driver tax honestly: wgpu's ~83 MiB private is
-  dominated by driver allocations, not sagui.
-- The cargo-default configuration of that day compiled only the `sw` backend and
-  measured the same as the Software row. Since 0.5, `cargo add sagui` draws with
-  Direct2D and GDI on Windows and does not compile the software renderer.
-
-### Minimal counter (`counter.exe`, `--no-default-features --features winit,<backend>`)
-
-| Backend | `.exe` Size | Private RAM | Working Set |
-| :--- | ---: | ---: | ---: |
-| **`gdi`** (`tiny-gdi` + ClearType) | **0.78 MiB** | **3.5 MiB** | **17.0 MiB** |
-| **`sw`** (`tiny-skia` + `swash`) | 1.93 MiB | 6.3 MiB | 18.9 MiB |
-| **`wgpu`** (`wgpu` 29 + `swash`) | 7.10 MiB | 82.2 MiB | 116.6 MiB |
-
-### Frame time (`bench.exe`, 975×700 @ 1.25× DPI, median of 5 runs)
-
-| Workload | p50 | p95 | Sustained FPS (p50) |
-| :--- | ---: | ---: | ---: |
-| `tree.paint` (retained cache) | 0.003 ms | 0.004 ms | noise-bound; effectively free |
-| `sw` (dirty 120×36) | 0.049 ms | 0.093 ms | ~20,400 FPS |
-| `gdi` (dirty 120×36) | 0.434 ms | 1.21 ms | ~2,300 FPS |
-| `wgpu` (full frame) | 0.905 ms | 1.80 ms | ~1,100 FPS |
-| `gdi` (full frame) | 1.641 ms | 3.37 ms | ~610 FPS |
-| `sw` (full frame) | 0.968 ms | 2.07 ms | ~1,030 FPS |
-
-Unchanged widgets can skip `paint()`. Traversal, retained command replay and presentation still contribute to the total frame cost.
-
-### Reproduce
+## Repeat them
 
 ```powershell
-# Everything at once (sizes + memory matrix)
-./scripts/measure_benchmarks.sh
+# The drawing tables
+cargo run --release --manifest-path benchmarks/render/Cargo.toml
 
-# Frame-time benchmark — run on an idle machine, several times
-cargo run --release -p sagui --features gdi,wgpu --example bench
+# The window with a list, with another renderer
+cargo run --release -p sagui --no-default-features --features winit,gdi --example bench_app
 
-# The comparison application, backend-selectable
-cargo run --release -p sagui --features gdi,wgpu --example bench_app -- --backend wgpu
-
-# Minimal-size counter
+# The counter
 cargo build --release -p sagui --no-default-features --features winit,gdi --example counter
 ```
+
+Use an idle PC. The speed, memory and framework figures come from separate one-off
+scripts.

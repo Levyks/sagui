@@ -9,10 +9,10 @@ export const sizes: Measure[] = [
   { name: 'Counter in the browser', note: 'WebAssembly after gzip, without its JavaScript', value: '397 KiB' },
 ];
 export const speeds: Measure[] = [
-  { name: 'Start to first frame', note: 'A test program without a window', value: '18 ms' },
-  { name: 'Click to finished frame', note: 'One checkbox, median', value: '2.6 µs' },
-  { name: 'Select in a tree', note: '100,000 leaves, median', value: '3.7 µs' },
+  { name: 'Start to first frame', note: 'A test program without a window', value: '18.5 ms' },
+  { name: 'Click to finished frame', note: 'One checkbox, median', value: '2.2 µs' },
+  { name: 'Select in a tree', note: '100,000 leaves, median', value: '3.6 µs' },
   { name: 'Show a list', note: '100,000 rows with a number as key', value: '1.7 ms' },
-  { name: 'Memory of the counter', note: 'Private bytes, GDI', value: '3.3 MiB' },
+  { name: 'Memory of the counter', note: 'Private bytes, GDI', value: '3.4 MiB' },
   { name: 'Processor time at rest', note: 'Over two seconds', value: '0 ms' },
 ];

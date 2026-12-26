@@ -12,9 +12,9 @@ const file = (path: string) => `https://github.com/Levyks/sagui/blob/main/${path
     <p class="lead">What a sagui program weighs, and how long it takes to do things.</p>
     <div class="numbers"><Measures title="Program size" items={sizes} /><Measures title="Speed and memory" items={speeds} /></div>
     <h2>How they are measured</h2>
-    <p>On 25 December 2026, on an idle PC with Windows x64, a Ryzen 7 8700F and Rust 1.98.0, as release builds with fat LTO and one codegen unit. They are measurements of one machine, not promises.</p>
+    <p>On 25 December 2026, on an idle Windows 11 laptop with integrated graphics and Rust 1.98.0, as release builds with fat LTO and one codegen unit. They are measurements of one machine, not promises.</p>
     <p>The clicks and selections were timed without a window: they are the work of sagui, not the time until your screen shows it.</p>
-    <p>The full tables, with 0.4 beside 0.5, what became slower and a second PC, are in <a href={file('docs/benchmarks.md')}>the benchmark notes</a>, with the commands to repeat them. <a href={url('guides/binary-size/')}>Program size</a> explains what makes an application grow, and <a href={url('guides/wasm/')}>In the browser</a> has frame times for Chrome and Firefox.</p>
+    <p>The full tables, with drawing times and other frameworks, are in <a href={file('docs/benchmarks.md')}>the benchmark notes</a>. <a href={url('guides/binary-size/')}>Program size</a> explains what makes an application grow, and <a href={url('guides/wasm/')}>In the browser</a> has frame times for Chrome and Firefox.</p>
   </main>
   <Footer />
 </Base>

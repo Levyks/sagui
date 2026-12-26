@@ -165,7 +165,7 @@ Without default features, `winit` needs `native` or a renderer named. Automatic 
 - Build static content once and update bindings selectively. `show` retains state while hidden. `when` and `switch` dispose the old branch.
 - Use `col!`, `row!`, `grid!` and ordinary Rust functions. Combine `spacer()`, weighted flex, and vertically scrolling content.
 - Share one action across controls, menus and shortcuts. Use `Binding<T>` for writable values, including projections of a non-cloneable record.
-- The [paired Windows measurements](https://github.com/Levyks/sagui/blob/main/docs/benchmarks.md) include binary size, startup, memory and both full and incremental frame cost. The [renderer notes](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/rendering.md) describe limitations including complex-script text and unsupported interactive transforms.
+- The [benchmarks](https://github.com/Levyks/sagui/blob/main/docs/benchmarks.md) include speed, drawing times, program size and memory, also beside other frameworks. The [renderer notes](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/rendering.md) describe limitations including complex-script text and unsupported interactive transforms.
 
 ## Workspace crates
 

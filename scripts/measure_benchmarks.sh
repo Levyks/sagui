@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reproduces every sagui benchmark number in docs/benchmarks.md.
+# Measures the sizes, memory and frame times of the sagui programs.
 #
 # METHODOLOGY (strict): every measured row is its own binary built with
 # exactly ONE backend feature enabled. There is no runtime backend selection

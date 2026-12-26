@@ -14,9 +14,7 @@ The scenes are `tree` (240 expanded rows with icons and connector lines),
 stroked and filled; slow in software). The default is all of them, 24 frames
 each, and every figure is a median in milliseconds.
 
-The GDI and software figures are whole frames. The Direct2D figure is the CPU
-side only, `begin_frame` and `replay`: presenting waits for the display.
+The GDI and software figures are whole frames. The Direct2D figure is the processor
+time of the whole program, since the end of its frame waits for the display.
 
-To compare with 0.4.1, copy this folder into a checkout of the tag and add
-`--features v041`. Run both a few times, one after the other: other work on the
-machine easily moves a figure by a third.
+Run it a few times: other work on the machine easily moves a figure by a third.
