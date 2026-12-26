@@ -644,6 +644,9 @@ impl WinitAppHandler {
             backend_chain[0]
                 .create_text_measurer(config.font_family.as_deref(), config.font_bytes.clone()),
         );
+        // What Android asks for. A browser does not say.
+        #[cfg(target_arch = "wasm32")]
+        tree.set_hold_time(Duration::from_millis(400));
         tree.set_theme_source(config.theme);
         if let Some(mode) = config.theme_mode {
             tree.set_theme_mode(mode);
@@ -2253,14 +2256,21 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                         logical_point(touch.location, scale),
                     );
                 }
+                let now = self.start_time.elapsed();
+                // A hold counts from the touch, and is over when its time is, also if no
+                // frame came in between.
+                #[cfg(target_arch = "wasm32")]
+                self.tree.tick_timers(now);
                 self.touch.touch(
                     &mut self.tree,
                     map_touch_phase(touch.phase),
                     touch.id,
                     logical_point(touch.location, scale),
-                    self.start_time.elapsed(),
+                    now,
                     self.modifiers,
                 );
+                #[cfg(target_arch = "wasm32")]
+                self.tree.tick_timers(now);
                 #[cfg(target_arch = "wasm32")]
                 if let Some(page) = &self.page_share {
                     page.claimed(self.touch.claim());

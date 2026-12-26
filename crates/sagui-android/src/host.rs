@@ -452,8 +452,12 @@ impl Host {
         if phase == TouchPhase::Started {
             self.tap = Some(pos);
         }
+        // A hold counts from the touch, and is over when its time is, also if no frame
+        // came in between.
+        self.tree.tick_timers(now);
         self.touch
             .touch(&mut self.tree, phase, finger, pos, now, Modifiers::empty());
+        self.tree.tick_timers(now);
         // Asked before it is over, when the gesture still knows.
         if self.touch.claim().is_some() && phase == TouchPhase::Moved {
             self.tap = None;

@@ -37,7 +37,8 @@ such as `Task` keeps one kind of drag from landing where another belongs.
 | `on_drag_over(\|over\| ..)` | For a hover look of your own |
 
 A drag begins once the pointer moves 4 DIPs with the left button down, or after a
-finger rests for half a second. A plain click stays a click, and a quick swipe still
+finger rests: for 0.4 seconds in a browser, as long as the system says on Android, and
+half a second elsewhere. Say so on a page for phones. A plain click stays a click, and a quick swipe still
 scrolls. Sliders, splitters, scroll bars and text inside a draggable view keep their
 own presses. Escape, a cancelled touch and the window losing focus cancel the drag.
 

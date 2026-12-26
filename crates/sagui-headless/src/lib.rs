@@ -405,6 +405,8 @@ impl TestHarness {
     /// Sends one touch of finger `id` through the same gesture recognizer the platform
     /// hosts use, at the current virtual time.
     pub fn touch(&mut self, phase: TouchPhase, id: u64, pos: Point) {
+        // As the hosts of touch screens do: a hold counts from here.
+        self.tree.tick_timers(self.clock.now());
         self.touch.touch(
             &mut self.tree,
             phase,
@@ -413,6 +415,7 @@ impl TestHarness {
             self.clock.now(),
             Modifiers::empty(),
         );
+        self.tree.tick_timers(self.clock.now());
         self.pump_frame();
     }
 

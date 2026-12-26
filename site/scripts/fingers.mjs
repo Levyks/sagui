@@ -8,8 +8,9 @@ export async function fingers(tab, root) {
   await tab.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await tab.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   const touch = (type, x, y) => tab.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
-  const drag = async (x, y, dx, dy) => {
+  const drag = async (x, y, dx, dy, hold = 0) => {
     await touch('touchStart', x, y);
+    await pause(hold);
     for (let i = 1; i <= 10; i++) {
       await touch('touchMove', x + (dx * i) / 10, y + (dy * i) / 10);
       await pause(16);
@@ -26,7 +27,7 @@ export async function fingers(tab, root) {
 
   // Drags on a demo that nobody has touched before. Tells how often the browser took the
   // finger away, how far the page scrolled, and whether the demo looks different.
-  const demo = async (path, id, x, y, dx, dy) => {
+  const demo = async (path, id, x, y, dx, dy, hold) => {
     await tab.open(new URL(path, root).href);
     const at = await tab.run(`(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -43,12 +44,14 @@ export async function fingers(tab, root) {
       const r = canvas.getBoundingClientRect();
       return [r.x, r.y];
     })()`);
-    await drag(at[0] + x, at[1] + y, dx, dy);
+    await drag(at[0] + x, at[1] + y, dx, dy, hold);
     const [lost, by] = await tab.run('[window.lost, scrollY - window.from]');
     return { kept: lost === 0 && by === 0, by };
   };
   expect((await demo('components/slider/', 'sliders', 60, 60, 160, 0)).kept, 'a slider does not follow the first finger');
   expect((await demo('showcase/', 'equalizer', 200, 180, 90, 20)).kept, 'the curve of the equalizer does not follow a finger');
+  expect((await demo('components/drag-and-drop/', 'board', 70, 75, 0, 200, 440)).kept, 'a card that was held is not dragged');
+  expect((await demo('components/drag-and-drop/', 'board', 70, 175, 0, -150)).by > 60, 'the page does not scroll from a card');
   expect((await demo('components/slider/', 'sliders', 100, 60, 0, -150)).by > 60, 'the page does not scroll from a slider');
   expect((await demo('components/button/', 'button', 100, 60, 0, -150)).by > 60, 'the page does not scroll from a demo');
   // Safari asks whose the finger is at its first movement, however small, and does not

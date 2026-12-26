@@ -94,7 +94,7 @@ export const controls = [
         { id: 'custom_look', title: 'One control on its own', text: '<code>.style()</code> gets the finished look of a control and returns another.' }] }),
     c('icon', 'Icons', 'An optional set of outlines that follow the theme.', 'icon_set', { guide: 'icons' }),
     c('file-drop', 'File drop', 'Files from the desktop, dropped on a part of the window.', 'file_drop', { guide: 'drag-and-drop', text: 'The button is for those who do not drag, and for phones.' }),
-    c('drag-and-drop', 'Drag and drop', 'Typed values between views. Each drag has a button that does the same.', 'board', { guide: 'drag-and-drop', keys: [['Esc', 'Cancels a drag']] }),
+    c('drag-and-drop', 'Drag and drop', 'Typed values between views. With a finger, hold a card first. Each drag has a button that does the same.', 'board', { guide: 'drag-and-drop', keys: [['Esc', 'Cancels a drag']] }),
   ]),
 ];
 export const flat = () => controls.flatMap((g) => g.items);

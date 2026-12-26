@@ -409,3 +409,30 @@ fn a_slider_keeps_a_slanted_finger_and_any_on_its_thumb() {
     );
     assert_ne!(drag(p(100.0, y), (25.0, 60.0)), 50.0, "on the thumb");
 }
+
+/// A browser may not draw between the touch and the first movement.
+#[test]
+fn a_hold_counts_from_the_touch_and_not_from_the_next_frame() {
+    let dropped = Rc::new(Cell::new(0));
+    let seen = dropped.clone();
+    let view = vstack((
+        label("card").frame_size(200.0, 40.0).draggable(|| 1u32),
+        label("place")
+            .frame_size(200.0, 100.0)
+            .on_drop(move |n: u32, _| seen.set(seen.get() + n)),
+    ));
+    let mut app = TestHarness::new(view)
+        .with_size(200.0, 200.0)
+        .with_touch_screen();
+    let mut drag = |hold: u64| {
+        app.touch(Started, 0, p(50.0, 20.0));
+        app.clock.advance(ms(hold));
+        app.touch(Moved, 0, p(50.0, 60.0));
+        app.touch(Moved, 0, p(50.0, 90.0));
+        app.touch(Ended, 0, p(50.0, 90.0));
+        app.advance_time(ms(1000));
+        dropped.get()
+    };
+    assert_eq!(drag(490), 0, "too short");
+    assert_eq!(drag(510), 1);
+}

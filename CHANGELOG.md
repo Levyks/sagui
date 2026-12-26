@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.5.2
+
+- What is dragged by holding it with a finger, such as a card or a row, comes along sooner in a browser: after 0.4 seconds, counted from the touch. It took half a second from the next frame, and who moved before that scrolled the page. On Android it also counts from the touch now.
+
 ## 0.5.1
 
 - In a browser on an iPhone, a list or table at its start or end no longer keeps a finger that could scroll the page. Safari decides at the first movement, before sagui had. `TouchInfo::at` lets a widget of your own that scrolls say which way it can.
