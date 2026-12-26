@@ -263,3 +263,58 @@ pub fn accept_pc_shortcuts() {
 pub fn pc_shortcuts() -> bool {
     PC_SHORTCUTS.get()
 }
+
+/// Files dragged over the page, from the listeners of `drop_zone` to the tree. Only
+/// what a program calls of this is linked.
+#[cfg(target_arch = "wasm32")]
+#[doc(hidden)]
+pub mod page {
+    use crate::geometry::Point;
+    use crate::system::PickedFile;
+    use std::any::Any;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    pub enum FileNews {
+        Over(Point, Rc<[PickedFile]>),
+        Left,
+        Dropped(Point, Rc<[PickedFile]>),
+    }
+
+    thread_local! {
+        static CANVAS: RefCell<Option<Rc<dyn Any>>> = const { RefCell::new(None) };
+        static NEWS: RefCell<Vec<FileNews>> = const { RefCell::new(Vec::new()) };
+        static WANTED: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// The host gives the `HtmlCanvasElement` it draws on.
+    pub fn set_canvas(canvas: Rc<dyn Any>) {
+        CANVAS.set(Some(canvas));
+    }
+
+    pub fn canvas() -> Option<Rc<dyn Any>> {
+        CANVAS.with_borrow(Clone::clone)
+    }
+
+    /// The host looks at it after the next turn of its loop: wake it.
+    pub fn tell(news: FileNews) {
+        NEWS.with_borrow_mut(|all| all.push(news));
+    }
+
+    pub(crate) fn has_news() -> bool {
+        NEWS.with_borrow(|all| !all.is_empty())
+    }
+
+    pub(crate) fn take_news() -> Vec<FileNews> {
+        NEWS.take()
+    }
+
+    pub(crate) fn set_wanted(wanted: bool) {
+        WANTED.set(wanted);
+    }
+
+    /// Whether something would take the files where they last were.
+    pub fn wanted() -> bool {
+        WANTED.get()
+    }
+}

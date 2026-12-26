@@ -189,6 +189,32 @@ async function run(page, url, folder) {
         assert.ok(tabs.includes(root + '/servers/nats-01'), tabs.join(' '));
         await at('/editor');
     });
+    await check('files dropped on a drop zone, and none beside it', async () => {
+        await start();
+        // Whether the browser may drop there, after the application has heard of it.
+        const drag = (type, y, names = ['a.txt', 'b.png', 'c.txt']) => page.eval(`(() => {
+            const data = new DataTransfer();
+            for (const name of ${JSON.stringify(names)}) {
+                data.items.add(new File(['in ' + name], name, {type: name.endsWith('txt') ? 'text/plain' : 'image/png'}));
+            }
+            const event = new DragEvent('${type}', {bubbles: true, cancelable: true, clientX: 60, clientY: ${y}, dataTransfer: data});
+            document.querySelector('#sagui-root canvas').dispatchEvent(event);
+            return [event.defaultPrevented, event.dataTransfer.dropEffect];
+        })()`);
+        const over = async (y, names) => {
+            await drag('dragover', y - 1, names);
+            await wait(200);
+            return (await drag('dragover', y, names)).join();
+        };
+        assert.equal(await over(300), 'true,none');
+        assert.equal(await over(570, ['b.png']), 'true,none');
+        // Chrome keeps the effect of a drag that a script made at none.
+        assert.equal(await over(570), browser === 'firefox' ? 'true,copy' : 'true,none');
+        await drag('drop', 570);
+        await wait(300);
+        assert.equal((await seen())[0], 'a.txt=in a.txt c.txt=in c.txt');
+        assert.equal(await over(300), 'true,none');
+    });
     await check('a panic says why in the console, or calls the hook of the application', async () => {
         const panic = async () => {
             await page.eval('(window.said = [], console.error = text => { window.said.push(String(text)); }, 0)');

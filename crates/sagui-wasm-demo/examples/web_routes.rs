@@ -5,6 +5,7 @@
 #![allow(linker_messages)]
 
 use sagui::prelude::*;
+use sagui::system::PickedFile;
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
@@ -113,6 +114,19 @@ fn demo(router: Router<Route>) -> impl View {
             .width(200.0),
         page_stack(pages, routes).flex(1),
         keys,
+        drop_zone(card(text("Drop text files here")).height(60.0))
+            .accept_extensions(["txt"])
+            .on_files(|files, _| {
+                let read = |file: &PickedFile| {
+                    let text = String::from_utf8(file.read().unwrap()).unwrap();
+                    format!("{}={text}", file.name())
+                };
+                let state = files.iter().map(read).collect::<Vec<_>>().join(" ");
+                #[cfg(target_arch = "wasm32")]
+                report(&state);
+                #[cfg(not(target_arch = "wasm32"))]
+                drop(state);
+            }),
         // An empty label whose text is rebuilt on every change, to tell the page.
         text(move || {
             let state = format!("{} over={}", router.current().to_path(), pages.depth());

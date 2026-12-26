@@ -71,3 +71,4 @@ routes 720 320
 docks 720 300
 shapes 720 190 260
 web_page 720 280
+file_drop 720 320

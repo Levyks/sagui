@@ -366,17 +366,20 @@ impl WinitAppHandler {
                     sec.tree.dispatch_event(&Event::Ime(map_ime(ime)));
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             WindowEvent::HoveredFile(path) => {
                 if let Some(sec) = self.secondary_windows.get_mut(idx) {
                     sec.tree.file_hovered(path);
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             WindowEvent::HoveredFileCancelled => {
                 if let Some(sec) = self.secondary_windows.get_mut(idx) {
                     sec.tree.files_cancelled();
                     sec.window.request_redraw();
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             WindowEvent::DroppedFile(path) => {
                 if let Some(cb) = &mut self.on_file_drop {
                     cb(path.clone());

@@ -5,6 +5,7 @@ use super::{FocusPlace, NodeFlags, PendingAction, UiTree, WindowCommand, press};
 use crate::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use crate::geometry::{Point, Rect};
 use crate::id::NodeId;
+use crate::system::PickedFile;
 use smallvec::SmallVec;
 
 impl UiTree {
@@ -370,26 +371,26 @@ impl UiTree {
             | Event::MoveSelection { .. }
             | Event::TextTools { .. } => {}
             Event::DragLeave => {
-                if let Some(driver) = self.dnd {
-                    (driver.end_files)(self);
+                if let Some(driver) = self.file_drop {
+                    (driver.end)(self);
                 }
             }
             Event::FilesHovered { pos, .. } => {
-                if let Some(driver) = self.dnd {
-                    (driver.route_files)(self, pos, event);
+                if let Some(driver) = self.file_drop {
+                    (driver.route)(self, pos, event);
                 }
             }
-            Event::FilesDropped { pos, ref paths } => {
+            Event::FilesDropped { pos, ref files } => {
                 let taken = self
-                    .dnd
-                    .is_some_and(|driver| (driver.route_files)(self, pos, event));
+                    .file_drop
+                    .is_some_and(|driver| (driver.route)(self, pos, event));
                 if !taken && let Some(root) = self.root {
-                    for path in paths.iter() {
-                        self.dispatch_direct(root, &Event::FileDropped(path.clone()));
+                    for path in files.iter().filter_map(PickedFile::path) {
+                        self.dispatch_direct(root, &Event::FileDropped(path.to_owned()));
                     }
                 }
-                if let Some(driver) = self.dnd {
-                    (driver.end_files)(self);
+                if let Some(driver) = self.file_drop {
+                    (driver.end)(self);
                 }
             }
             Event::FileDropped(_) => {

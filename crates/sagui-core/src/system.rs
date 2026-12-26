@@ -257,7 +257,7 @@ enum Source {
     Read(Arc<Read>),
 }
 
-/// A file the user chose. It may be sent to another thread and read there.
+/// A file the user chose or dropped. It may be sent to another thread and read there.
 #[derive(Clone)]
 pub struct PickedFile {
     name: String,
@@ -353,6 +353,33 @@ impl PickedFile {
             }
             Source::Read(read) => read(),
         }
+    }
+}
+
+/// Of the same name and kind, with the same path, bytes or reader.
+impl PartialEq for PickedFile {
+    fn eq(&self, other: &Self) -> bool {
+        let same = match (&self.source, &other.source) {
+            (Source::Bytes(a), Source::Bytes(b)) => a == b,
+            (Source::Path(a), Source::Path(b)) => a == b,
+            (Source::Read(a), Source::Read(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        same && self.name == other.name && self.mime == other.mime
+    }
+}
+
+/// The file at this path, see [`PickedFile::from_path`].
+impl From<PathBuf> for PickedFile {
+    fn from(path: PathBuf) -> Self {
+        Self::from_path(path)
+    }
+}
+
+/// The file at this path, see [`PickedFile::from_path`].
+impl From<&str> for PickedFile {
+    fn from(path: &str) -> Self {
+        Self::from_path(path)
     }
 }
 

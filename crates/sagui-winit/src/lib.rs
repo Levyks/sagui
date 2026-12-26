@@ -181,6 +181,7 @@ use sagui_core::touch::TouchGesture;
 use sagui_core::tree::{ExternalPopupRequest, UiTree, WindowCommand};
 use secondary::SecondaryWindow;
 use std::cell::Cell;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -429,6 +430,7 @@ pub(crate) struct WinitAppHandler {
     pub(crate) icon_rgba: Option<(Vec<u8>, u32, u32)>,
     #[cfg_attr(not(windows), allow(dead_code))]
     backdrop: WindowBackdrop,
+    #[cfg(not(target_arch = "wasm32"))]
     on_file_drop: Option<Box<dyn FnMut(PathBuf)>>,
     on_backend: Option<sagui_core::platform::BackendCallback>,
     /// Set while no backend of the fallback order can draw.
@@ -682,6 +684,7 @@ impl WinitAppHandler {
             background: config.background,
             icon_rgba: config.icon_rgba,
             backdrop: config.backdrop,
+            #[cfg(not(target_arch = "wasm32"))]
             on_file_drop: config.on_file_drop,
             on_backend: config.on_backend,
             all_failed: false,
@@ -1592,6 +1595,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 // winit focuses the canvas when it is pressed, and `focus()` scrolls
                 // the page to what it focuses. This canvas is told not to.
                 text_agent::keep_page_still(&canvas);
+                sagui_core::host::page::set_canvas(Rc::new(canvas.clone()));
                 self.page_share = Some(page_share::PageShare::new(&canvas));
                 let style = canvas.style();
                 let _ = style.set_property("width", &format!("{}px", self.initial_size.width));
@@ -2317,14 +2321,18 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     w.request_redraw();
                 }
             }
-            // One event per file: `about_to_wait` delivers them together.
+            // One event per file: `about_to_wait` delivers them together. A browser has
+            // none of these; there `drop_zone` listens itself.
+            #[cfg(not(target_arch = "wasm32"))]
             WindowEvent::HoveredFile(path) => self.tree.file_hovered(path),
+            #[cfg(not(target_arch = "wasm32"))]
             WindowEvent::HoveredFileCancelled => {
                 self.tree.files_cancelled();
                 if let Some(w) = &self.window {
                     w.request_redraw();
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             WindowEvent::DroppedFile(path) => {
                 if let Some(cb) = &mut self.on_file_drop {
                     cb(path.clone());

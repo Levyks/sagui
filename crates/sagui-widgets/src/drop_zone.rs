@@ -4,12 +4,14 @@ use sagui_core::event::{DragDropEffects, DropInfo, Event, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::NodeId;
 use sagui_core::render::PaintCx;
+use sagui_core::system::PickedFile;
 use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, ViewExt, Widget};
 use smallvec::smallvec;
-use std::path::PathBuf;
-use std::rc::Rc;
 
-type OnFiles = Box<dyn FnMut(Vec<PathBuf>, DropInfo)>;
+#[cfg(target_arch = "wasm32")]
+mod page;
+
+type OnFiles = Box<dyn FnMut(Vec<PickedFile>, DropInfo)>;
 
 /// An area that files can be dropped on. Made by [`drop_zone`].
 ///
@@ -18,7 +20,11 @@ type OnFiles = Box<dyn FnMut(Vec<PathBuf>, DropInfo)>;
 ///
 /// let target = drop_zone(label("Drop pictures here"))
 ///     .accept_extensions(["png", "jpg"])
-///     .on_files(|paths, _| println!("{} files", paths.len()));
+///     .on_files(|files, _| {
+///         for file in files {
+///             println!("{}: {:?} bytes", file.name(), file.size());
+///         }
+///     });
 /// ```
 pub struct DropZone {
     modifiers: sagui_core::tree::Modifiers,
@@ -47,8 +53,10 @@ pub fn drop_zone<C: View>(child: C) -> DropZone {
 }
 
 impl DropZone {
-    /// Runs once for each drop, with all the files that were accepted.
-    pub fn on_files(mut self, f: impl FnMut(Vec<PathBuf>, DropInfo) + 'static) -> Self {
+    /// Runs once for each drop, with all the files that were accepted. Read one with
+    /// [`PickedFile::read`]; on a desktop it also has a [`path`](PickedFile::path). A
+    /// browser gives no path, and reads the files into memory before this runs.
+    pub fn on_files(mut self, f: impl FnMut(Vec<PickedFile>, DropInfo) + 'static) -> Self {
         self.on_files = Some(Box::new(f));
         self
     }
@@ -74,19 +82,20 @@ struct DropZoneWidget {
 }
 
 impl DropZoneWidget {
-    fn takes(&self, path: &std::path::Path) -> bool {
+    fn takes(&self, file: &PickedFile) -> bool {
         if self.extensions.is_empty() {
             return true;
         }
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
+        let name = file.name().to_lowercase();
         self.extensions.iter().any(|e| name.ends_with(e.as_str()))
     }
 
-    fn any(&self, paths: &Rc<[PathBuf]>) -> bool {
-        self.on_files.is_some() && paths.iter().any(|p| self.takes(p))
+    /// The same for a file that hovers.
+    fn would_take(&self, file: &PickedFile) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        return page::would_take(&self.extensions, file.mime());
+        #[cfg(not(target_arch = "wasm32"))]
+        self.takes(file)
     }
 }
 
@@ -98,6 +107,9 @@ impl DropZone {
 }
 impl View for DropZone {
     fn build(self, tree: &mut UiTree) -> NodeId {
+        tree.use_file_drop();
+        #[cfg(target_arch = "wasm32")]
+        page::listen();
         // First, so that the app's own `drop_highlight(false)` wins.
         let child = self.child.build(tree);
         let id = Built(
@@ -139,9 +151,15 @@ impl Widget for DropZoneWidget {
 
     fn event(&mut self, cx: &mut Cx<'_>, event: &Event, bounds: Rect, _: NodeFlags) -> Propagation {
         match event {
-            Event::FilesHovered { paths, .. } if self.any(paths) => Propagation::Stop,
-            Event::FilesDropped { pos, paths } if self.any(paths) => {
-                let files = paths.iter().filter(|p| self.takes(p)).cloned().collect();
+            Event::FilesHovered { files, .. }
+                if self.on_files.is_some() && files.iter().any(|f| self.would_take(f)) =>
+            {
+                Propagation::Stop
+            }
+            Event::FilesDropped { pos, files }
+                if self.on_files.is_some() && files.iter().any(|f| self.takes(f)) =>
+            {
+                let files = files.iter().filter(|f| self.takes(f)).cloned().collect();
                 let info = DropInfo::new(
                     Point::new(pos.x - bounds.x0, pos.y - bounds.y0),
                     DragDropEffects::COPY,

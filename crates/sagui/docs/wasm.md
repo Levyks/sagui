@@ -13,12 +13,12 @@ The browser host mounts one canvas in `#sagui-root` and draws it with one of two
 
 Choose `canvas` unless the page must look the same on every machine or you compare pixels. With both features enabled, `canvas` is used.
 
-Release builds of the documentation site's module, with its 73 demos, and of the small [counter](https://github.com/Levyks/sagui/blob/main/crates/sagui-wasm-demo/examples/web_counter.rs), in bytes, before and after gzip. JavaScript glue (about 70 KB, 12 KB gzipped) is not included.
+Release builds of the documentation site's module, with its 74 demos, and of the small [counter](https://github.com/Levyks/sagui/blob/main/crates/sagui-wasm-demo/examples/web_counter.rs), in bytes, before and after gzip. JavaScript glue (about 70 KB, 12 KB gzipped) is not included.
 
 | | `canvas` | `sw` |
 | --- | --- | --- |
-| Documentation site | 3,422,418 / 1,247,802 | not built |
-| Counter and text field | 1,078,538 / 404,897 | 2,118,334 / 777,704 |
+| Documentation site | 3,488,288 / 1,264,456 | not built |
+| Counter and text field | 1,076,394 / 404,535 | 2,118,334 / 777,704 |
 | Font the page must also load | none | 310,252 / 146,635 (Inter Regular) |
 
 ### Frame times
@@ -162,6 +162,6 @@ node scripts/routes-smoke.mjs
 node scripts/routes-smoke.mjs --browser=firefox
 ```
 
-`routes-smoke.mjs` tests the address, Back, Forward, reload, pasted and unknown paths, a guard, the back button of a mouse, Ctrl+click on a link and what a panic writes to the console. A server for such an application answers every path of a page with `index.html`, and the page has a `<base href>` for the folder it is in.
+`routes-smoke.mjs` tests the address, Back, Forward, reload, pasted and unknown paths, a guard, the back button of a mouse, Ctrl+click on a link, files dropped on a `drop_zone` and what a panic writes to the console. A server for such an application answers every path of a page with `index.html`, and the page has a `<base href>` for the folder it is in.
 
 Both renderers pass both checks in Chrome 159 and Firefox 162 on Windows. Safari has not been tried.

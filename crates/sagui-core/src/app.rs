@@ -265,6 +265,7 @@ impl App {
     }
 
     /// Registers a callback invoked when the user drops a file from the OS onto the window.
+    /// On a desktop only: in a browser use `drop_zone`, since files have no path there.
     pub fn on_file_drop(mut self, f: impl FnMut(std::path::PathBuf) + 'static) -> Self {
         self.config.on_file_drop = Some(Box::new(f));
         self

@@ -5,6 +5,7 @@ use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::NodeId;
 use sagui_core::reactive::{RwSignal, signal};
 use sagui_core::render::PaintCx;
+use sagui_core::system::PickedFile;
 use sagui_core::touch::TouchPhase;
 use sagui_core::tree::{CursorType, Cx, DragSource, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use sagui_widgets::{
@@ -539,7 +540,7 @@ fn a_drop_zone_takes_all_the_files_of_a_drop_in_one_call() {
         label("outside").height(40.0),
         drop_zone(label("zone").height(80.0))
             .accept_extensions(["png", ".TXT"])
-            .on_files(move |files, info| c.borrow_mut().push((files, info)))
+            .on_files(move |files, info| c.borrow_mut().push((where_from(&files), info)))
             .on_drag_over(move |v| over.set(v)),
     ));
     let mut ui = TestHarness::new(view);
@@ -564,6 +565,27 @@ fn a_drop_zone_takes_all_the_files_of_a_drop_in_one_call() {
     assert_eq!(calls[0].0, paths(&["a.PNG", "c.txt"]));
     assert_eq!(calls[0].1.position, Point::new(10.0, 5.0));
     assert!(!over.get());
+}
+
+fn where_from(files: &[PickedFile]) -> Vec<PathBuf> {
+    files.iter().map(|f| f.path().unwrap().to_owned()).collect()
+}
+
+#[test]
+fn a_dropped_file_without_a_path_can_be_read() {
+    let seen = log::<(String, Vec<u8>)>();
+    let c = seen.clone();
+    let view = drop_zone(label("zone").height(80.0))
+        .accept_extensions(["csv"])
+        .on_files(move |files, _| {
+            let read = |file: &PickedFile| (file.name().to_owned(), file.read().unwrap());
+            c.borrow_mut().extend(files.iter().map(read));
+        });
+    let mut ui = TestHarness::new(view);
+    let at = ui.by_text("zone").center();
+    let made = |name| PickedFile::from_bytes(name, "", *b"1;2");
+    ui.drop_files(at, [made("a.csv"), made("b.txt")]);
+    assert_eq!(*seen.borrow(), [("a.csv".to_owned(), b"1;2".to_vec())]);
 }
 
 /// A root widget written for 0.4 still hears of files nothing else took.
@@ -602,8 +624,8 @@ fn files_nothing_takes_reach_the_root_one_by_one() {
 fn files_a_host_reports_one_by_one_arrive_together() {
     let calls = log::<Vec<PathBuf>>();
     let c = calls.clone();
-    let view =
-        drop_zone(label("zone").height(80.0)).on_files(move |files, _| c.borrow_mut().push(files));
+    let view = drop_zone(label("zone").height(80.0))
+        .on_files(move |files, _| c.borrow_mut().push(where_from(&files)));
     let mut ui = TestHarness::new(view);
     let at = ui.by_text("zone").center();
     let tree = &mut ui.tree;

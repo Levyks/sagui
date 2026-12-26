@@ -32,7 +32,7 @@ A new look, new data controls, Android and an inspector, with breaking changes. 
 - `dialog` with `dialog_buttons`, and `toasts()` for notifications with a kind, an action and a duration.
 - `text_input(..).suggestions(..)`, `date_range_picker`, `time_input`, `range_slider`, `segmented`, `radio_group`, `badge`, `count_pill`, `breadcrumbs`, `empty_state`, `skeleton`, `virtual_list`, `virtual_grid`, `form_field`, `command_palette`, `icon_button`, `icon(..)` and `tooltip_view`.
 - `code_box` for code, JSON and XML, with highlighting, line numbers and a read-only form. Languages are values such as `syntax::JSON`, and you can define your own.
-- Drag and drop between views, and files dropped on a view with `drop_zone`. Tabs can be reordered and moved between strips; those that do not fit are listed in a menu, which can also close them.
+- Drag and drop between views, and files dropped on a view with `drop_zone`, in a browser too: it gives a `PickedFile` for each, with a name and contents, and a path on a desktop. Tabs can be reordered and moved between strips; those that do not fit are listed in a menu, which can also close them.
 - `breakpoints` and `responsive`, for another layout when there is less room.
 - Popups opened from code, with `cx.popup(view)`, choose their side and alignment, where focus goes and what closes them.
 - `text_handle` reads and sets the selection of a text box, inserts, replaces, scrolls and undoes. Undo stores changes instead of copies, and typing in long texts is many times faster.

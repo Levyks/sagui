@@ -89,4 +89,5 @@ demos! {
     routes
     docks
     shapes
+    file_drop
 }

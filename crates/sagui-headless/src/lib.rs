@@ -533,24 +533,27 @@ impl TestHarness {
         self.tree.is_dragging()
     }
 
-    /// Files from another application are over `pos`.
-    pub fn hover_files<P: Into<std::path::PathBuf>>(
+    /// Files from another application are over `pos`: paths, or
+    /// [`PickedFile`](sagui_core::system::PickedFile)s.
+    pub fn hover_files<F: Into<sagui_core::system::PickedFile>>(
         &mut self,
         pos: Point,
-        paths: impl IntoIterator<Item = P>,
+        files: impl IntoIterator<Item = F>,
     ) {
-        let paths = paths.into_iter().map(Into::into).collect();
-        self.dispatch(Event::FilesHovered { pos, paths });
+        let files = files.into_iter().map(Into::into).collect();
+        self.dispatch(Event::FilesHovered { pos, files });
     }
 
-    /// Drops files at `pos`, all in one event.
-    pub fn drop_files<P: Into<std::path::PathBuf>>(
+    /// Drops files at `pos`, all in one event: paths, or
+    /// [`PickedFile`](sagui_core::system::PickedFile)s, which can have contents without
+    /// a file on disk.
+    pub fn drop_files<F: Into<sagui_core::system::PickedFile>>(
         &mut self,
         pos: Point,
-        paths: impl IntoIterator<Item = P>,
+        files: impl IntoIterator<Item = F>,
     ) {
-        let paths = paths.into_iter().map(Into::into).collect();
-        self.dispatch(Event::FilesDropped { pos, paths });
+        let files = files.into_iter().map(Into::into).collect();
+        self.dispatch(Event::FilesDropped { pos, files });
     }
 
     /// The hovering files left the window without being dropped.

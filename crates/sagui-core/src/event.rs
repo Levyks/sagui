@@ -1,4 +1,5 @@
 use crate::geometry::{Point, Rect};
+use crate::system::PickedFile;
 use bitflags::bitflags;
 use rustc_hash::FxHashMap;
 use std::any::{Any, TypeId};
@@ -194,20 +195,20 @@ pub enum Event {
     FocusGained,
     FocusLost,
     /// One dropped file, sent to the root widget when nothing took
-    /// [`Event::FilesDropped`].
+    /// [`Event::FilesDropped`]. Never in a browser, where files have no path.
     FileDropped(std::path::PathBuf),
     /// Files from another application are over the window. Return
     /// [`Propagation::Stop`] to be their target. Sent again as they move.
     FilesHovered {
         pos: Point,
-        /// The full path of each file.
-        paths: Rc<[std::path::PathBuf]>,
+        /// A browser tells only the MIME type of each until they are dropped: the
+        /// names are made up and the files empty.
+        files: Rc<[PickedFile]>,
     },
     /// The files of one drop, all together. Return [`Propagation::Stop`] to take them.
     FilesDropped {
         pos: Point,
-        /// The full path of each file.
-        paths: Rc<[std::path::PathBuf]>,
+        files: Rc<[PickedFile]>,
     },
     /// A drag started by this widget ([`Cx::start_drag`](crate::tree::Cx::start_drag))
     /// got under way.

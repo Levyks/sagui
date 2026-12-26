@@ -1266,6 +1266,8 @@ pub struct UiTree {
     file_target: Option<NodeId>,
     /// Set once something asks for drag and drop.
     dnd: Option<&'static drag::Driver>,
+    file_drop: Option<&'static drag::FileDriver>,
+    #[cfg(not(target_arch = "wasm32"))]
     files: Option<Box<drag::Files>>,
     drop_ink: Option<Rect>,
     finger: finger::Finger,
@@ -1537,6 +1539,8 @@ impl UiTree {
             long_press: None,
             file_target: None,
             dnd: None,
+            file_drop: None,
+            #[cfg(not(target_arch = "wasm32"))]
             files: None,
             drop_ink: None,
             finger: Default::default(),

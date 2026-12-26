@@ -64,12 +64,20 @@ language.
 ```rust,ignore
 drop_zone(card(label("Drop images here")))
     .accept_extensions(["png", "jpg"])
-    .on_files(|paths: Vec<PathBuf>, info| { /* one call for each drop */ })
+    .on_files(|files, info| {
+        // One call for each drop.
+        for file in files {
+            println!("{}: {:?}", file.name(), file.read());
+        }
+    })
 ```
 
+The files are those that [`pick_files`](system.md) gives too: a name, a MIME type, a size
+and `read()`. On a desktop `file.path()` says where the file is.
+
 `drop_zone` is outlined while files it would take are over it; `on_drag_over` and
-`drop_highlight` work on it too. `App::on_file_drop` still runs once per file, wherever
-it was dropped. A file nothing takes also reaches the root widget as
+`drop_highlight` work on it too. On a desktop `App::on_file_drop` still runs once per
+file, wherever it was dropped, and a file nothing takes also reaches the root widget as
 `Event::FileDropped`. Give the same action a button for people who do not drag.
 
 | Platform | Files dropped | Which view |
@@ -78,7 +86,7 @@ it was dropped. A file nothing takes also reaches the root widget as
 | macOS | Yes | Unreliable, see below |
 | Linux, X11 | Yes | The one under the pointer, also while hovering |
 | Linux, Wayland | No | winit 0.30 has no file drop there |
-| Web | No | winit 0.30 has no file drop there |
+| Browser | Yes, on a `drop_zone` | The one under the pointer, also while hovering |
 
 winit 0.30 reports no pointer position with a file drop, and no pointer movement
 arrives while another application drags over the window. On Windows sagui asks the
@@ -87,6 +95,12 @@ server. On macOS it can only use where the pointer was last seen in the window, 
 usually where it left it or the top left corner. There, a window with one drop zone
 should make that zone cover the whole window. X11 has been tried with a test program as
 the source, not with a file manager.
+
+In a browser a file has no path, and its content is in memory before `on_files` runs. A
+folder cannot be read and is left out. Until the drop a browser tells only the kinds of
+the files, so `accept_extensions` lights the zone up by those and decides by name at the
+drop. With a `drop_zone` in the application, files dropped beside it do nothing; without
+one the browser opens them, as on any page.
 
 ## Reordering
 
@@ -228,8 +242,8 @@ selected, or the last one if it was at the end.
 ## Widgets that handle their own rows
 
 A widget that draws many items itself uses events in place of the modifiers. Call
-`tree.use_drag_and_drop()` when it is built, so that long presses and file events
-reach it.
+`tree.use_drag_and_drop()` when it is built, so that long presses reach it, and
+`tree.use_file_drop()` for files.
 
 1. On `Event::PointerDown`, call
    `cx.start_drag(DragSource::new(RowDrag { .. }).label("3 invoices"))`. The drag
@@ -282,4 +296,5 @@ Copy and paste already carries text between applications everywhere.
 `ui.button("A").drag_to(point)` presses, moves in steps and releases.
 `ui.by_test_id("target").center()` gives the point. `press_at`, `move_to` and
 `release_at` hold a drag midway, `drag_with_modifiers` holds keys, and
-`hover_files`, `drop_files` and `cancel_files` stand in for the file manager.
+`hover_files`, `drop_files` and `cancel_files` stand in for the file manager. They take
+paths, or `PickedFile::from_bytes(..)` for contents without a file on disk.

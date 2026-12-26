@@ -16,9 +16,12 @@ use crate::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size, Vec2};
 use crate::id::NodeId;
 use crate::render::{PaintCx, RenderList};
 use crate::style::{FontFamily, FontSpec, Theme};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::system::PickedFile;
 use smallvec::{SmallVec, smallvec};
 use std::any::TypeId;
 use std::cell::RefCell;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 use std::rc::Rc;
 use web_time::Duration;
@@ -45,43 +48,45 @@ type Start = Box<dyn FnOnce(&mut UiTree) -> Option<DragSource>>;
 pub(crate) struct Driver {
     pub(super) press: fn(&mut UiTree, Point),
     pub(super) long_press: fn(&mut UiTree, Duration) -> Option<Duration>,
-    pub(super) route_files: fn(&mut UiTree, Point, &Event) -> bool,
-    pub(super) end_files: fn(&mut UiTree),
-    pub(super) file: fn(&mut UiTree, Option<PathBuf>, bool),
-    pub(super) deliver_files: fn(&mut UiTree, Point) -> bool,
     pub(super) paint: fn(&mut UiTree, &mut RenderList, &Theme),
 }
-
-/// No browser backend reports dropped files, so a browser build leaves their code out.
-const FILES: bool = !cfg!(target_arch = "wasm32");
 
 pub(super) static DRIVER: Driver = Driver {
     press: UiTree::arm_at,
     long_press: UiTree::fire_long_press,
-    route_files: if FILES {
-        UiTree::route_files
-    } else {
-        |_, _, _| false
-    },
-    end_files: if FILES { UiTree::end_files } else { |_| {} },
-    file: if FILES {
-        UiTree::note_file
-    } else {
-        |_, _, _| {}
-    },
-    deliver_files: if FILES {
-        UiTree::deliver_noted_files
-    } else {
-        |_, _| false
-    },
     paint: UiTree::paint_drop_marks,
 };
 
+/// The entry points of the tree into files dragged in from other applications. Only
+/// [`UiTree::use_file_drop`] refers to it, so that an app without a place for them
+/// links none of this.
+pub(super) struct FileDriver {
+    pub(super) route: fn(&mut UiTree, Point, &Event) -> bool,
+    pub(super) end: fn(&mut UiTree),
+    #[cfg(not(target_arch = "wasm32"))]
+    note: fn(&mut UiTree, Option<PathBuf>, bool),
+    waiting: fn(&UiTree) -> bool,
+    deliver: fn(&mut UiTree, Point) -> bool,
+}
+
+static FILE_DRIVER: FileDriver = FileDriver {
+    route: UiTree::route_files,
+    end: UiTree::end_files,
+    #[cfg(not(target_arch = "wasm32"))]
+    note: UiTree::note_file,
+    #[cfg(not(target_arch = "wasm32"))]
+    waiting: |tree| tree.files.is_some(),
+    #[cfg(target_arch = "wasm32")]
+    waiting: |_| crate::host::page::has_news(),
+    deliver: UiTree::deliver_noted_files,
+};
+
 /// Files a host has reported and not yet seen delivered.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 pub(super) struct Files {
-    hovering: Vec<PathBuf>,
-    dropped: Vec<PathBuf>,
+    hovering: Vec<PickedFile>,
+    dropped: Vec<PickedFile>,
     /// Where the hover was last reported, `None` if it has not been.
     at: Option<Point>,
 }
@@ -710,80 +715,116 @@ impl UiTree {
     }
 
     /// Turns on what the tree does for drag and drop without a modifier asking: long
-    /// presses reach widgets as [`Event::LongPress`], and file drags are routed to the
-    /// widget under them. A widget of your own that handles these calls it when it is
-    /// built. Every `draggable`, `on_drop` and `drop_zone` does the same.
+    /// presses reach widgets as [`Event::LongPress`]. A widget of your own that handles
+    /// them calls it when it is built. Every `draggable` and `on_drop` does the same.
     pub fn use_drag_and_drop(&mut self) {
         self.dnd = Some(&DRIVER);
     }
 
+    /// Sends files dragged in from other applications to the widget under them, as
+    /// [`Event::FilesHovered`] and [`Event::FilesDropped`]. A widget of your own that
+    /// handles these calls it when it is built, as `drop_zone` does.
+    ///
+    /// In a browser only `drop_zone` hears of files: build one in your application.
+    pub fn use_file_drop(&mut self) {
+        self.file_drop = Some(&FILE_DRIVER);
+    }
+
     /// A host reports one of the files being dragged over its window. Call
     /// [`deliver_files`](Self::deliver_files) after the events of the same turn.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn file_hovered(&mut self, path: PathBuf) {
-        if let Some(driver) = self.dnd {
-            (driver.file)(self, Some(path), false);
+        if let Some(driver) = self.file_drop {
+            (driver.note)(self, Some(path), false);
         }
     }
 
-    /// A host reports one dropped file. Without any drop target it goes to the root
+    /// A host reports one dropped file. Without any place for files it goes to the root
     /// as [`Event::FileDropped`] at once.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn file_dropped(&mut self, path: PathBuf) {
-        match self.dnd {
-            Some(driver) => (driver.file)(self, Some(path), true),
+        match self.file_drop {
+            Some(driver) => (driver.note)(self, Some(path), true),
             None => self.dispatch_event(&Event::FileDropped(path)),
         }
     }
 
     /// The files left the window without being dropped.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn files_cancelled(&mut self) {
-        if let Some(driver) = self.dnd {
-            (driver.file)(self, None, false);
+        if let Some(driver) = self.file_drop {
+            (driver.note)(self, None, false);
         }
     }
 
     /// Whether [`deliver_files`](Self::deliver_files) has anything to do, so that a
     /// host only asks where the pointer is when it matters.
     pub fn files_waiting(&self) -> bool {
-        self.files.is_some()
+        self.file_drop.is_some_and(|driver| (driver.waiting)(self))
     }
 
     /// Sends the files reported so far, together, with the pointer at `pos`. Returns
     /// whether files still hover, so that a host that can follow the pointer calls
     /// again soon.
     pub fn deliver_files(&mut self, pos: Point) -> bool {
-        match self.dnd {
-            Some(driver) => (driver.deliver_files)(self, pos),
+        match self.file_drop {
+            Some(driver) => (driver.deliver)(self, pos),
             None => false,
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn note_file(&mut self, path: Option<PathBuf>, dropped: bool) {
         let Some(path) = path else {
             self.files = None;
             self.dispatch_event(&Event::DragLeave);
             return;
         };
+        let file = PickedFile::from_path(path);
         let files = self.files.get_or_insert_default();
         if dropped {
-            files.dropped.push(path);
+            files.dropped.push(file);
         } else {
-            files.hovering.push(path);
+            files.hovering.push(file);
             files.at = None;
         }
     }
 
+    /// What the page told of, with places of its own.
+    #[cfg(target_arch = "wasm32")]
+    fn deliver_noted_files(&mut self, _: Point) -> bool {
+        use crate::host::page::{self, FileNews};
+        for news in page::take_news() {
+            match news {
+                FileNews::Over(pos, files) => {
+                    self.dispatch_event(&Event::FilesHovered { pos, files })
+                }
+                FileNews::Left => self.dispatch_event(&Event::DragLeave),
+                FileNews::Dropped(pos, files) => {
+                    self.dispatch_event(&Event::FilesDropped { pos, files })
+                }
+            }
+            page::set_wanted(self.file_target.is_some());
+        }
+        false
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn deliver_noted_files(&mut self, pos: Point) -> bool {
         let Some(mut files) = self.files.take() else {
             return false;
         };
         if !files.dropped.is_empty() {
-            let paths = std::mem::take(&mut files.dropped).into();
-            self.dispatch_event(&Event::FilesDropped { pos, paths });
+            let files = std::mem::take(&mut files.dropped).into();
+            self.dispatch_event(&Event::FilesDropped { pos, files });
             return false;
         }
         if files.at.replace(pos) != Some(pos) {
-            let paths = files.hovering.as_slice().into();
-            self.dispatch_event(&Event::FilesHovered { pos, paths });
+            let hovering = files.hovering.as_slice().into();
+            self.dispatch_event(&Event::FilesHovered {
+                pos,
+                files: hovering,
+            });
         }
         self.files = Some(files);
         true

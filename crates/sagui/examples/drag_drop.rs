@@ -4,7 +4,6 @@
 //! way to do the same. Escape cancels a drag.
 
 use sagui::prelude::*;
-use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Task(u32);
@@ -95,13 +94,8 @@ fn view(board: Board) -> impl View {
             .padding(Insets::uniform(16.0)),
         )
         .accept_extensions(["txt", "md"])
-        .on_files(move |dropped: Vec<PathBuf>, _| {
-            files.set(
-                dropped
-                    .iter()
-                    .filter_map(|p| Some(p.file_name()?.to_string_lossy().into_owned()))
-                    .collect(),
-            );
+        .on_files(move |dropped, _| {
+            files.set(dropped.iter().map(|file| file.name().to_owned()).collect());
         })
         .test_id("files"),
     ]

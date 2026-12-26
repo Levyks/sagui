@@ -1504,11 +1504,7 @@ fn overlays(toasts: Toasts, search: RwSignal<bool>) -> impl View {
                 card(text(move || dropped.get()).muted().wrap()).padding(Insets::uniform(16.0))
             )
             .on_files(move |files, _| {
-                let names: Vec<_> = files
-                    .iter()
-                    .filter_map(|path| path.file_name())
-                    .map(|name| name.to_string_lossy())
-                    .collect();
+                let names: Vec<_> = files.iter().map(|file| file.name()).collect();
                 dropped.set(format!("Dropped {}", names.join(", ")));
             })
         ),
