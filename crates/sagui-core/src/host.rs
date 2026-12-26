@@ -269,16 +269,16 @@ pub fn pc_shortcuts() -> bool {
 #[cfg(target_arch = "wasm32")]
 #[doc(hidden)]
 pub mod page {
+    use crate::event::DroppedFiles;
     use crate::geometry::Point;
-    use crate::system::PickedFile;
     use std::any::Any;
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     pub enum FileNews {
-        Over(Point, Rc<[PickedFile]>),
+        Over(Point, DroppedFiles),
         Left,
-        Dropped(Point, Rc<[PickedFile]>),
+        Dropped(Point, DroppedFiles),
     }
 
     thread_local! {

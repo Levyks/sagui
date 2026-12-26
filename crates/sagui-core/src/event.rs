@@ -132,6 +132,64 @@ pub enum Key {
     Char(char),
 }
 
+/// The files of a file event. Reads as a slice of [`PickedFile`].
+// Behind a trait object, so that the code for files is only in a program that makes
+// one of these and not in every one that handles an `Event`.
+#[derive(Clone)]
+pub struct DroppedFiles(Rc<dyn FileList>);
+
+trait FileList {
+    fn files(&self) -> &[PickedFile];
+    fn same(&self, other: &DroppedFiles) -> bool;
+    fn write(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result;
+}
+
+impl FileList for Vec<PickedFile> {
+    fn files(&self) -> &[PickedFile] {
+        self
+    }
+
+    fn same(&self, other: &DroppedFiles) -> bool {
+        self[..] == **other
+    }
+
+    fn write(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self, f)
+    }
+}
+
+impl std::ops::Deref for DroppedFiles {
+    type Target = [PickedFile];
+
+    fn deref(&self) -> &[PickedFile] {
+        self.0.files()
+    }
+}
+
+impl From<Vec<PickedFile>> for DroppedFiles {
+    fn from(files: Vec<PickedFile>) -> Self {
+        Self(Rc::new(files))
+    }
+}
+
+impl FromIterator<PickedFile> for DroppedFiles {
+    fn from_iter<I: IntoIterator<Item = PickedFile>>(files: I) -> Self {
+        Self::from(files.into_iter().collect::<Vec<_>>())
+    }
+}
+
+impl PartialEq for DroppedFiles {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.same(other)
+    }
+}
+
+impl std::fmt::Debug for DroppedFiles {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.write(f)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Event {
@@ -203,12 +261,12 @@ pub enum Event {
         pos: Point,
         /// A browser tells only the MIME type of each until they are dropped: the
         /// names are made up and the files empty.
-        files: Rc<[PickedFile]>,
+        files: DroppedFiles,
     },
     /// The files of one drop, all together. Return [`Propagation::Stop`] to take them.
     FilesDropped {
         pos: Point,
-        files: Rc<[PickedFile]>,
+        files: DroppedFiles,
     },
     /// A drag started by this widget ([`Cx::start_drag`](crate::tree::Cx::start_drag))
     /// got under way.

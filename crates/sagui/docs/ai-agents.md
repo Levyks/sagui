@@ -11,7 +11,14 @@ The user interface is built with sagui, a Rust GUI library. Do not guess its API
 Its guides are Markdown files in the package. `cargo metadata --format-version 1`
 has the folder: `manifest_path` of the package `sagui`. Read `docs/ai-agents.md`
 there first. It says what else to read, and how to check your work.
+After every change of the interface, start the application and check it with the
+sagui inspector: with the MCP tools of `sagui-inspect` (`look`, `act`, `problems`,
+`picture`, `window`) if you have them, else with its commands. Compiling is not
+enough, and neither is a picture. Fix what `problems` reports before you say it is
+done.
 ```
+
+Then give the agent the inspector, which is what lets it see and use what it builds. The MCP server is the better way for an agent that can take one, since its tools are always in sight: [how to add it](#the-inspector-as-an-mcp-server).
 
 ## Where the guides are
 
@@ -89,7 +96,7 @@ Agents made these while building with sagui, some of them more than once:
    ui.expect_text("Saved");
    ```
 
-3. **Look at the real application** with the [inspector](inspector.md):
+3. **Use the real application** with the [inspector](inspector.md), after every change of what is on screen and not only at the end. With the MCP server, call its tools; these are the same as commands:
 
    ```sh
    sagui-inspect run -- cargo run --features sagui/inspect
@@ -105,7 +112,9 @@ Agents made these while building with sagui, some of them more than once:
 
 "This widget" is the one that `sagui-inspect selected` prints: the user picked it in the window of the inspector. If `sagui-inspect` is missing, `cargo install sagui-inspector` installs it. Ask before you do.
 
-An agent that speaks the Model Context Protocol can use the server instead, `sagui-inspect mcp`, with the tools `look`, `act`, `problems`, `picture` and `window`. For Claude Code:
+### The inspector as an MCP server
+
+Recommended for every agent that speaks the Model Context Protocol. `sagui-inspect mcp` has five tools: `look` for what is on screen, `act` to click, type and press keys, `problems` for cut off text, covered controls and missing names, `picture`, and `window` for its size and theme. For Claude Code:
 
 ```sh
 claude mcp add sagui-inspect -- sagui-inspect mcp

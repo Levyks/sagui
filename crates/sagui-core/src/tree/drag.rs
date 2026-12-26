@@ -16,7 +16,6 @@ use crate::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size, Vec2};
 use crate::id::NodeId;
 use crate::render::{PaintCx, RenderList};
 use crate::style::{FontFamily, FontSpec, Theme};
-#[cfg(not(target_arch = "wasm32"))]
 use crate::system::PickedFile;
 use smallvec::{SmallVec, smallvec};
 use std::any::TypeId;
@@ -61,7 +60,7 @@ pub(super) static DRIVER: Driver = Driver {
 /// [`UiTree::use_file_drop`] refers to it, so that an app without a place for them
 /// links none of this.
 pub(super) struct FileDriver {
-    pub(super) route: fn(&mut UiTree, Point, &Event) -> bool,
+    pub(super) route: fn(&mut UiTree, Point, &Event),
     pub(super) end: fn(&mut UiTree),
     #[cfg(not(target_arch = "wasm32"))]
     note: fn(&mut UiTree, Option<PathBuf>, bool),
@@ -84,7 +83,7 @@ static FILE_DRIVER: FileDriver = FileDriver {
 /// Files a host has reported and not yet seen delivered.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
-pub(super) struct Files {
+struct Files {
     hovering: Vec<PickedFile>,
     dropped: Vec<PickedFile>,
     /// Where the hover was last reported, `None` if it has not been.
@@ -781,7 +780,10 @@ impl UiTree {
             return;
         };
         let file = PickedFile::from_path(path);
-        let files = self.files.get_or_insert_default();
+        let noted = self.files.get_or_insert_with(|| Box::new(Files::default()));
+        let Some(files) = noted.downcast_mut::<Files>() else {
+            return;
+        };
         if dropped {
             files.dropped.push(file);
         } else {
@@ -811,7 +813,8 @@ impl UiTree {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn deliver_noted_files(&mut self, pos: Point) -> bool {
-        let Some(mut files) = self.files.take() else {
+        let noted = self.files.take().map(|noted| noted.downcast::<Files>());
+        let Some(Ok(mut files)) = noted else {
             return false;
         };
         if !files.dropped.is_empty() {
@@ -820,7 +823,7 @@ impl UiTree {
             return false;
         }
         if files.at.replace(pos) != Some(pos) {
-            let hovering = files.hovering.as_slice().into();
+            let hovering = files.hovering.clone().into();
             self.dispatch_event(&Event::FilesHovered {
                 pos,
                 files: hovering,
@@ -940,8 +943,9 @@ impl UiTree {
         self.needs_paint = true;
     }
 
-    /// Finds the target of hovering or dropped files. Returns whether one took them.
-    fn route_files(&mut self, pos: Point, event: &Event) -> bool {
+    /// Finds the target of hovering or dropped files. Dropped ones that none takes go
+    /// to the root.
+    fn route_files(&mut self, pos: Point, event: &Event) {
         let target = self.hit_test(pos).and_then(|hit| {
             self.ancestor_path(hit).into_iter().find(|&id| {
                 self.can_interact(id) && self.dispatch_direct(id, event) == Propagation::Stop
@@ -957,7 +961,16 @@ impl UiTree {
             }
             self.needs_paint = true;
         }
-        target.is_some()
+        if let Event::FilesDropped { files, .. } = event {
+            if target.is_none()
+                && let Some(root) = self.root
+            {
+                for path in files.iter().filter_map(PickedFile::path) {
+                    self.dispatch_direct(root, &Event::FileDropped(path.to_owned()));
+                }
+            }
+            self.end_files();
+        }
     }
 
     fn end_files(&mut self) {

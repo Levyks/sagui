@@ -541,6 +541,7 @@ impl TestHarness {
         files: impl IntoIterator<Item = F>,
     ) {
         let files = files.into_iter().map(Into::into).collect();
+        self.tree.use_file_drop();
         self.dispatch(Event::FilesHovered { pos, files });
     }
 
@@ -553,6 +554,7 @@ impl TestHarness {
         files: impl IntoIterator<Item = F>,
     ) {
         let files = files.into_iter().map(Into::into).collect();
+        self.tree.use_file_drop();
         self.dispatch(Event::FilesDropped { pos, files });
     }
 

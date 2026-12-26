@@ -5,7 +5,6 @@ use super::{FocusPlace, NodeFlags, PendingAction, UiTree, WindowCommand, press};
 use crate::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use crate::geometry::{Point, Rect};
 use crate::id::NodeId;
-use crate::system::PickedFile;
 use smallvec::SmallVec;
 
 impl UiTree {
@@ -375,22 +374,10 @@ impl UiTree {
                     (driver.end)(self);
                 }
             }
-            Event::FilesHovered { pos, .. } => {
+            // Without a place for files a host sends none of these.
+            Event::FilesHovered { pos, .. } | Event::FilesDropped { pos, .. } => {
                 if let Some(driver) = self.file_drop {
                     (driver.route)(self, pos, event);
-                }
-            }
-            Event::FilesDropped { pos, ref files } => {
-                let taken = self
-                    .file_drop
-                    .is_some_and(|driver| (driver.route)(self, pos, event));
-                if !taken && let Some(root) = self.root {
-                    for path in files.iter().filter_map(PickedFile::path) {
-                        self.dispatch_direct(root, &Event::FileDropped(path.to_owned()));
-                    }
-                }
-                if let Some(driver) = self.file_drop {
-                    (driver.end)(self);
                 }
             }
             Event::FileDropped(_) => {

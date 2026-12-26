@@ -1268,7 +1268,9 @@ pub struct UiTree {
     dnd: Option<&'static drag::Driver>,
     file_drop: Option<&'static drag::FileDriver>,
     #[cfg(not(target_arch = "wasm32"))]
-    files: Option<Box<drag::Files>>,
+    /// A `drag::Files`, whose type only the driver knows: the tree of every program
+    /// would carry the code to drop one.
+    files: Option<Box<dyn std::any::Any>>,
     drop_ink: Option<Rect>,
     finger: finger::Finger,
     /// What screen readers were last told to say, and how many times they were told.
