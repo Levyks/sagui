@@ -1,0 +1,4 @@
+title = "Sua cesta"
+add = "Pôr uma maçã"
+apples = { one = "{count} maçã", other = "{count} maçãs" }
+weight = "{kilos} kg ao todo"

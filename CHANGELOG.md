@@ -73,7 +73,7 @@ A new look, new data controls, Android and an inspector, with breaking changes. 
 
 **Languages**
 
-- New crates `sagui-charts`, with line charts and sparklines, and `sagui-extras`, with a hex view.
+- New crates `sagui-charts`, with line charts and sparklines, and `sagui-extras`, with a hex view. See [Charts, bytes and web pages](crates/sagui/docs/more-crates.md).
 - New crate `sagui-i18n`: the texts of your application in every language, as typed fields (`t.greetings.hello`) from one TOML file for each. Missing messages and wrong parameters or plural forms stop the build, and texts, plurals and decimals follow the language live. See [Translations](crates/sagui/docs/translations.md).
 - `sagui::system::languages()` gives the languages the user chose, and `localization::for_user([..])` starts in the closest one the application has: pt-PT gets pt-BR before the user's next language. `sagui-i18n` has `locale_for_user([..])`.
 - `host::localization()` is the live locale of a window, for crates that translate text. A window title or tray tooltip that depends on the language is right from the first frame.

@@ -6,6 +6,8 @@ use sagui_site_demos::{DEMOS, theme};
 /// Every demo, at the size it has on a wide page and on a phone.
 #[test]
 fn nothing_is_cut_off_and_everything_has_a_name() {
+    // Made here, so that it outlives each demo.
+    sagui_site_demos::language();
     let mut wrong = Vec::new();
     for line in include_str!("../sizes.txt").lines() {
         let mut parts = line.split_whitespace();
@@ -13,6 +15,10 @@ fn nothing_is_cut_off_and_everything_has_a_name() {
         let mut number = || parts.next().map(|n| n.parse::<f64>().unwrap());
         let (width, height) = (number().unwrap(), number().unwrap());
         let phone = (350.0_f64.min(width), number().unwrap_or(height));
+        // Only in the browser: see demos.rs.
+        if name == "web_page" {
+            continue;
+        }
         let (_, build) = DEMOS.iter().find(|(id, _)| *id == name).expect(name);
         for (width, height) in [(width, height), phone] {
             let density = if name.starts_with("phone_") { 2 } else { 0 };

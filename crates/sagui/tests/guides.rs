@@ -1940,3 +1940,39 @@ fn the_snippets_are_the_ones_compiled() {
         }
     }
 }
+
+/// controls.md: a dock panel, shapes and a repeat button.
+mod parts {
+    use sagui::headless::TestApp;
+    use sagui::prelude::*;
+
+    fn window(bar: impl View, side: impl View, page: impl View) -> impl View {
+        dock_panel((bar.dock_top(), side.dock_left(), page)).spacing(8.0)
+    }
+
+    fn marks() -> impl View {
+        let violet = Color::from_hex(0x674ACD);
+        col![
+            shape_rect(80.0, 60.0).radius(10.0).fill(violet),
+            shape_ellipse(60.0, 60.0).stroke(violet, StrokeStyle::solid(2.0)),
+            shape_line(Point::new(0.0, 0.0), Point::new(80.0, 0.0))
+                .stroke(violet, StrokeStyle::dashed(1.0, [4.0, 4.0])),
+            hseparator(),
+        ]
+    }
+
+    fn louder(volume: RwSignal<i32>) -> impl View {
+        repeat_button("Louder").on_click(move || volume.update(|v| *v += 1))
+    }
+
+    #[test]
+    fn a_window_of_parts() {
+        let volume = signal(0);
+        let mut ui = TestApp::builder()
+            .size(400, 400)
+            .mount(move || window(louder(volume), label("Side"), marks()));
+        ui.button("Louder").click();
+        assert_eq!(volume.get(), 1);
+        ui.expect_no_overflow();
+    }
+}

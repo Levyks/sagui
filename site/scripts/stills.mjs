@@ -27,7 +27,9 @@ export async function drawStills() {
     response.end(file ? await readFile(join(site, file[0])) : page);
   });
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
-  const browser = await launch();
+  // Not only emulated: the frame of a web page is a process of its own, which does
+  // not hear of that.
+  const browser = await launch({ scale: 2 });
   try {
     const lines = (await readFile(join(site, 'demos/sizes.txt'), 'utf8')).trim().split('\n').map((l) => l.trim().split(/\s+/));
     const jobs = lines.flatMap(([id, width, height]) => [false, true].map((dark) => ({ id, width: +width, height: +height, dark })));

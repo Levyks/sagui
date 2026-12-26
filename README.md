@@ -127,6 +127,7 @@ fn increments() {
 | [Accessibility](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/accessibility.md) | UIA/screen-reader integration — what works, what doesn't yet |
 | [Localization](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/localization.md) | live locale switching, custom catalogs, formatting rules |
 | [Translations](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/translations.md) | the texts of your application with `sagui-i18n`: typed, checked at build time, with plurals |
+| [Charts, bytes and web pages](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/more-crates.md) | the widgets that are crates of their own: line charts, a hex view, a web page |
 | [Benchmarks](https://github.com/Levyks/sagui/blob/main/docs/benchmarks.md) | full tables + measurement methodology |
 | Documentation site | [the guides with live examples of every control](https://github.com/Levyks/sagui/tree/main/site), as it is built from this repository |
 

@@ -16,6 +16,7 @@ export const guides = [
     ['navigation', 'Routes', 'Pages with a history, links and addresses.'],
     ['async-work', 'Async', 'Loading, actions and streams, with or without a runtime.'],
     ['controls', 'Menus, colour and pictures', 'Context menus, tool bars, pickers, custom paint.'],
+    ['more-crates', 'Charts, bytes and web pages', 'Widgets that are crates of their own.'],
     ['custom-widgets', 'Writing a widget', 'Measure, paint, events, focus and accessibility.'],
     ['drag-and-drop', 'Drag and drop', 'Between views, and files from outside.'],
     ['phone', 'Views for phones', 'Pages, sheets, a bottom bar, gestures.'],

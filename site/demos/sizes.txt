@@ -59,3 +59,15 @@ rich_text 720 150 190
 custom_look 720 270
 tokens 720 660 1130
 aligned 720 150 330
+charts 720 340
+hex 720 320
+languages 720 230 270
+info_bars 720 260 420
+status_dots 720 200
+metrics 720 230 420
+list_details 720 280
+pictures 720 280
+routes 720 320
+docks 720 300
+shapes 720 190 260
+web_page 720 280

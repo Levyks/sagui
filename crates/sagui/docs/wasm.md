@@ -13,11 +13,11 @@ The browser host mounts one canvas in `#sagui-root` and draws it with one of two
 
 Choose `canvas` unless the page must look the same on every machine or you compare pixels. With both features enabled, `canvas` is used.
 
-Release builds of the documentation site's module, with its 61 demos, and of the small [counter](https://github.com/Levyks/sagui/blob/main/crates/sagui-wasm-demo/examples/web_counter.rs), in bytes, before and after gzip. JavaScript glue (about 70 KB, 12 KB gzipped) is not included.
+Release builds of the documentation site's module, with its 73 demos, and of the small [counter](https://github.com/Levyks/sagui/blob/main/crates/sagui-wasm-demo/examples/web_counter.rs), in bytes, before and after gzip. JavaScript glue (about 70 KB, 12 KB gzipped) is not included.
 
 | | `canvas` | `sw` |
 | --- | --- | --- |
-| Documentation site | 3,557,688 / 1,272,288 | not built |
+| Documentation site | 3,422,418 / 1,247,802 | not built |
 | Counter and text field | 1,078,538 / 404,897 | 2,118,334 / 777,704 |
 | Font the page must also load | none | 310,252 / 146,635 (Inter Regular) |
 

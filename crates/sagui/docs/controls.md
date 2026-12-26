@@ -172,6 +172,48 @@ The card fills the width it is given. `chart` puts a view of your own at its
 foot. `chart_beside` puts it at the end side of the value, and at the foot where the
 card is too narrow. `line_tone(BadgeTone::Warning)` colours the line below the value. With `on_click` the whole card is a button.
 
+## Dock panel
+
+```rust
+fn window(bar: impl View, side: impl View, page: impl View) -> impl View {
+    dock_panel((bar.dock_top(), side.dock_left(), page)).spacing(8.0)
+}
+```
+
+Each child takes one side of what the ones before it left, so the order decides who
+gets the corners. The last one fills the rest. `last_child_fill(false)` leaves the
+rest empty.
+
+## Shapes and separators
+
+```rust
+fn marks() -> impl View {
+    let violet = Color::from_hex(0x674ACD);
+    col![
+        shape_rect(80.0, 60.0).radius(10.0).fill(violet),
+        shape_ellipse(60.0, 60.0).stroke(violet, StrokeStyle::solid(2.0)),
+        shape_line(Point::new(0.0, 0.0), Point::new(80.0, 0.0))
+            .stroke(violet, StrokeStyle::dashed(1.0, [4.0, 4.0])),
+        hseparator(),
+    ]
+}
+```
+
+`path_shape` draws a `PathGeometry`. Shapes have no meaning to a screen reader and
+take no input. `hseparator` and `vseparator` are lines in the colour of the theme,
+for a column and for a row. They have a margin along the line's sides;
+`line_margin(0.0)` takes it away.
+
+## Repeat button
+
+```rust
+fn louder(volume: RwSignal<i32>) -> impl View {
+    repeat_button("Louder").on_click(move || volume.update(|v| *v += 1))
+}
+```
+
+Runs its handler when it is pressed, and again and again while it is held.
+
 ## Tool bar
 
 ```rust

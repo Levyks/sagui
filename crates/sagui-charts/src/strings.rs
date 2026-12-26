@@ -1,6 +1,8 @@
 //! The words of this crate. An outside crate cannot add messages to sagui's
 //! catalogue, so it follows the language of the application's locale itself.
 
+// Some are only for screen readers.
+#[cfg_attr(not(feature = "a11y"), allow(dead_code))]
 pub(crate) struct Strings {
     pub latest: &'static str,
     pub lowest: &'static str,

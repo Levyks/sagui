@@ -5,7 +5,14 @@ use sagui::prelude::*;
 macro_rules! demos {
     ($($name:ident)*) => {
         $(pub mod $name;)*
-        pub const DEMOS: &[Demo] = &[$((stringify!($name), || $name::view().boxed())),*];
+        // Its engine is a library of the system, except in a browser.
+        #[cfg(target_arch = "wasm32")]
+        pub mod web_page;
+        pub const DEMOS: &[Demo] = &[
+            $((stringify!($name), || $name::view().boxed()),)*
+            #[cfg(target_arch = "wasm32")]
+            ("web_page", || web_page::view().boxed()),
+        ];
     };
 }
 
@@ -71,4 +78,15 @@ demos! {
     custom_look
     tokens
     aligned
+    charts
+    hex
+    languages
+    info_bars
+    status_dots
+    metrics
+    list_details
+    pictures
+    routes
+    docks
+    shapes
 }

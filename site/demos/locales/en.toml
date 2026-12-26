@@ -1,0 +1,4 @@
+title = "Your basket"
+add = "Add an apple"
+apples = { one = "{count} apple", other = "{count} apples" }
+weight = "{kilos} kg in all"

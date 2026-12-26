@@ -4,6 +4,7 @@
 
 pub mod demos;
 
+use sagui::localization::{Localization, packs};
 use sagui::prelude::*;
 use std::cell::RefCell;
 
@@ -43,7 +44,13 @@ struct Page {
 }
 
 thread_local! {
+    static LANGUAGE: RwSignal<Localization> = signal(packs::english());
     static PAGE: RefCell<Option<Page>> = const { RefCell::new(None) };
+}
+
+/// The language of the page, which a demo may change.
+pub fn language() -> RwSignal<Localization> {
+    LANGUAGE.with(|language| *language)
 }
 
 /// Runs one demo in the element with this id.
@@ -59,6 +66,7 @@ fn run(name: &str, id: &str, dark: bool) -> bool {
         .title(name)
         .size(640.0, 360.0)
         .theme(theme)
+        .localization_signal(language())
         .mount_id(id)
         .font_family("Inter Variable")
         .on_dispatcher_ready(|dispatcher| {

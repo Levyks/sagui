@@ -39,6 +39,7 @@ Read [getting started](getting-started.md) and the five rules at the top of the 
 | Navigation, tabs, notifications | [navigation and feedback](navigation-and-feedback.md) |
 | Routes, history, links, addresses | [routes](navigation.md) |
 | Menus, tool bar, expander, colour picker, drawing, images | [controls](controls.md) |
+| Charts, a hex view, a web page | [more crates](more-crates.md) |
 | A control that does not exist yet | [writing a widget](custom-widgets.md) |
 | Colours, dark mode, density | [theming](theming.md) |
 | Computed or shared state | [reactivity](reactivity.md) |
