@@ -61,19 +61,20 @@ fn row(items: Signal<Vec<String>>, i: usize) -> impl View {
 
 `show(condition, view)` builds `view` once. While the condition is false the subtree takes no space or gap in a row or column, is not painted, has no accessible nodes, cannot take focus and takes no clicks. Its state, such as typed text and scroll position, is still there when it is shown again.
 
-`stack![a, b]` puts its children on top of each other in the same area. It is as large as its largest child and arranges every child in that whole area. Later children are painted above earlier ones and receive the pointer first. The stack itself never takes a click. Together with `show`, a stack puts a message over a control without rebuilding it:
+`stack![a, b]` puts its children on top of each other in the same area. It is as large as its largest child and arranges every child in that whole area. Later children are painted above earlier ones and receive the pointer first. The stack itself never takes a click. A stack fills the width when one of its children does. Together with `show`, it puts a message over a view without rebuilding it:
 
 ```rust
 use sagui::prelude::*;
 
-fn products(names: Signal<Vec<String>>) -> impl View {
-    let empty = move || names.with(Vec::is_empty);
+fn page(content: impl View, saving: Signal<bool>) -> impl View {
     stack![
-        list(names, |name| name.clone()).format_label(String::clone),
-        show(empty, text("No products yet")),
+        content,
+        show(saving, text("Saving").align_self(Alignment::End, Alignment::Start)),
     ]
 }
 ```
+
+A list, table or tree with nothing in it needs no stack: it has `.empty(..)`, see [data controls](data-controls.md#when-there-is-nothing-to-show).
 
 ## Something every so often
 

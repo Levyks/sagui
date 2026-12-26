@@ -595,7 +595,7 @@ impl Widget for Loaded {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        match *children {
+        let size = match *children {
             [] => constraints.constrain(Size::ZERO),
             [only] => cx.measure_child(only, constraints),
             [error, body, ..] => {
@@ -609,7 +609,9 @@ impl Widget for Loaded {
                     above.height + below.height,
                 ))
             }
-        }
+        };
+        cx.wraps(children);
+        size
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {

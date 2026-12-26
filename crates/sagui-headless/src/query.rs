@@ -211,6 +211,7 @@ impl TestHarness {
                 n.node.role(),
                 Role::Button
                     | Role::CheckBox
+                    | Role::RadioButton
                     | Role::TextInput
                     | Role::PasswordInput
                     | Role::Tab

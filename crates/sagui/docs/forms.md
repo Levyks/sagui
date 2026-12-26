@@ -197,7 +197,7 @@ A box with `.rows(min, max)` follows its text instead. One row of it is as high 
 
 ## Fields and buttons on one row
 
-A field is taller than a button: it has a label above the box, and a hint or an error below it. `.align_controls()` on a row places its views so that the middles of their boxes line up. Labels stand above, messages hang below, the row is as tall as all of that needs, and an error that appears moves nothing beside it, only what is under the row.
+A field is taller than a button: it has a label above the box, and a hint or an error below it. In a plain `row!`, a button beside a labelled field stands beside its box. For a row of several fields and other views, `.align_controls()` places all of them so that the middles of their boxes line up. Labels stand above, messages hang below, the row is as tall as all of that needs, and an error that appears moves nothing beside it, only what is under the row.
 
 ```rust
 use sagui::prelude::*;

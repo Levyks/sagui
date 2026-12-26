@@ -364,6 +364,7 @@ impl Widget for BorderWidget {
             .map(|&c| cx.measure_child(c, inner))
             .unwrap_or(Size::ZERO);
 
+        cx.wraps(children);
         Size::new(child_size.width + extra_w, child_size.height + extra_h)
     }
 

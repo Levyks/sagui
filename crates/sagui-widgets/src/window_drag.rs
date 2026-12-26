@@ -63,10 +63,7 @@ impl Widget for WindowDragAreaWidget {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        children
-            .first()
-            .map(|&c| cx.measure_child(c, constraints))
-            .unwrap_or(Size::ZERO)
+        cx.measure_wrapped(children, constraints)
     }
 
     fn paint(&self, _cx: &mut PaintCx<'_>, _bounds: Rect, _state: NodeFlags) {}

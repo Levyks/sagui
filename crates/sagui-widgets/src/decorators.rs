@@ -95,10 +95,7 @@ impl Widget for ShadowDecoratorWidget {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        children
-            .first()
-            .map(|&c| cx.measure_child(c, constraints))
-            .unwrap_or(Size::ZERO)
+        cx.measure_wrapped(children, constraints)
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {

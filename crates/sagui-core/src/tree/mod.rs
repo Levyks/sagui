@@ -57,7 +57,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 bitflags! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-    pub struct NodeFlags: u8 {
+    pub struct NodeFlags: u16 {
         const NEEDS_LAYOUT = 1 << 0;
         const NEEDS_PAINT  = 1 << 1;
         /// The pointer is over the widget. A focusable widget stays hovered while the
@@ -70,6 +70,12 @@ bitflags! {
         const DISABLED      = 1 << 6;
         /// Set alongside `FOCUSED` only when focus arrived via keyboard (like CSS `:focus-visible`).
         const FOCUS_VISIBLE = 1 << 7;
+        /// The widget wraps one that fills the width of a column, and does so too.
+        /// Set by [`TreeLayoutCx::wraps`].
+        const WRAPS_FILLING = 1 << 8;
+        /// A label stands above the control that [`Widget::control_box`] tells of.
+        /// A row lines its other views up with such a control.
+        const CAPTIONED     = 1 << 9;
     }
 }
 
@@ -482,6 +488,8 @@ impl<'a> TreeLayoutCx<'a> {
     }
 
     /// [`Widget::control_box`] of a child that measured `size`, margins included.
+    // One copy: every container of controls asks this, once for each child it measured.
+    #[inline(never)]
     pub fn control_box(&self, child: NodeId, size: Size) -> (f64, f64) {
         let Some(node) = self.tree.nodes.get(child) else {
             return (0.0, size.height);
@@ -554,12 +562,56 @@ impl<'a> TreeLayoutCx<'a> {
         if w.is_finite() { w.max(0.) } else { 0. }
     }
     pub fn preferred_fill_width(&self, child: NodeId) -> bool {
-        let node = &self.tree.nodes[child];
-        node.props.width.is_none()
-            && node
-                .props
-                .fill_width
-                .unwrap_or_else(|| node.widget.as_ref().is_some_and(|w| w.prefers_fill_width()))
+        self.tree.nodes[child].fills_width()
+    }
+    /// For a widget that only wraps `children` and gives them all of its own width,
+    /// to call in `measure` after it measured them: it then fills the width of a
+    /// column when one of them does.
+    pub fn wraps(&mut self, children: &[NodeId]) {
+        let mut found = NodeFlags::empty();
+        for &child in children {
+            if let Some(node) = self.tree.nodes.get(child).filter(|n| n.participates()) {
+                found |= node.flags & NodeFlags::CAPTIONED;
+                if node.fills_width() {
+                    found |= NodeFlags::WRAPS_FILLING;
+                }
+            }
+        }
+        let flags = &mut self.tree.nodes[self.current].flags;
+        flags.remove(NodeFlags::WRAPS_FILLING | NodeFlags::CAPTIONED);
+        flags.insert(found);
+    }
+    /// The size of a widget that only wraps its first child, with nothing around
+    /// it. See [`wraps`](Self::wraps).
+    pub fn measure_wrapped(&mut self, children: &[NodeId], constraints: BoxConstraints) -> Size {
+        let Some(&child) = children.first() else {
+            return Size::ZERO;
+        };
+        let size = self.measure_child(child, constraints);
+        self.wraps(&children[..1]);
+        size
+    }
+    /// Whether the child has a label above its control, see [`NodeFlags::CAPTIONED`].
+    #[doc(hidden)]
+    pub fn has_caption(&self, child: NodeId) -> bool {
+        self.tree
+            .nodes
+            .get(child)
+            .is_some_and(|node| node.flags.contains(NodeFlags::CAPTIONED))
+    }
+    /// Whether the child leaves its place in a row to the row.
+    #[doc(hidden)]
+    pub fn follows_row(&self, child: NodeId) -> bool {
+        self.tree.nodes.get(child).is_some_and(|node| {
+            node.participates() && node.props.v_align == crate::style::Alignment::Stretch
+        })
+    }
+    /// Says so of the widget being measured, once it knows its children.
+    #[doc(hidden)]
+    pub fn set_caption(&mut self, on: bool) {
+        self.tree.nodes[self.current]
+            .flags
+            .set(NodeFlags::CAPTIONED, on);
     }
     /// The child's `h_align` and `v_align`, for a panel that places children by
     /// their own alignment.
@@ -581,9 +633,7 @@ impl<'a> TreeLayoutCx<'a> {
     /// Whether the child contributes to layout, including gaps between siblings.
     /// A visible child may legitimately measure to zero.
     pub fn participates(&self, child: NodeId) -> bool {
-        self.tree.nodes.get(child).is_some_and(|node| {
-            node.props.cached_visible && node.widget.as_ref().is_none_or(|w| !w.is_collapsed())
-        })
+        self.tree.nodes.get(child).is_some_and(Node::participates)
     }
 
     /// Asks [`UiTree::layout`] to apply pending reactive changes and lay out once more
@@ -1348,6 +1398,23 @@ pub struct UiTree {
 impl Default for UiTree {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl Node {
+    /// Whether it takes part in the layout of its parent.
+    fn participates(&self) -> bool {
+        self.props.cached_visible && self.widget.as_ref().is_none_or(|w| !w.is_collapsed())
+    }
+
+    /// Whether a column gives it all of its width.
+    #[inline(never)]
+    fn fills_width(&self) -> bool {
+        self.props.width.is_none()
+            && self.props.fill_width.unwrap_or_else(|| {
+                self.flags.contains(NodeFlags::WRAPS_FILLING)
+                    || self.widget.as_ref().is_some_and(|w| w.prefers_fill_width())
+            })
     }
 }
 

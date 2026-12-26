@@ -71,6 +71,8 @@ own additions where MewUI is silent (notably overflow diagnostics).
 
 `align` lines views up by their edges or their middles. A row or a wrapping panel with `.align_controls()` lines them up by the middle of their control boxes instead: the part of a field between its label and its message. Each widget says where that box is with `Widget::control_box`, which answers with the whole widget unless it says otherwise. A widget of your own that draws a caption or a note around its control overrides it, and a wrapper answers for what it wraps: ask the child with `TreeLayoutCx::control_box` while measuring and add the child's place.
 
+A row without an `align` or `.align_controls()` of its own keeps its views at the top, with one exception: beside a control with a label above it, a button, a text or a field without a label stands in the middle of the control's box and not beside the label. Views much taller than the box stay at the top. `.align(Alignment::Start)` puts everything at the top.
+
 In a wrapping panel a message is wrapped to the width of its own field, not of the line. A view with a `.width(..)` of its own gives that width to what is in it.
 
 ## What can be hit
@@ -193,7 +195,7 @@ escape the stack, so `overflow: N` goes red.
 
 ### Columns, rows and scrolling
 
-A column defaults to natural width for buttons and labels. Inputs, cards, data controls and tracks prefer to fill the offered width. Use `.fill_width()` or `.hug_width()` for one child, `.align(Alignment::Start)` to opt into intrinsic widths throughout, and `.stretch()` to fill every slot. An explicit frame width is applied inside the slot. `.align_self(horizontal, vertical)` positions a framed view in its slot.
+A column defaults to natural width for buttons and labels. Inputs, cards, data controls and tracks prefer to fill the offered width. So does a view that only wraps one of them, such as `stack!`, `show`, `border` or `drop_zone`. A column or row inside a column does not. Use `.fill_width()` or `.hug_width()` for one child, `.align(Alignment::Start)` to opt into intrinsic widths throughout, and `.stretch()` to fill every slot. An explicit frame width is applied inside the slot. `.align_self(horizontal, vertical)` positions a framed view in its slot.
 
 A bounded stack first measures non-flex children, padding and gaps. It divides remaining space by positive `.flex(weight)`, freezing children at their minimums or maximums and redistributing leftover space. If the minima cannot fit, the overflow is visible to diagnostics. On an unbounded axis each child uses its natural size. A collapsed child has no gap. A visible zero-sized child still participates.
 

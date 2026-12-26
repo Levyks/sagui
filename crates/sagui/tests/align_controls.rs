@@ -123,12 +123,13 @@ fn nested_rows_wrappers_and_first_rows() {
 }
 
 #[test]
-fn without_it_a_row_is_as_before() {
+fn a_row_told_to_stays_at_the_top() {
     let ui = app(Density::Comfortable, || {
         row![
             text_input(signal("ada".to_string())).label("Name"),
             button("Add")
         ]
+        .align(Alignment::Start)
     });
     assert!(middle(&ui, "Add") < middle(&ui, "ada"));
 }

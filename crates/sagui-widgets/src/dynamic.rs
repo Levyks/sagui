@@ -99,6 +99,7 @@ impl Widget for ShowWidget {
         };
         let size = cx.measure_child(child, constraints);
         self.control = Some(cx.control_box(child, size));
+        cx.wraps(&[child]);
         size
     }
     fn control_box(&self, size: Size) -> (f64, f64) {
@@ -201,6 +202,7 @@ impl Widget for EitherWidget {
         };
         let size = cx.measure_child(child, constraints);
         self.control = Some(cx.control_box(child, size));
+        cx.wraps(&[child]);
         size
     }
     fn control_box(&self, size: Size) -> (f64, f64) {
@@ -313,6 +315,7 @@ impl<K: PartialEq + 'static, V: View + 'static> Widget for DynViewWidget<K, V> {
         };
         let size = cx.measure_child(child, constraints);
         self.control = Some(cx.control_box(child, size));
+        cx.wraps(&[child]);
         size
     }
     fn control_box(&self, size: Size) -> (f64, f64) {
@@ -473,10 +476,7 @@ impl<K: PartialEq + 'static, V: View + 'static> Widget for TransitionContentWidg
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        children
-            .first()
-            .map(|&c| cx.measure_child(c, constraints))
-            .unwrap_or(Size::ZERO)
+        cx.measure_wrapped(children, constraints)
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
@@ -841,6 +841,7 @@ impl<T: Clone + 'static, V: View + 'static> Widget for ItemsControlWidget<T, V> 
                         total_h += spacing;
                     }
                 }
+                cx.wraps(children);
                 constraints.constrain(Size::new(max_w, total_h))
             }
             ItemsPresenterMode::Stack {
@@ -1016,10 +1017,7 @@ impl Widget for AdornerLayerWidget {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        children
-            .first()
-            .map(|&c| cx.measure_child(c, constraints))
-            .unwrap_or(Size::ZERO)
+        cx.measure_wrapped(children, constraints)
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
@@ -1162,10 +1160,7 @@ impl Widget for BusyIndicatorWidget {
             let style = cx.theme().typography.body;
             self.message_size = crate::chrome::measure(cx, message, style);
         }
-        children
-            .first()
-            .map(|&c| cx.measure_child(c, constraints))
-            .unwrap_or(Size::ZERO)
+        cx.measure_wrapped(children, constraints)
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {

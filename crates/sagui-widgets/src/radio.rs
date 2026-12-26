@@ -455,6 +455,31 @@ impl<T: 'static, F: Fn() -> Vec<T> + 'static> IntoOptions<T, FromReactive> for F
 type Label<T> = Rc<dyn Fn(&T) -> String>;
 type Rule<T, R> = Box<dyn Fn(&T) -> R>;
 
+/// The text of options that were given no label: strings show themselves. Anything
+/// else has none, which debug builds say once for each control.
+pub(crate) fn own_text<T: 'static>() -> Label<T> {
+    #[cfg(debug_assertions)]
+    let told = Cell::new(false);
+    Rc::new(move |item| {
+        let item: &dyn std::any::Any = item;
+        if let Some(text) = item.downcast_ref::<&'static str>() {
+            return (*text).to_owned();
+        }
+        if let Some(text) = item.downcast_ref::<String>() {
+            return text.clone();
+        }
+        #[cfg(debug_assertions)]
+        if !told.replace(true) {
+            eprintln!(
+                "sagui: options of type `{}` show no text. Say what they show with `.label(..)` \
+                 or `.format_label(..)`.",
+                std::any::type_name::<T>()
+            );
+        }
+        String::new()
+    })
+}
+
 pub(crate) struct Choices<T: 'static> {
     items: ReactiveProp<Vec<T>>,
     pub selected: Binding<T>,
@@ -471,7 +496,7 @@ impl<T: 'static> Choices<T> {
         Self {
             items,
             selected,
-            label: Rc::new(|_| String::new()),
+            label: own_text(),
             disabled: None,
             icon: None,
             options: Default::default(),
@@ -485,7 +510,8 @@ impl<T: 'static> Choices<T> {
 /// is `field_label`.
 macro_rules! choice_methods {
     () => {
-        /// The text of each option. It is also its accessible name.
+        /// The text of each option, borrowed from it. It is also its accessible
+        /// name. Strings need none.
         pub fn label(self, f: impl Fn(&T) -> &str + 'static) -> Self {
             self.format_label(move |item| f(item).to_owned())
         }
@@ -502,7 +528,7 @@ macro_rules! choice_methods {
         }
         /// The caption above the control and its accessible name.
         pub fn field_label(mut self, text: impl crate::label::IntoTextSource) -> Self {
-            self.choices.options.label = Some(text.into_text_source());
+            self.choices.options.label = Some(crate::stack::caption(text));
             self
         }
         pub fn hint(mut self, text: impl crate::label::IntoTextSource) -> Self {
@@ -911,8 +937,9 @@ pub struct RadioGroup<T: 'static> {
 /// One radio per option, choosing the value of `selected`.
 ///
 /// The group is one Tab stop. Arrow keys move the choice and skip disabled
-/// options, Home and End go to the first and last, and Space chooses. Options
-/// show no text until [`label`](RadioGroup::label) says what to show. A value
+/// options, Home and End go to the first and last, and Space chooses. Strings
+/// show themselves, options of another type show what
+/// [`label`](RadioGroup::label) says. A value
 /// that is not among the options leaves every radio off.
 ///
 /// ```ignore

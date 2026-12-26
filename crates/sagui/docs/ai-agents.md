@@ -79,6 +79,9 @@ Agents made these while building with sagui, some of them more than once:
 | `Align::Center` for what is in a row or column | `Alignment::Center`. `Align` is for popups |
 | `.stretch()` on a field | `.stretch()` on the column around it |
 | `text(move \|\| name.get())` where `name` holds a `&str` | the closure returns a `String`: `name.get().to_string()` |
+| `.label(\|p\| p.to_string())` on a `select`, `segmented` or `list` | `.format_label(\|p\| p.to_string())`. `.label(\|p\| &p.name)` is for text the item holds. Strings in a `select`, `segmented` or `radio_group` need neither |
+| `stack![list, show(empty, text("Nothing here"))]` | `.empty(\|\| text("Nothing here"))` on the `list`, `table`, `tree`, `virtual_list` or `virtual_grid` |
+| `.align_self(..)` to bring a button level with the fields of a row | `.align_controls()` on the row. Beside one labelled field a button is level already |
 | `ui.text("Saved")` in a test | `ui.by_text("Saved")`, or `ui.expect_text("Saved")` |
 | `ui.expect_no_text("Saved")` | `ui.by_text("Saved").expect_count(0)` |
 | Trusting `expect_no_overflow()` for a page in `scroll(..)`: what is cut off in there passes | `sagui-inspect problems`, at a small size too |

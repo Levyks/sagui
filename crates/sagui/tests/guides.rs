@@ -105,22 +105,49 @@ mod search {
 mod layers {
     use sagui::prelude::*;
 
-    fn products(names: Signal<Vec<String>>) -> impl View {
-        let empty = move || names.with(Vec::is_empty);
+    fn page(content: impl View, saving: Signal<bool>) -> impl View {
         stack![
-            list(names, |name| name.clone()).format_label(String::clone),
-            show(empty, text("No products yet")),
+            content,
+            show(
+                saving,
+                text("Saving").align_self(Alignment::End, Alignment::Start)
+            ),
         ]
     }
 
     #[test]
-    fn the_message_shows_only_while_empty() {
-        let names = signal(Vec::new());
-        let mut ui = sagui::headless::TestApp::new(products(names));
-        ui.expect_text("No products yet");
-        names.set(vec!["Tea".into()]);
+    fn the_message_shows_only_while_saving() {
+        let saving = signal(true);
+        let mut ui = sagui::headless::TestApp::new(page(text("Notes"), saving));
+        ui.expect_text("Saving");
+        saving.set(false);
         ui.pump_frame();
-        ui.by_text("No products yet").expect_count(0);
+        ui.by_text("Saving").expect_count(0);
+        ui.expect_text("Notes");
+    }
+}
+
+/// crates/sagui/docs/data-controls.md
+mod nothing_to_show {
+    use sagui::prelude::*;
+
+    fn tasks(tasks: Signal<Vec<String>>) -> impl View {
+        virtual_list(tasks, |task: Row<String>| {
+            text(move || task.with(String::clone))
+        })
+        .key(String::clone)
+        .empty(|| text("Nothing to do"))
+    }
+
+    #[test]
+    fn the_message_shows_only_while_empty() {
+        let all = signal(Vec::new());
+        let mut ui = sagui::headless::TestApp::new(tasks(all));
+        ui.expect_text("Nothing to do");
+        all.set(vec!["Tea".into()]);
+        ui.pump_frame();
+        ui.by_text("Nothing to do").expect_count(0);
+        ui.expect_text("Tea");
     }
 }
 

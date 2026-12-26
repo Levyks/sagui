@@ -18,14 +18,14 @@ pub struct Segmented<T: 'static> {
 /// Segments side by side, choosing the value of `selected`.
 ///
 /// It is a radio group to the keyboard and to assistive technology: one Tab
-/// stop, Left and Right move the choice, Home and End jump. Segments show no text
-/// until [`label`](Segmented::label) says what to show.
+/// stop, Left and Right move the choice, Home and End jump. Strings show
+/// themselves, options of another type show what [`label`](Segmented::label) says.
 ///
 /// The control is as wide as its content. When the parent makes it wider, the
 /// extra width is split evenly between the segments.
 ///
 /// ```ignore
-/// segmented(["Day", "Week", "Month"], period).label(|p| p)
+/// segmented(["Day", "Week", "Month"], period)
 /// ```
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn segmented<T: Clone + PartialEq + 'static, M>(

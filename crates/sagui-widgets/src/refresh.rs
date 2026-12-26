@@ -126,7 +126,7 @@ impl Widget for Refresh {
         children: &[NodeId],
         c: BoxConstraints,
     ) -> Size {
-        cx.measure_child(children[0], c)
+        cx.measure_wrapped(children, c)
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {

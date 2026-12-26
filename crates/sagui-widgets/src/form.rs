@@ -760,7 +760,7 @@ thread_local! {
 macro_rules! field_methods {
     ($ty:ty) => {
         pub fn label(mut self, text: impl crate::label::IntoTextSource) -> Self {
-            self.options.label = Some(text.into_text_source());
+            self.options.label = Some(crate::stack::caption(text));
             self
         }
         pub fn hint(mut self, text: impl crate::label::IntoTextSource) -> Self {
@@ -1423,7 +1423,9 @@ impl<I: Widget + ?Sized> Widget for InputControl<I> {
         self.inner.localization_changed(l);
     }
     fn initial_flags(&self) -> NodeFlags {
-        self.inner.initial_flags()
+        let mut flags = self.inner.initial_flags();
+        flags.set(NodeFlags::CAPTIONED, self.options.label.is_some());
+        flags
     }
     fn prefers_fill_width(&self) -> bool {
         self.inner.prefers_fill_width()

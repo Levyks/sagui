@@ -104,6 +104,11 @@ Use it like any view: `Rating(stars).accessible_label("Rating")`.
 a size within them, or a parent reports an overflow. A widget with children
 measures them with `cx.measure_child` and places them in `arrange`.
 
+In a column a widget is as wide as it measured. `prefers_fill_width` asks for all
+of the width instead. A widget that only wraps a view measures it with
+`cx.measure_wrapped`, or calls `cx.wraps` after measuring, to fill the width when
+that view does.
+
 A parent may give more than was asked, as to the root view, which fills the
 window: work from `bounds`.
 

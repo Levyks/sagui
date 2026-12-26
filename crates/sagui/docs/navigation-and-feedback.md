@@ -258,13 +258,13 @@ do. Tables and lists have `.empty(..)` to show one in place of their rows. Tell
 ```rust,ignore
 let period = signal("Week");
 segmented(["Day", "Week", "Month"], period)
-    .label(|p| p)
     .accessible_label("Period")
 ```
 
 A few exclusive choices that are all worth showing. To the keyboard and to
-assistive technology it is a radio group: one Tab stop, arrows to choose. Segments
-show nothing until `label(..)` says what to show. For more than about five
+assistive technology it is a radio group: one Tab stop, arrows to choose. Strings
+show themselves. For your own type, say what to show with `.label(|p| p.name())`,
+or with `.format_label(..)` if the text has to be built. For more than about five
 choices, or long names, use `select`.
 
 ## Date ranges

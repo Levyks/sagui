@@ -46,7 +46,7 @@ fn inventory(products: Signal<Vec<Product>>) -> impl View {
 
 - Choose immutable unique keys, such as a database ID. With many thousands of rows a number is much faster than a text, because all keys are read again after a change of the rows. Duplicate keys panic with both source positions, even for filtered items. Display names may repeat.
 - A filter or a sort changes display order only. A filtered-out key remains selected, so clearing the filter restores its highlight. On a list or table, removing a key from the source clears its selection; a select keeps it. Reloading the source in a single update keeps matching keys.
-- Use `.label` for borrowed strings and `.format_label` for computed ones. A table names a row after its first text column.
+- Use `.label` for borrowed strings and `.format_label` for computed ones. A `select`, `segmented` or `radio_group` of strings needs neither. A table names a row after its first text column.
 
 ## Table
 
@@ -401,6 +401,20 @@ fn photos(names: Signal<Vec<(u64, String)>>) -> impl View {
 ```
 
 A view that scrolls out of sight is dropped, and its state goes with it: focus, a half typed draft, an open section. Keep what must last in your model, by key. Without `.key`, views are told apart by position, so set it when items are inserted or removed. `.item_size` fixes the length of every item, which is cheaper than measuring, and `.horizontal()` lays them side by side.
+
+## When there is nothing to show
+
+`list`, `table`, `tree`, `virtual_list` and `virtual_grid` take a view to show in place of the rows. Without one, a list, table or tree says "No items".
+
+```rust
+use sagui::prelude::*;
+
+fn tasks(tasks: Signal<Vec<String>>) -> impl View {
+    virtual_list(tasks, |task: Row<String>| text(move || task.with(String::clone)))
+        .key(String::clone)
+        .empty(|| text("Nothing to do"))
+}
+```
 
 ## Live data
 

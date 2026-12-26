@@ -694,7 +694,7 @@ pub fn select<T: 'static, K: Clone + Eq + Hash + 'static>(
         modifiers: Default::default(),
         engine: Box::new(move || Engine::new(source, key)),
         config: Config {
-            label: Rc::new(|_| String::new()),
+            label: crate::radio::own_text(),
             disabled: None,
             option: None,
             description: None,
@@ -807,7 +807,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
     common_width!();
     common_height!();
 
-    /// The text of an item, borrowed from it.
+    /// The text of an item, borrowed from it. Strings need none.
     pub fn label(self, f: impl Fn(&T) -> &str + 'static) -> Self {
         self.format_label(move |item| f(item).to_owned())
     }
@@ -967,7 +967,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
 
     /// The caption of the control. ([`label`](Self::label) names the items.)
     pub fn field_label(mut self, text: impl IntoTextSource) -> Self {
-        self.options.label = Some(text.into_text_source());
+        self.options.label = Some(crate::stack::caption(text));
         self
     }
 

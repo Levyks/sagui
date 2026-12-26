@@ -308,7 +308,7 @@ impl Widget for Swipe {
         let widest = self.widths.iter().copied().fold(0.0, f64::max);
         let pad = f64::from(theme.button.padding_x);
         self.cell = (widest + pad * 2.0).max(f64::from(theme.metrics.control_height) * 1.5);
-        cx.measure_child(children[0], c)
+        cx.measure_wrapped(children, c)
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {

@@ -141,7 +141,7 @@ impl Widget for DropZoneWidget {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        cx.measure_child(children[0], constraints)
+        cx.measure_wrapped(children, constraints)
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {

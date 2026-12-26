@@ -305,7 +305,7 @@ impl Widget for Host {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        let size = cx.measure_child(children[0], constraints);
+        let size = cx.measure_wrapped(children, constraints);
         cx.measure_child(children[1], BoxConstraints::loose(size));
         size
     }
