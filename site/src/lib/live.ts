@@ -51,13 +51,10 @@ async function start(host: HTMLElement) {
 
 /** sagui leaves the page what it has no use for. This adds two things. */
 function share(host: HTMLElement) {
-  // Until a demo is used, the wheel and a moving finger are the page's, so that
-  // nobody who scrolls past a long table is caught in it.
+  // Until a demo is used, the wheel is the page's, so that nobody who scrolls past a
+  // long table is caught in it. A finger is not: a slider has to follow the first one.
   const inUse = () => host.contains(document.activeElement);
   host.addEventListener('wheel', (e) => inUse() || e.stopImmediatePropagation(), { capture: true, passive: true });
-  let used = false;
-  host.addEventListener('pointerdown', () => (used = inUse()), { capture: true });
-  for (const type of ['touchstart', 'touchmove']) host.addEventListener(type, (e) => used || e.stopImmediatePropagation(), { capture: true, passive: true });
 
   // Escape twice leaves by keyboard: Tab stays in the demo.
   let escaped = 0;

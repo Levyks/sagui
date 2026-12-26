@@ -1,6 +1,7 @@
 // Checks the built site: that no link leads nowhere, and in a real browser, wide and
 // narrow, that no page logs an error, scrolls sideways or has a demo that does not start.
-// Then that a tree and the theme behave: see behaviour.mjs.
+// Then that a tree and the theme behave, and that a finger does what it should on a
+// phone: see behaviour.mjs and fingers.mjs.
 //   node scripts/check.mjs                          dist, served here
 //   node scripts/check.mjs http://localhost:4321/   a running server, without the links
 //   ... [--shots folder path...]                    also keeps pictures of those pages
@@ -10,6 +11,7 @@ import { createServer } from 'node:http';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { behaviour } from './behaviour.mjs';
+import { fingers } from './fingers.mjs';
 import { launch } from './browser.mjs';
 
 const site = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -113,6 +115,11 @@ try {
       const problems = await behaviour(tab, root, scale);
       for (const problem of problems) (failed++, console.log(`tree: ${problem}`));
       if (!problems.length) console.log(`a tree and the theme behave at ${scale * 100}%`);
+    });
+    await browser.each([0], async (tab) => {
+      const problems = await fingers(tab, root);
+      for (const problem of problems) (failed++, console.log(`finger: ${problem}`));
+      if (!problems.length) console.log('a finger scrolls the menu and drags what can be dragged');
     });
   }
 } finally {

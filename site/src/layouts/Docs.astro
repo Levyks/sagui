@@ -66,7 +66,8 @@ const toc = headings.filter((h) => h.depth === 2 || h.depth === 3);
   @media (max-width: 1120px) { .frame[data-toc] { grid-template-columns: 210px minmax(0, 1fr); } .toc { display: none; } }
   @media (max-width: 800px) {
     .frame, .frame[data-toc] { display: block; }
-    .side { position: static; max-height: none; margin: 16px 0 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
+    /* The page scrolls here, so nothing of the menu may keep a finger. */
+    .side { position: static; max-height: none; overflow: visible; overscroll-behavior: auto; margin: 16px 0 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
     .side nav { padding: 6px 6px 18px; }
     summary { display: block; padding: 10px 18px; font-weight: 550; cursor: pointer; }
     summary::after { content: 'Menu'; float: right; font-weight: 400; color: var(--muted); }

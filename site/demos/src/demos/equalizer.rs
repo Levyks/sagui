@@ -212,6 +212,14 @@ impl Widget for Curve {
         NodeFlags::FOCUSABLE
     }
 
+    // A finger that moves sideways, or starts on a point, drags it. Any other scrolls
+    // the page.
+    fn claims_touch_drag(&self, pos: Point, dx: f64, dy: f64, area: Rect) -> bool {
+        let on_a_point =
+            self.bands.with_untracked(|b| b.iter().any(|b| Self::at(area, b).distance(pos) < 32.0));
+        on_a_point || dx.abs() > dy.abs()
+    }
+
     // Signals read here repaint the curve when they change.
     fn paint(&self, cx: &mut PaintCx<'_>, area: Rect, _: NodeFlags) {
         let colors = cx.theme().colors;

@@ -120,6 +120,22 @@ Return `Propagation::Stop` for what you used and `Continue` for the rest, so tha
 scrolling and shortcuts still work. Check `DISABLED`: events reach disabled
 widgets. Write signals with `set`; read them with `get_untracked`.
 
+### Dragging with a finger
+
+A finger that moves scrolls the page, also when it began on your widget: the widget then
+gets `Event::PointerCancel` and no more moves. A widget that is dragged says so with
+`claims_touch_drag`, which is asked once, with where the finger came down and the way it
+first moves:
+
+```rust,ignore
+fn claims_touch_drag(&self, _: Point, dx: f64, dy: f64, _: Rect) -> bool {
+    dx.abs() > dy.abs()    // sideways is ours, up and down still scrolls the page
+}
+```
+
+Claim no more than you need, or people cannot scroll past the widget on a phone. A mouse
+never needs this, so try such a widget with touch.
+
 ## Focus
 
 `NodeFlags::FOCUSABLE` puts the widget in the Tab order, and a press focuses it.
