@@ -1,6 +1,7 @@
 //! [`line_chart`]: one or several series over time, with axes and a tooltip.
 
 use crate::{
+    glide::Glide,
     legend::{FNS, Legend, LegendFns},
     palette::series_color,
     scale::{Axis, Runs, extent, reduce, time_label, time_ticks},
@@ -20,7 +21,8 @@ type Format = Rc<dyn Fn(f64) -> String>;
 /// `times`, in seconds since the Unix epoch, ascending. A value that is not
 /// finite is a gap.
 ///
-/// Resting the pointer on it shows the values of the nearest time. With the
+/// Resting the pointer on it shows the values of the nearest time, and the line
+/// glides there from the time before. With the
 /// focus, Left and Right move along the times, Page Up and Page Down jump by a
 /// tenth, Home and End go to the ends and Escape hides the line.
 ///
@@ -163,6 +165,7 @@ impl View for LineChart {
                 version: 0,
                 hover: None,
                 cursor: None,
+                glide: Glide::default(),
             },
             Default::default(),
         )
@@ -201,7 +204,12 @@ struct Chart {
     hover: Option<f64>,
     /// The time the keys chose.
     cursor: Option<usize>,
+    /// Moves the line and the dots from one time to the next.
+    glide: Glide,
 }
+
+/// Times closer than this need no movement between them, in DIPs.
+const CLOSE: f64 = 4.;
 
 /// Space above the plot, so that the top label is not cut.
 const TOP: f64 = 8.;
@@ -260,6 +268,19 @@ impl Chart {
             n if time - self.times[n - 1] <= self.times[n] - time => n - 1,
             n => n,
         })
+    }
+
+    /// The value of the drawn line at `time`, on the way to the one at `index`.
+    fn value_at(&self, values: &[f64], time: f64, index: usize) -> Option<f64> {
+        let after = self.times.partition_point(|&t| t < time);
+        let ends = after.checked_sub(1).and_then(|before| {
+            let (a, b) = (*values.get(before)?, *values.get(after)?);
+            let (from, to) = (self.times[before], *self.times.get(after)?);
+            Some(a + (b - a) * (time - from) / (to - from))
+        });
+        // Beside a gap there is no line to follow.
+        let there = values.get(index).copied().filter(|v| v.is_finite())?;
+        Some(ends.filter(|v| v.is_finite()).unwrap_or(there))
     }
 
     fn shown(&self, plot: Rect) -> Option<usize> {
@@ -612,14 +633,21 @@ impl Widget for Chart {
     fn paint_overlay(&self, cx: &mut PaintCx<'_>, bounds: Rect, _: NodeFlags) {
         let plot = self.plot(bounds);
         let Some(index) = self.shown(plot) else {
+            self.glide.hide();
             return;
         };
-        let x = self.x_of(plot, self.times[index]);
+        let (from, to) = self.span();
+        let mut time = self.times[index];
+        if plot.width() > CLOSE * self.len() as f64 {
+            let place = (time - from) / (to - from);
+            time = from + self.glide.toward(cx, place, plot.width()) * (to - from);
+        }
+        let x = self.x_of(plot, time);
         let theme = cx.theme();
         let (control, surface) = (theme.colors.control, theme.colors.surface);
         cx.draw_line(Point::new(x, plot.y0), Point::new(x, plot.y1), control, 1.);
         for (i, series) in self.series.iter().enumerate() {
-            let Some(&value) = series.values.get(index).filter(|v| v.is_finite()) else {
+            let Some(value) = self.value_at(&series.values, time, index) else {
                 continue;
             };
             let center = Point::new(x, self.y_of(plot, value));

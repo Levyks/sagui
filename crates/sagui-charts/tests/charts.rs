@@ -103,3 +103,93 @@ fn empty_charts_and_sparklines_are_fine() {
     assert_eq!(node.description(), Some("latest 2, lowest 1, highest 3"));
     ui.assert_accessible();
 }
+
+/// The centre of the last dot drawn, that of the point under the pointer.
+fn dot(ui: &TestApp) -> Option<Point> {
+    use sagui::core::render::RenderCommand;
+    let mut dots = ui.commands().iter().filter_map(|command| match command {
+        RenderCommand::FillCircle { center, radius, .. } if *radius == 3.5 => Some(*center),
+        _ => None,
+    });
+    // The tooltip repeats it after the one on the line.
+    dots.next()
+}
+
+fn few(reduced: bool) -> TestApp {
+    let chart = line_chart(vec![0., 60., 120., 180., 240.])
+        .series("In", vec![0., 10., 0., 10., 0.])
+        .accessible_label("Messages")
+        .height(200);
+    let mut ui = TestApp::builder()
+        .size(600, 200)
+        .reduced_motion(reduced)
+        .mount(move || chart);
+    ui.pump_frame();
+    ui
+}
+
+#[test]
+fn the_dot_glides_along_the_line() {
+    use std::time::Duration;
+    let mut ui = few(false);
+    let bounds = ui.by_role(Role::Slider).bounds();
+    let at = |part: f64| Point::new(bounds.x1 - 8. - (1. - part) * 500., bounds.center().y);
+    ui.move_to(at(0.5));
+    ui.pump_frame();
+    // It appears in its place.
+    let first = dot(&ui).unwrap();
+    ui.advance_time(Duration::from_millis(8));
+    ui.pump_frame();
+    assert_eq!(dot(&ui), Some(first));
+
+    ui.move_to(at(0.75));
+    ui.pump_frame();
+    // The text is that of the new point at once.
+    ui.expect_text("In  10");
+    let mut places = vec![first];
+    for _ in 0..60 {
+        ui.advance_time(Duration::from_millis(8));
+        ui.pump_frame();
+        places.push(dot(&ui).unwrap());
+    }
+    let last = *places.last().unwrap();
+    assert!(places.is_sorted_by(|a, b| a.x <= b.x), "{places:?}");
+    let between = places
+        .iter()
+        .filter(|p| p.x > first.x + 1. && p.x < last.x - 1.);
+    assert!(between.count() > 8, "{places:?}");
+    for p in &places {
+        let part = (p.x - first.x) / (last.x - first.x);
+        let line = first.y + (last.y - first.y) * part;
+        assert!((p.y - line).abs() < 0.01, "{p:?} is not on the line");
+    }
+    // It has arrived, and nothing is drawn any more.
+    let frames = ui.frames_rendered();
+    ui.advance_time(Duration::from_millis(100));
+    ui.pump_frame();
+    assert_eq!(ui.frames_rendered(), frames);
+
+    // Leaving and coming back does not bring it from where it was.
+    ui.move_to(Point::new(bounds.x1 + 50., bounds.y1 + 50.));
+    ui.pump_frame();
+    assert_eq!(dot(&ui), None);
+    ui.move_to(at(0.5));
+    ui.pump_frame();
+    assert_eq!(dot(&ui), Some(first));
+}
+
+#[test]
+fn the_dot_jumps_with_reduced_motion() {
+    let mut ui = few(true);
+    let bounds = ui.by_role(Role::Slider).bounds();
+    let y = bounds.center().y;
+    ui.move_to(Point::new(bounds.x1 - 8. - 125., y));
+    ui.pump_frame();
+    let there = dot(&ui).unwrap();
+    ui.move_to(Point::new(bounds.x1 - 8., y));
+    ui.pump_frame();
+    let end = dot(&ui).unwrap();
+    assert!(end.x > there.x + 100.);
+    ui.pump_frame();
+    assert_eq!(dot(&ui), Some(end));
+}

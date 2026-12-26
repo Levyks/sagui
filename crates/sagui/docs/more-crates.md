@@ -34,7 +34,7 @@ line_chart(times)
 - `color(..)` sets the colour of the series added last. The others get colours that suit the theme.
 - Times are written in UTC. `utc_offset(minutes)` moves them.
 
-Resting the pointer on the chart shows the values of the nearest time. With the focus, Left and Right move along the times, Page Up and Page Down jump, Home and End go to the ends and Esc hides the line.
+Resting the pointer on the chart shows the values of the nearest time. The line and its dots glide from one time to the next, or jump where the system asks for reduced motion. With the focus, Left and Right move along the times, Page Up and Page Down jump, Home and End go to the ends and Esc hides the line.
 
 ## Sparkline
 
