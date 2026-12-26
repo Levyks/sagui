@@ -10,10 +10,18 @@ pub fn view() -> impl View {
         Job("Order varnish"),
     ]);
     let done = signal(vec![Job("Cut the boards")]);
-    row![lane("Waiting", waiting, done, "Finish"), lane("Done", done, waiting, "Reopen")]
-        .gap(16)
-        .stretch()
-        .padding(24)
+    let lanes = move || {
+        (lane("Waiting", waiting, done, "Finish"), lane("Done", done, waiting, "Reopen"))
+    };
+    // Below each other on a phone, where there is no room for two.
+    breakpoints(move || {
+        let (left, right) = lanes();
+        col![left, right.flex(1)].gap(8).stretch().padding(16)
+    })
+    .at(480.0, move || {
+        let (left, right) = lanes();
+        row![left.flex(1), right.flex(1)].gap(16).stretch().padding(24)
+    })
 }
 
 /// Every drag has a button that does the same, for the keyboard.
@@ -36,7 +44,7 @@ fn lane(
                 let job = job.get_untracked();
                 card(
                     row![
-                        text(job.0).flex(1),
+                        text(job.0).wrap().flex(1),
                         button(act)
                             .quiet()
                             .accessible_label(format!("{act}: {}", job.0))
@@ -55,5 +63,6 @@ fn lane(
     .padding(8)
     .accept_drop(move |job: &Job| !here.get_untracked().contains(job))
     .on_drop(move |job: Job, _| take(job, other, here))
-    .flex(1)
+    // Room to drop something on when it is empty.
+    .min_height(90.0)
 }

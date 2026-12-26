@@ -19,7 +19,7 @@ pub fn view() -> impl View {
     .scroll_handle(at)
     .accessible_label("Tiles")
     .flex(1);
-    col![text("100,000 tiles. Only those in view exist.").muted(), grid]
+    col![text("100,000 tiles. Only those in view exist.").wrap().muted(), grid]
         .gap(12)
         .stretch()
         .padding(24)

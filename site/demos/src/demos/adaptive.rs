@@ -22,6 +22,6 @@ pub fn view() -> impl View {
         share,
         breakpoints(move || col![photo(), words()].gap(14).padding(20).stretch())
             .at(400.0, move || row![photo(), words().flex(1)].gap(18).padding(20)),
-        col![text("Drag the bar").muted()].padding(20),
+        col![text("Drag the bar").wrap().muted()].padding(20),
     )
 }

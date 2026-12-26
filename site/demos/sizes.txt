@@ -6,7 +6,7 @@ workspace 1180 640
 button 720 80 130
 menu_buttons 720 210
 toggle_buttons 720 116
-toolbar 720 124
+toolbar 720 124 144
 menus 720 260
 palette 720 360
 text_input 420 270
@@ -45,7 +45,7 @@ adaptive 720 270
 drawing 720 250 340
 icon_set 720 90
 code 720 270
-board 720 300
+board 720 300 430
 look 720 372
 phone_shopping 390 700
 phone_pages 390 400

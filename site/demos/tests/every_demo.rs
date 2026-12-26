@@ -1,6 +1,8 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use sagui::core::render::RenderList;
 use sagui::headless::TestApp;
+use sagui::widget_prelude::*;
 use sagui_site_demos::{DEMOS, theme};
 
 /// Every demo, at the size it has on a wide page and on a phone.
@@ -27,6 +29,23 @@ fn nothing_is_cut_off_and_everything_has_a_name() {
                 .theme(theme(false, false, 0, -1.0, density))
                 .mount(*build);
             // Collected, so that one run names them all.
+            // What the inspector finds, such as a text under a button: the layout does not
+            // know of it.
+            let mut tree = UiTree::new();
+            tree.set_theme(theme(false, false, 0, -1.0, density));
+            let root = tree.mount(|tree| build().build(tree));
+            tree.set_root(root);
+            tree.layout(Size::new(width, height));
+            tree.paint(&mut RenderList::new());
+            for problem in sagui_inspect::problems::all(&tree, None) {
+                // The ends of a range are small on purpose, and tabs without room are in
+                // a menu.
+                if ["small", "empty"].contains(&problem.kind.as_str()) {
+                    continue;
+                }
+                let (widget, what) = (&problem.widget, &problem.what);
+                wrong.push(format!("{name} at {width} x {height}: {widget}: {what}"));
+            }
             for check in [TestApp::expect_no_overflow, TestApp::assert_accessible] {
                 if let Err(why) = catch_unwind(AssertUnwindSafe(|| check(&ui))) {
                     let why = why.downcast::<String>().unwrap();

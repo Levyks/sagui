@@ -21,7 +21,7 @@ pub fn view() -> impl View {
             |name| *name,
             |name| name.to_string(),
             |name| {
-                col![text(format!("This is the {}.", name.to_lowercase())).muted()]
+                col![text(format!("This is the {}.", name.to_lowercase())).wrap().muted()]
                     .padding(16)
             },
         )

@@ -3,7 +3,7 @@ use sagui::{icons, prelude::*};
 pub fn view() -> impl View {
     let page = signal(0);
     let body = |title: &'static str, about: &'static str| {
-        col![text(title).title(), text(about).wrap().muted()].gap(8).padding(24).stretch()
+        col![text(title).title().wrap(), text(about).wrap().muted()].gap(8).padding(24).stretch()
     };
     navigation_view(
         page,

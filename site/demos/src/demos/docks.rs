@@ -1,7 +1,7 @@
 use sagui::prelude::*;
 
 pub fn view() -> impl View {
-    let part = |name: &'static str| card(text(name).muted()).padding(12.0);
+    let part = |name: &'static str| card(text(name).wrap().muted()).padding(12.0);
     dock_panel((
         part("Top, as wide as there is").dock_top(),
         part("Bottom").dock_bottom(),

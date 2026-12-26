@@ -20,7 +20,7 @@ pub fn view() -> impl View {
         drop_zone(card(
             col![
                 icon(icons::FILE_UP).size(24.0),
-                text("Drop text files here. They stay in your browser."),
+                text("Drop text files here. They stay in your browser.").wrap(),
                 button("Choose files").on_click(choose),
             ]
             .gap(8)

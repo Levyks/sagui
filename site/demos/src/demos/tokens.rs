@@ -46,7 +46,11 @@ pub fn view() -> impl View {
         sliders.width(230.0),
         col![
             theme_scope_with(look, card(controls())),
-            code_box(code).language(syntax::RUST).line_numbers(false).frame_height(222.0),
+            code_box(code)
+                .accessible_label("The code for it")
+                .language(syntax::RUST)
+                .line_numbers(false)
+                .frame_height(222.0),
         ]
         .gap(16)
         .stretch()

@@ -17,6 +17,7 @@ pub fn view() -> impl View {
             _ => "Snap needs the grid.",
         }
         .to_owned())
+        .wrap()
         .muted(),
     ]
     .gap(14)
