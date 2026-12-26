@@ -25,6 +25,10 @@ For an application on 0.4.0 or 0.4.1 (on 0.4.0, also read [what 0.4.1 changed](#
 | `Button::style(\|theme, flags\| …)` | `.style(\|style, theme, flags\| …)`; `style` is the finished one |
 | `combo_box`, `ComboBox` | [`select`](#combo_box-to-select) |
 | a column or label closure, such as `\|row\| &row.name`: E0282 or E0631 | name the item type: `\|row: &Package\| &row.name`, or name it on the column: `Column::<Package>::text(..)`; see [columns](#table-list-and-select) |
+| `.capture_id(&mut id)`, `CaptureIdView` | `.bind_ref(reference.clone())` with `let reference = NodeRef::new()`, then `reference.id()` once the view is in the tree |
+| a container with a type parameter, such as `StackPanel<C>`, `Border<C>` or `Splitter<A, B>`: E0107 | the plain name, `StackPanel`; its children no longer show in the type |
+| a view that borrows, or your own `View` for a type that may: E0310, E0597 or E0521 | a view is `'static`: move what it needs into it, or clone it. A bound `+ 'static` beside `View` can go |
+| `ViewTuple::build_all`, `GridTuple::build_grid`, `DockTuple::build_docked` | `sagui::core::tree::build_children(children.into_children(), tree)`, or the container itself |
 | `Cx::open_popup` or `UiTree::open_popup_at` as the last expression of a closure: E0308, found `PopupHandle` | end it with `;`, or keep the handle. The view given to `open_popup_at` must be `'static` |
 | `keyed_tabs` returned as `TabControl`, with a key that is not a `String` | `TabControl<K>`, from `sagui::widgets` |
 | your own trait on views with a method such as `width`, `max_width` or `centered`: E0034 | `ViewExt` has these now; rename yours or name the trait in the call |

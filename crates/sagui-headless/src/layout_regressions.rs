@@ -1,5 +1,5 @@
 use super::*;
-use sagui_core::{reactive::RwSignal, tree::ViewExt};
+use sagui_core::{reactive::RwSignal, tree::NodeRef};
 use sagui_widgets::{
     button, card, either, expander, hstack, label, show, tab_control, tab_item, vstack,
 };
@@ -38,12 +38,17 @@ fn stack_gaps_only_separate_participating_children() {
             label("B").frame_size(10., 10.).visible(b),
             show(c, label("C").frame_size(10., 10.)),
         );
-        let mut id = NodeId::default();
+        let id_ref = NodeRef::new();
         let mut ui = if vertical {
-            TestHarness::new(hstack((vstack(children).spacing(8.).capture_id(&mut id),)))
+            TestHarness::new(hstack((vstack(children)
+                .spacing(8.)
+                .bind_ref(id_ref.clone()),)))
         } else {
-            TestHarness::new(vstack((hstack(children).spacing(8.).capture_id(&mut id),)))
+            TestHarness::new(vstack((hstack(children)
+                .spacing(8.)
+                .bind_ref(id_ref.clone()),)))
         };
+        let id = id_ref.id().unwrap();
         for mask in [7usize, 5, 3, 6, 0, 4, 7] {
             a.set(mask & 1 != 0);
             b.set(mask & 2 != 0);
@@ -61,15 +66,16 @@ fn stack_gaps_only_separate_participating_children() {
             );
         }
     }
-    let mut tail = NodeId::default();
+    let tail_ref = NodeRef::new();
     let ui = TestHarness::new(
         vstack((
             label("a").frame_height(10.),
             label("").frame_size(0., 0.),
-            label("b").capture_id(&mut tail),
+            label("b").bind_ref(tail_ref.clone()),
         ))
         .spacing(8.),
     );
+    let tail = tail_ref.id().unwrap();
     assert_eq!(ui.bounds_of(tail).y0, 26.);
 }
 
@@ -102,10 +108,10 @@ fn hover_preserves_overflow_until_relayout() {
 #[test]
 fn cards_reserve_their_painted_strokes() {
     for width in [0., 0.5, 1., 2.] {
-        let mut id = NodeId::default();
+        let id_ref = NodeRef::new();
         let ui = TestHarness::new(
             card(
-                card(button("OK").capture_id(&mut id))
+                card(button("OK").bind_ref(id_ref.clone()))
                     .padding(2.)
                     .border_width(width),
             )
@@ -113,6 +119,7 @@ fn cards_reserve_their_painted_strokes() {
             .border_width(width)
             .border_color(Color::BLACK),
         );
+        let id = id_ref.id().unwrap();
         let inset = 2. * width + 2.;
         assert_eq!(
             ui.bounds_of(id),

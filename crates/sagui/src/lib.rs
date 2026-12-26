@@ -803,14 +803,25 @@ macro_rules! __children {
     }};
 }
 
+/// Children without the chain of types that [`__children!`] makes.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __views {
+    ($($v:expr),* $(,)?) => {{
+        let children: ::std::vec::Vec<$crate::core::tree::AnyView> =
+            ::std::vec![$($crate::core::tree::View::into_child($v)),*];
+        children
+    }};
+}
+
 #[macro_export]
 macro_rules! row {
-    ($($v:expr),* $(,)?) => { $crate::widgets::hstack($crate::__children![$($v),*]) };
+    ($($v:expr),* $(,)?) => { $crate::widgets::hstack($crate::__views![$($v),*]) };
 }
 
 #[macro_export]
 macro_rules! column {
-    ($($v:expr),* $(,)?) => { $crate::widgets::vstack($crate::__children![$($v),*]) };
+    ($($v:expr),* $(,)?) => { $crate::widgets::vstack($crate::__views![$($v),*]) };
 }
 
 #[macro_export]
@@ -825,11 +836,11 @@ macro_rules! dock {
 
 #[macro_export]
 macro_rules! stack {
-    ($($v:expr),* $(,)?) => { $crate::widgets::layers($crate::__children![$($v),*]) };
+    ($($v:expr),* $(,)?) => { $crate::widgets::layers($crate::__views![$($v),*]) };
 }
 
 pub use sagui_widgets::form::form;
 #[macro_export]
 macro_rules! form {
-    ($($v:expr),* $(,)?) => { $crate::widgets::form($crate::__children![$($v),*]) };
+    ($($v:expr),* $(,)?) => { $crate::widgets::form($crate::__views![$($v),*]) };
 }

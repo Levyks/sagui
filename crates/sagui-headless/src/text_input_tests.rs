@@ -6,7 +6,7 @@ use super::*;
 use sagui_core::event::ImeEvent;
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::RwSignal;
-use sagui_core::tree::ViewExt;
+use sagui_core::tree::NodeRef;
 use sagui_widgets::{button, multi_line_text_box, numeric_up_down, password_box, text_box, vstack};
 
 const NONE: Modifiers = Modifiers::empty();
@@ -37,18 +37,19 @@ impl Field {
 
     fn sized(kind: Kind, text: &str, width: f64) -> Self {
         let text = RwSignal::new(text.to_owned());
-        let mut id = NodeId::default();
+        let id_ref = NodeRef::new();
         let app = match kind {
             Kind::Single => TestHarness::new(
-                vstack((text_box(text).width(width).capture_id(&mut id),)).padding(10.0),
+                vstack((text_box(text).width(width).bind_ref(id_ref.clone()),)).padding(10.0),
             ),
             Kind::Multi => TestHarness::new(
                 vstack((multi_line_text_box(text)
                     .size(width, 120.0)
-                    .capture_id(&mut id),))
+                    .bind_ref(id_ref.clone()),))
                 .padding(10.0),
             ),
         };
+        let id = id_ref.id().unwrap();
         let mut app = app.with_size(600.0, 400.0);
         app.press_key(Key::Tab, NONE);
         assert_eq!(app.focused(), Some(id));
@@ -425,15 +426,9 @@ fn long_single_line_text_scrolls_with_the_caret() {
     assert!(visible(&field.app), "while typing");
 
     // Without focus the start of the text shows.
-    let mut id = NodeId::default();
     let text = RwSignal::new(long.clone());
-    let mut app = TestHarness::new(
-        vstack((
-            text_box(text).width(120.0).capture_id(&mut id),
-            button("ok"),
-        ))
-        .padding(10.0),
-    );
+    let mut app =
+        TestHarness::new(vstack((text_box(text).width(120.0), button("ok"))).padding(10.0));
     let origin = |app: &TestHarness| {
         app.commands().iter().find_map(|c| match c {
             RenderCommand::DrawText { text, origin, .. } if *text == long => Some(origin.x),
@@ -485,9 +480,10 @@ fn focusing_with_the_keyboard_selects_everything_in_single_line_fields() {
     assert_eq!(Field::new(Kind::Single, "foo").state(), "[foo]");
     assert_eq!(Field::new(Kind::Multi, "foo").state(), "foo[]");
     // A click places the caret instead.
-    let mut id = NodeId::default();
+    let id_ref = NodeRef::new();
     let text = RwSignal::new("foo".to_owned());
-    let mut app = TestHarness::new(text_box(text).capture_id(&mut id));
+    let mut app = TestHarness::new(text_box(text).bind_ref(id_ref.clone()));
+    let id = id_ref.id().unwrap();
     let b = app.bounds_of(id);
     app.click_at(Point::new(b.x0 + PAD_X + CHAR_W, b.center().y));
     app.type_text("-");
@@ -636,12 +632,13 @@ fn context_menu_edits_can_be_undone() {
 
 #[test]
 fn right_click_focuses_the_field() {
-    let mut id = NodeId::default();
+    let id_ref = NodeRef::new();
     let text = RwSignal::new("foo".to_owned());
     let mut app = TestHarness::new(vstack((
         button("other"),
-        text_box(text).capture_id(&mut id),
+        text_box(text).bind_ref(id_ref.clone()),
     )));
+    let id = id_ref.id().unwrap();
     app.set_clipboard_text("!");
     let b = app.bounds_of(id);
     app.right_click_at(Point::new(b.x0 + PAD_X + CHAR_W, b.center().y));
@@ -653,8 +650,9 @@ fn right_click_focuses_the_field() {
 #[test]
 fn password_fields_do_not_reveal_words_or_contents() {
     let secret = RwSignal::new("two words".to_owned());
-    let mut id = NodeId::default();
-    let mut app = TestHarness::new(vstack((password_box(secret).capture_id(&mut id),)));
+    let id_ref = NodeRef::new();
+    let mut app = TestHarness::new(vstack((password_box(secret).bind_ref(id_ref.clone()),)));
+    let id = id_ref.id().unwrap();
     app.press_key(Key::Tab, NONE);
     app.set_clipboard_text("before");
     app.press_key(Key::Char('c'), CTRL);
@@ -675,13 +673,11 @@ fn password_fields_do_not_reveal_words_or_contents() {
 #[test]
 fn numeric_field_can_be_typed_into() {
     let value = RwSignal::new(10.0);
-    let mut id = NodeId::default();
     let mut app = TestHarness::new(vstack((
         numeric_up_down(value)
             .range(5.0, 200.0)
             .clamp(true)
-            .decimals(1)
-            .capture_id(&mut id),
+            .decimals(1),
         button("next"),
     )));
     let shown = |v: f64| {

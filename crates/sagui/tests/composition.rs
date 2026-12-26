@@ -102,26 +102,30 @@ fn long_heterogeneous_child_lists() {
 
 #[test]
 fn remaining_space_and_scroll_width() {
-    let mut footer = NodeId::default();
-    let mut input = NodeId::default();
-    let mut save = NodeId::default();
-    let mut body = NodeId::default();
+    let footer_ref = sagui::core::tree::NodeRef::new();
+    let input_ref = sagui::core::tree::NodeRef::new();
+    let save_ref = sagui::core::tree::NodeRef::new();
+    let body_ref = sagui::core::tree::NodeRef::new();
     let ui = TestHarness::new(
         col![
             text_input(signal(String::new()))
                 .height(36)
-                .capture_id(&mut input),
+                .bind_ref(input_ref.clone()),
             scroll(text("Help text that needs to wrap inside this narrow scrolling form.").wrap())
                 .flex(1)
-                .capture_id(&mut body),
-            row![spacer(), button("Save").capture_id(&mut save)]
+                .bind_ref(body_ref.clone()),
+            row![spacer(), button("Save").bind_ref(save_ref.clone())]
                 .height(40)
-                .capture_id(&mut footer)
+                .bind_ref(footer_ref.clone())
         ]
         .gap(8)
         .stretch(),
     )
     .with_size(170., 220.);
+    let input = input_ref.id().unwrap();
+    let body = body_ref.id().unwrap();
+    let save = save_ref.id().unwrap();
+    let footer = footer_ref.id().unwrap();
     assert_eq!(ui.bounds_of(footer).y1, 220.);
     assert_eq!(ui.bounds_of(body).height(), 128.);
     assert_eq!(ui.bounds_of(input).width(), 170.);
@@ -132,23 +136,28 @@ fn remaining_space_and_scroll_width() {
 
 #[test]
 fn fill_hug_fixed_and_weighted_limits() {
-    let (mut a, mut b, mut c, mut d, mut e) = (
-        NodeId::default(),
-        NodeId::default(),
-        NodeId::default(),
-        NodeId::default(),
-        NodeId::default(),
+    let (a_ref, b_ref, c_ref, d_ref, e_ref) = (
+        sagui::core::tree::NodeRef::new(),
+        sagui::core::tree::NodeRef::new(),
+        sagui::core::tree::NodeRef::new(),
+        sagui::core::tree::NodeRef::new(),
+        sagui::core::tree::NodeRef::new(),
     );
     let ui = TestHarness::new(col![
-        text_input(signal(String::new())).capture_id(&mut a),
-        button("save").capture_id(&mut b),
-        card(text("x")).width(65).capture_id(&mut c),
+        text_input(signal(String::new())).bind_ref(a_ref.clone()),
+        button("save").bind_ref(b_ref.clone()),
+        card(text("x")).width(65).bind_ref(c_ref.clone()),
         row![
-            spacer().flex(1).min_size(140, 0).capture_id(&mut d),
-            spacer().flex(3).capture_id(&mut e)
+            spacer().flex(1).min_size(140, 0).bind_ref(d_ref.clone()),
+            spacer().flex(3).bind_ref(e_ref.clone())
         ]
         .fill_width(),
     ]);
+    let a = a_ref.id().unwrap();
+    let b = b_ref.id().unwrap();
+    let c = c_ref.id().unwrap();
+    let d = d_ref.id().unwrap();
+    let e = e_ref.id().unwrap();
     assert_eq!(ui.bounds_of(a).width(), 400.);
     assert!(ui.bounds_of(b).width() < 100.);
     assert_eq!(ui.bounds_of(c).width(), 65.);
@@ -159,14 +168,14 @@ fn fill_hug_fixed_and_weighted_limits() {
 #[test]
 fn scroll_axes_and_unbounded_flex() {
     for (horizontal, both) in [(false, false), (true, false), (true, true)] {
-        let mut child = NodeId::default();
+        let child_ref = sagui::core::tree::NodeRef::new();
         let viewer = scroll(
             col![
                 text("A long sentence with words that wrap inside a narrow scroll viewer.")
                     .wrap()
                     .flex(1)
             ]
-            .capture_id(&mut child),
+            .bind_ref(child_ref.clone()),
         );
         let viewer = if both {
             viewer.both_axes()
@@ -176,6 +185,7 @@ fn scroll_axes_and_unbounded_flex() {
             viewer
         };
         let ui = TestHarness::new(viewer).with_size(100., 120.);
+        let child = child_ref.id().unwrap();
         assert_eq!(ui.bounds_of(child).width() > 100., horizontal);
         assert_eq!(ui.drawn_texts().len() > 1, !horizontal);
     }
@@ -419,4 +429,18 @@ fn gap_spaces_the_items_of_a_dynamic_list_whatever_way_they_run() {
     assert_eq!(ui.by_text("b").bounds().y0, 50.);
     let (c, d) = (ui.by_text("c").bounds(), ui.by_text("d").bounds());
     assert_eq!((d.x0 - c.x1, d.y0), (10., c.y0));
+}
+
+/// A container's type does not grow with its children, so a deep page needs no
+/// `.boxed()` to fit on the stack of a debug build: this is about 100 containers.
+#[test]
+fn containers_nest_deeply() {
+    let mut page = card(text("the bottom"));
+    let size = size_of_val(&page);
+    for _ in 0..33 {
+        page = card(col![row![text("a"), page].gap(4), text("b")]);
+    }
+    assert_eq!(size_of_val(&page), size);
+    let ui = TestHarness::new(page).with_size(4000., 9000.);
+    assert_eq!(ui.drawn_texts().len(), 67);
 }

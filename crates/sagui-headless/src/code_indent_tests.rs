@@ -3,7 +3,7 @@
 
 use super::*;
 use sagui_core::reactive::{RwSignal, signal};
-use sagui_core::tree::ViewExt;
+use sagui_core::tree::NodeRef;
 use sagui_widgets::syntax::{self, Language, LineState, Token};
 use sagui_widgets::{CodeBox, button, code_box, dialog, multi_line_text_box, vstack};
 
@@ -21,17 +21,19 @@ struct Ui {
 /// A button, the box, a button.
 fn ui(initial: &str, build: impl FnOnce(CodeBox) -> CodeBox) -> Ui {
     let text = signal(String::from(initial));
-    let (mut code, mut after) = (NodeId::default(), NodeId::default());
+    let (code_ref, after_ref) = (NodeRef::new(), NodeRef::new());
     let field = build(code_box(text).size(320.0, 140.0));
     let app = TestHarness::new(
         vstack((
             button("Before"),
-            field.capture_id(&mut code),
-            button("After").capture_id(&mut after),
+            field.bind_ref(code_ref.clone()),
+            button("After").bind_ref(after_ref.clone()),
         ))
         .padding(10.0),
     )
     .with_size(600.0, 400.0);
+    let code = code_ref.id().unwrap();
+    let after = after_ref.id().unwrap();
     Ui {
         app,
         text,
@@ -399,12 +401,13 @@ fn tab_with_another_modifier_is_not_an_indent() {
 #[test]
 fn the_plain_multi_line_box_is_as_before() {
     let text = signal(String::from("  a {"));
-    let mut id = NodeId::default();
+    let id_ref = NodeRef::new();
     let mut app = TestHarness::new(vstack((
-        multi_line_text_box(text).capture_id(&mut id),
+        multi_line_text_box(text).bind_ref(id_ref.clone()),
         button("After"),
     )))
     .with_size(600.0, 400.0);
+    let id = id_ref.id().unwrap();
     app.click(id);
     app.press_key(Key::End, CTRL);
     app.press_key(Key::Enter, NONE);

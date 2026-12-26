@@ -69,22 +69,25 @@ fn text_presets_and_tones_follow_the_theme() {
 
 #[test]
 fn text_blocks_take_padding() {
-    let mut plain = NodeId::default();
-    let mut padded = NodeId::default();
-    let mut markup = NodeId::default();
+    let plain_ref = sagui::core::tree::NodeRef::new();
+    let padded_ref = sagui::core::tree::NodeRef::new();
+    let markup_ref = sagui::core::tree::NodeRef::new();
     let ui = TestHarness::new(col![
-        row![text("abc").capture_id(&mut plain)],
+        row![text("abc").bind_ref(plain_ref.clone())],
         row![
             text("abc")
                 .padding(Insets::uniform(8.0))
-                .capture_id(&mut padded)
+                .bind_ref(padded_ref.clone())
         ],
         row![
             markup_text_block(vec![Run::new("abc")])
                 .padding(Insets::uniform(8.0))
-                .capture_id(&mut markup)
+                .bind_ref(markup_ref.clone())
         ],
     ]);
+    let plain = plain_ref.id().unwrap();
+    let padded = padded_ref.id().unwrap();
+    let markup = markup_ref.id().unwrap();
     let (plain, padded, markup) = (
         ui.bounds_of(plain),
         ui.bounds_of(padded),

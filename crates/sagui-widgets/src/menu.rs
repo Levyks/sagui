@@ -1751,17 +1751,17 @@ impl Widget for MenuBarWidget {
 }
 
 /// Wrapper view that opens a `PopupMenu` when right-clicked.
-pub struct ContextMenu<C> {
+pub struct ContextMenu {
     modifiers: sagui_core::tree::Modifiers,
-    child: C,
+    child: sagui_core::tree::AnyView,
     items: Vec<MenuItem>,
 }
 
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn context_menu<C: View>(child: C, items: Vec<MenuItem>) -> ContextMenu<C> {
+pub fn context_menu<C: View>(child: C, items: Vec<MenuItem>) -> ContextMenu {
     ContextMenu {
         modifiers: Default::default(),
-        child,
+        child: child.into_child(),
         items,
     }
 }
@@ -1770,20 +1770,19 @@ struct ContextMenuWidget {
     items: Vec<MenuItem>,
 }
 
-impl<C: View> ContextMenu<C> {
+impl ContextMenu {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
-impl<C: View> View for ContextMenu<C> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
+impl View for ContextMenu {
+    fn build(self, tree: &mut UiTree) -> NodeId {
         let id = {
             let child_id = self.child.build(tree);
             tree.insert_widget(ContextMenuWidget { items: self.items }, smallvec![child_id])
         };
-        modifiers.apply(tree, id)
+        self.modifiers.apply(tree, id)
     }
 }
 

@@ -12,7 +12,7 @@ use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, ViewTuple, Widget}
 /// position, which may come out a hair narrower: that must not wrap a line.
 const SLACK: f64 = 0.01;
 
-pub struct WrapPanel<C> {
+pub struct WrapPanel {
     modifiers: sagui_core::tree::Modifiers,
     h_spacing: ReactiveProp<f64>,
     v_spacing: ReactiveProp<f64>,
@@ -20,12 +20,12 @@ pub struct WrapPanel<C> {
     background: ReactiveProp<Option<Color>>,
     line_up: Option<LineUp>,
     align: ReactiveProp<Alignment>,
-    children: C,
+    children: Vec<sagui_core::tree::AnyView>,
 }
 
 /// Flows children left-to-right and wraps onto new rows when available width is exceeded.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn wrap_panel<C: ViewTuple>(children: C) -> WrapPanel<C> {
+pub fn wrap_panel<C: ViewTuple>(children: C) -> WrapPanel {
     WrapPanel {
         modifiers: Default::default(),
         h_spacing: ReactiveProp::Static(0.0),
@@ -34,11 +34,11 @@ pub fn wrap_panel<C: ViewTuple>(children: C) -> WrapPanel<C> {
         background: ReactiveProp::Static(None),
         line_up: None,
         align: ReactiveProp::Static(Alignment::Start),
-        children,
+        children: children.into_children(),
     }
 }
 
-impl<C> WrapPanel<C> {
+impl WrapPanel {
     pub fn gap(self, gap: impl IntoReactive<f64> + Clone) -> Self {
         self.spacing(gap)
     }
@@ -110,17 +110,16 @@ struct WrapPanelWidget {
     controls: Vec<(Alignment, (f64, f64))>,
 }
 
-impl<C: ViewTuple> WrapPanel<C> {
+impl WrapPanel {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
-impl<C: ViewTuple> View for WrapPanel<C> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
+impl View for WrapPanel {
+    fn build(self, tree: &mut UiTree) -> NodeId {
         let id = {
-            let ids = self.children.build_all(tree);
+            let ids = sagui_core::tree::build_children(self.children, tree);
             tree.insert_widget(
                 WrapPanelWidget {
                     source_h_spacing: self.h_spacing,
@@ -140,7 +139,7 @@ impl<C: ViewTuple> View for WrapPanel<C> {
                 ids,
             )
         };
-        modifiers.apply(tree, id)
+        self.modifiers.apply(tree, id)
     }
 }
 

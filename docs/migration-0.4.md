@@ -24,7 +24,7 @@ Update the facade and any direct sagui dependencies together. Rust 1.92 is the m
 
 Existing tuple functions and several older widget names remain for incremental migrations. The macro `sagui::column!` is exported as `col!` in the prelude to avoid Rust's built-in `column!`. Layout macros accept heterogeneous lists without the old flat tuple limit. Use `view.boxed()` only at a type boundary such as a match returning different builders.
 
-Built-in modifiers retain the builder type. For instance, `button("Add").margin(4).on_click(add)` compiles. Place structural wrappers such as `capture_id`, grid placement and type erasure last. A later setting of the same common property takes precedence. Use `.enabled(condition)` or `.disabled(condition)` consistently. Prefer a visible label via `.label("Email")` over a placeholder for identifying a field.
+Built-in modifiers retain the builder type. For instance, `button("Add").margin(4).on_click(add)` compiles. Place structural wrappers such as `bind_ref`, grid placement and type erasure last. A later setting of the same common property takes precedence. Use `.enabled(condition)` or `.disabled(condition)` consistently. Prefer a visible label via `.label("Email")` over a placeholder for identifying a field.
 
 ## State and actions
 

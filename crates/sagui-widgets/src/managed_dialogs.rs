@@ -58,7 +58,7 @@ pub fn message_box_view(
     dont_ask_again: Option<(impl IntoTextSource, impl Bind<bool>)>,
     buttons: Vec<MessageButton>,
 ) -> impl View {
-    MessageBoxView {
+    MessageAnyView {
         title: title.into_text_source(),
         message: message.into_text_source(),
         icon,
@@ -67,7 +67,7 @@ pub fn message_box_view(
     }
 }
 
-struct MessageBoxView {
+struct MessageAnyView {
     title: TextSource,
     message: TextSource,
     icon: PromptIconKind,
@@ -75,7 +75,7 @@ struct MessageBoxView {
     buttons: Vec<MessageButton>,
 }
 
-impl View for MessageBoxView {
+impl View for MessageAnyView {
     fn build(self, tree: &mut UiTree) -> NodeId {
         let metrics = tree.theme().metrics;
         let buttons: Vec<_> = self

@@ -9,11 +9,11 @@ use sagui_core::render::PaintCx;
 use sagui_core::tree::{ChildClip, Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
 
-pub struct Expander<C> {
+pub struct Expander {
     modifiers: sagui_core::tree::Modifiers,
     header: TextSource,
     expanded: Binding<bool>,
-    content: C,
+    content: sagui_core::tree::AnyView,
     padding: Option<ReactiveProp<Insets>>,
     on_change: Option<OnChange>,
 }
@@ -27,18 +27,18 @@ pub fn expander<C: View>(
     header: impl IntoTextSource,
     expanded: impl Bind<bool>,
     content: C,
-) -> Expander<C> {
+) -> Expander {
     Expander {
         modifiers: Default::default(),
         header: header.into_text_source(),
         expanded: expanded.bind(),
-        content,
+        content: content.into_child(),
         padding: None,
         on_change: None,
     }
 }
 
-impl<C> Expander<C> {
+impl Expander {
     pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
         self.padding = Some(padding.into_reactive());
         self
@@ -77,15 +77,14 @@ struct ExpanderWidget {
     hovered_header: bool,
 }
 
-impl<C: View> Expander<C> {
+impl Expander {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
-impl<C: View> View for Expander<C> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
+impl View for Expander {
+    fn build(self, tree: &mut UiTree) -> NodeId {
         let id = {
             let child_id = self.content.build(tree);
             tree.insert_widget(
@@ -107,7 +106,7 @@ impl<C: View> View for Expander<C> {
                 smallvec![child_id],
             )
         };
-        modifiers.apply(tree, id)
+        self.modifiers.apply(tree, id)
     }
 }
 

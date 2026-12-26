@@ -2,7 +2,7 @@
 
 use super::*;
 use sagui_core::reactive::RwSignal;
-use sagui_core::tree::ViewExt;
+use sagui_core::tree::NodeRef;
 use sagui_widgets::dynamic::when;
 use sagui_widgets::{
     TextHandle, button, code_box, multi_line_text_box, text_box, text_handle, vstack,
@@ -19,15 +19,17 @@ type Changes = Rc<RefCell<Vec<String>>>;
 fn boxed(text: RwSignal<String>, handle: TextHandle) -> (TestHarness, Changes, NodeId, NodeId) {
     let changes = Changes::default();
     let log = changes.clone();
-    let (mut other, mut id) = (NodeId::default(), NodeId::default());
+    let (other_ref, id_ref) = (NodeRef::new(), NodeRef::new());
     let app = TestHarness::new(vstack((
-        button("other").capture_id(&mut other),
+        button("other").bind_ref(other_ref.clone()),
         multi_line_text_box(text)
             .text_handle(handle)
             .on_change(move |value| log.borrow_mut().push(value))
-            .capture_id(&mut id),
+            .bind_ref(id_ref.clone()),
     )))
     .with_size(600.0, 400.0);
+    let other = other_ref.id().unwrap();
+    let id = id_ref.id().unwrap();
     (app, changes, other, id)
 }
 
@@ -112,13 +114,14 @@ fn a_change_to_the_same_text_is_no_step_and_no_change() {
 #[test]
 fn an_edit_from_a_button_leaves_the_focus_on_it() {
     let (text, handle) = (RwSignal::new("ab".to_owned()), text_handle());
-    let mut id = NodeId::default();
+    let id_ref = NodeRef::new();
     let mut app = TestHarness::new(vstack((
         button("insert")
             .on_click(move || handle.insert("x"))
-            .capture_id(&mut id),
+            .bind_ref(id_ref.clone()),
         multi_line_text_box(text).text_handle(handle),
     )));
+    let id = id_ref.id().unwrap();
     app.pump_frame();
     handle.select(1..1);
     app.pump_frame();

@@ -1,5 +1,5 @@
 use super::*;
-use sagui_core::{color::Brush, reactive::RwSignal, style::Theme, tree::ViewExt};
+use sagui_core::{color::Brush, reactive::RwSignal, style::Theme, tree::NodeRef};
 use sagui_widgets::*;
 
 fn press(pos: Point) -> Event {
@@ -43,17 +43,18 @@ fn disabled_child_occludes_its_parent_but_allows_scroll_and_tooltip() {
     let mut ui = TestHarness::new(window_drag_area(button("No").disabled(true)));
     ui.click_at(Point::new(10., 10.));
     assert!(ui.take_window_commands().is_empty());
-    let mut id = NodeId::default();
+    let id_ref = NodeRef::new();
     let mut ui = TestHarness::new(scroll_viewer(
         tooltip(
             button("No")
                 .disabled(true)
                 .frame_height(600.)
-                .capture_id(&mut id),
+                .bind_ref(id_ref.clone()),
             "Disabled",
         )
         .delay(std::time::Duration::ZERO),
     ));
+    let id = id_ref.id().unwrap();
     ui.move_to(Point::new(10., 10.));
     assert!(ui.has_open_popups());
     ui.wheel_at(Point::new(10., 10.), 0., -1.);

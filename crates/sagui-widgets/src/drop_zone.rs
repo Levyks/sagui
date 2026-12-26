@@ -20,9 +20,9 @@ type OnFiles = Box<dyn FnMut(Vec<PathBuf>, DropInfo)>;
 ///     .accept_extensions(["png", "jpg"])
 ///     .on_files(|paths, _| println!("{} files", paths.len()));
 /// ```
-pub struct DropZone<C> {
+pub struct DropZone {
     modifiers: sagui_core::tree::Modifiers,
-    child: C,
+    child: sagui_core::tree::AnyView,
     on_files: Option<OnFiles>,
     extensions: Vec<String>,
 }
@@ -37,16 +37,16 @@ pub struct DropZone<C> {
 /// [`ViewExt::on_drop`], which works on this view like on any other. See
 /// `crates/sagui/docs/drag-and-drop.md` for what each platform reports.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn drop_zone<C: View>(child: C) -> DropZone<C> {
+pub fn drop_zone<C: View>(child: C) -> DropZone {
     DropZone {
         modifiers: Default::default(),
-        child,
+        child: child.into_child(),
         on_files: None,
         extensions: Vec::new(),
     }
 }
 
-impl<C> DropZone<C> {
+impl DropZone {
     /// Runs once for each drop, with all the files that were accepted.
     pub fn on_files(mut self, f: impl FnMut(Vec<PathBuf>, DropInfo) + 'static) -> Self {
         self.on_files = Some(Box::new(f));
@@ -90,15 +90,14 @@ impl DropZoneWidget {
     }
 }
 
-impl<C: View> DropZone<C> {
+impl DropZone {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
-impl<C: View> View for DropZone<C> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
+impl View for DropZone {
+    fn build(self, tree: &mut UiTree) -> NodeId {
         // First, so that the app's own `drop_highlight(false)` wins.
         let child = self.child.build(tree);
         let id = Built(
@@ -110,7 +109,7 @@ impl<C: View> View for DropZone<C> {
         )
         .drop_highlight(true)
         .build(tree);
-        modifiers.apply(tree, id)
+        self.modifiers.apply(tree, id)
     }
 }
 

@@ -21,22 +21,22 @@ use smallvec::smallvec;
 /// zoomable(image_view(photo)).max_zoom(6.0)
 /// ```
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn zoomable<V: View>(view: V) -> Zoomable<V> {
+pub fn zoomable<V: View>(view: V) -> Zoomable {
     Zoomable {
         modifiers: Default::default(),
-        view,
+        view: view.into_child(),
         max: 5.0,
     }
 }
 
 /// The view made by [`zoomable`].
-pub struct Zoomable<V> {
+pub struct Zoomable {
     modifiers: sagui_core::tree::Modifiers,
-    view: V,
+    view: sagui_core::tree::AnyView,
     max: f64,
 }
 
-impl<V> Zoomable<V> {
+impl Zoomable {
     /// The most it is enlarged. Default: 5 times.
     pub fn max_zoom(mut self, max: f64) -> Self {
         self.max = max.max(1.0);
@@ -44,16 +44,15 @@ impl<V> Zoomable<V> {
     }
 }
 
-impl<V: View> Zoomable<V> {
+impl Zoomable {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
 
-impl<V: View> View for Zoomable<V> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
+impl View for Zoomable {
+    fn build(self, tree: &mut UiTree) -> NodeId {
         let child = self.view.build(tree);
         tree.use_pinch();
         let id = tree.insert_widget(
@@ -66,7 +65,7 @@ impl<V: View> View for Zoomable<V> {
             },
             smallvec![child],
         );
-        modifiers.apply(tree, id)
+        self.modifiers.apply(tree, id)
     }
 }
 

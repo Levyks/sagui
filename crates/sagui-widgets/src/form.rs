@@ -285,26 +285,26 @@ impl FormState {
     }
 }
 
-pub struct Form<C> {
+pub struct Form {
     modifiers: Modifiers,
-    children: C,
+    children: Vec<sagui_core::tree::AnyView>,
     state: FormState,
     submit: Option<Submit>,
     gap: Option<ReactiveProp<f64>>,
     padding: Option<ReactiveProp<Insets>>,
 }
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn form<C: ViewTuple>(children: C) -> Form<C> {
+pub fn form<C: ViewTuple>(children: C) -> Form {
     Form {
         modifiers: Default::default(),
-        children,
+        children: children.into_children(),
         state: FormState::new(),
         submit: None,
         gap: None,
         padding: None,
     }
 }
-impl<C: ViewTuple> Form<C> {
+impl Form {
     common_modifiers!();
     common_width!();
     common_height!();
@@ -346,56 +346,26 @@ impl Drop for BuildGuard {
         });
     }
 }
-impl<C: ViewTuple> View for Form<C> {
+impl View for Form {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        let mut children = Some(self.children);
-        let mut build = |tree: &mut UiTree, gap| {
-            let children = children.take().expect("a form is built once");
-            vstack(children).gap(gap).build(tree)
-        };
-        let (state, submit, gap) = (self.state, self.submit, self.gap);
-        mount_form(
-            tree,
-            &mut build,
-            state,
-            submit,
-            gap,
-            self.padding,
-            self.modifiers,
-        )
+        tree.mount(|tree| {
+            assert!(
+                self.state.0.submit.borrow().upgrade().is_none(),
+                "FormState already belongs to a mounted form"
+            );
+            let callback = Rc::new(RefCell::new(self.submit));
+            *self.state.0.submit.borrow_mut() = Rc::downgrade(&callback);
+            let guard = BuildGuard::enter(&self.state);
+            let gap = self
+                .gap
+                .unwrap_or_else(|| ReactiveProp::Static(f64::from(tree.theme().metrics.gap_field)));
+            let child = vstack(self.children).gap(gap).build(tree);
+            drop(guard);
+            let id = tree.insert_widget(FormWidget(self.state, callback), smallvec![child]);
+            let id = crate::stack::padded(tree, id, self.padding, true);
+            self.modifiers.apply(tree, id)
+        })
     }
-}
-
-/// Builds the column of fields, given the gap between them.
-type BuildFields<'a> = dyn FnMut(&mut UiTree, ReactiveProp<f64>) -> NodeId + 'a;
-
-/// The part of [`Form::build`] that does not know its fields.
-#[inline(never)]
-fn mount_form(
-    tree: &mut UiTree,
-    build: &mut BuildFields<'_>,
-    state: FormState,
-    submit: Option<Submit>,
-    gap: Option<ReactiveProp<f64>>,
-    padding: Option<ReactiveProp<Insets>>,
-    modifiers: Modifiers,
-) -> NodeId {
-    tree.mount(|tree| {
-        assert!(
-            state.0.submit.borrow().upgrade().is_none(),
-            "FormState already belongs to a mounted form"
-        );
-        let callback = Rc::new(RefCell::new(submit));
-        *state.0.submit.borrow_mut() = Rc::downgrade(&callback);
-        let guard = BuildGuard::enter(&state);
-        let gap =
-            gap.unwrap_or_else(|| ReactiveProp::Static(f64::from(tree.theme().metrics.gap_field)));
-        let child = build(tree, gap);
-        drop(guard);
-        let id = tree.insert_widget(FormWidget(state, callback), smallvec![child]);
-        let id = crate::stack::padded(tree, id, padding, true);
-        modifiers.apply(tree, id)
-    })
 }
 
 // Keep the callback alive only until this mount is removed. It may hold a
@@ -490,20 +460,20 @@ impl View for FormButton {
 
 /// Pair a static visible label and accessible name with any control.
 /// Use an input's .label(...) method for reactive labels.
-pub struct FormField<V> {
+pub struct FormField {
     modifiers: Modifiers,
     title: TextSource,
-    control: V,
+    control: sagui_core::tree::AnyView,
 }
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn field<V: View>(title: impl IntoTextSource, control: V) -> FormField<V> {
+pub fn field<V: View>(title: impl IntoTextSource, control: V) -> FormField {
     FormField {
         modifiers: Default::default(),
         title: title.into_text_source(),
-        control,
+        control: control.into_child(),
     }
 }
-impl<V: View> FormField<V> {
+impl FormField {
     common_modifiers!();
     common_width!();
     common_height!();
@@ -517,7 +487,7 @@ impl View for Built {
     }
 }
 
-impl<V: View> View for FormField<V> {
+impl View for FormField {
     fn build(self, tree: &mut UiTree) -> NodeId {
         let gap = f64::from(tree.theme().metrics.gap_label);
         // The control first: it says whether it is required.

@@ -1065,10 +1065,11 @@ fn dragging_a_slider_reports_the_change() {
     use sagui::core::geometry::Point;
     let value = signal(0.0);
     let (log, report) = reports();
-    let mut id = Default::default();
+    let id_ref = sagui::core::tree::NodeRef::new();
     let mut app = sagui::headless::TestHarness::new(vstack((slider(value, 0.0, 100.0)
         .on_change(report)
-        .capture_id(&mut id),)));
+        .bind_ref(id_ref.clone()),)));
+    let id = id_ref.id().unwrap();
     let b = app.bounds_of(id);
     app.move_to(b.center());
     assert!(log.borrow().is_empty(), "moving over it is no change");
@@ -1085,10 +1086,11 @@ fn dragging_a_range_slider_reports_the_change() {
     use sagui::core::geometry::Point;
     let value = signal((0.0, 100.0));
     let (log, report) = reports();
-    let mut id = Default::default();
+    let id_ref = sagui::core::tree::NodeRef::new();
     let mut app = sagui::headless::TestHarness::new(vstack((range_slider(value, 0.0, 100.0)
         .on_change(report)
-        .capture_id(&mut id),)));
+        .bind_ref(id_ref.clone()),)));
+    let id = id_ref.id().unwrap();
     let b = app.bounds_of(id);
     app.drag(
         Point::new(b.x0 + 8.0, b.center().y),

@@ -297,20 +297,6 @@ impl<V: View> View for StyledView<V> {
     }
 }
 
-/// Safe, zero-`unsafe` wrapper returned by [`ViewExt::capture_id`].
-pub struct CaptureIdView<'a, V> {
-    inner: V,
-    slot: &'a mut NodeId,
-}
-
-impl<V: View> View for CaptureIdView<'_, V> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let id = self.inner.build(tree);
-        *self.slot = id;
-        id
-    }
-}
-
 /// Universal fluent modifier methods available on every `sagui` [`View`].
 pub trait ViewExt: View + Sized {
     /// Reactively or statically controls whether this node participates in layout, hit-testing,
@@ -604,11 +590,8 @@ pub trait ViewExt: View + Sized {
     }
 
     /// Erase the one-shot builder at a heterogeneous branch boundary.
-    fn boxed(self) -> AnyView
-    where
-        Self: 'static,
-    {
-        AnyView(Box::new(move |tree| self.build(tree)))
+    fn boxed(self) -> AnyView {
+        self.into_child()
     }
 
     /// The name a screen reader says, instead of the text the view shows. A
@@ -771,18 +754,13 @@ pub trait ViewExt: View + Sized {
         })
     }
 
-    /// Captures this node's [`NodeId`] into a `'static` [`NodeRef`] without any `unsafe`.
+    /// Captures this node's [`NodeId`] into a [`NodeRef`].
     fn bind_ref(self, node_ref: NodeRef) -> StyledView<Self> {
         StyledView {
             inner: self,
             apply: Box::new(|_| {}),
             node_ref: Some(node_ref),
         }
-    }
-
-    /// Captures this node's [`NodeId`] into a local `&mut NodeId` with zero `unsafe`.
-    fn capture_id<'a>(self, slot: &'a mut NodeId) -> CaptureIdView<'a, Self> {
-        CaptureIdView { inner: self, slot }
     }
 }
 
@@ -800,11 +778,23 @@ fn drag_modifier<V: View>(inner: V, apply: impl FnOnce(&mut DragProps) + 'static
     }
 }
 
-/// Type-erased builder. Consumed once, with no effect on subsequent layout passes.
+/// A view of any type, made by [`ViewExt::boxed`]. Containers hold their children
+/// like this. Consumed once, with no effect on subsequent layout passes.
 pub struct AnyView(Box<dyn FnOnce(&mut UiTree) -> NodeId>);
+
+impl AnyView {
+    pub(super) fn new(view: impl View) -> Self {
+        Self(Box::new(move |tree| view.build(tree)))
+    }
+}
+
 impl View for AnyView {
     fn build(self, tree: &mut UiTree) -> NodeId {
         (self.0)(tree)
+    }
+
+    fn into_child(self) -> AnyView {
+        self
     }
 }
 

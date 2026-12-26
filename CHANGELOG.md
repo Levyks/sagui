@@ -10,6 +10,7 @@ A new look, new data controls, Android and an inspector, with breaking changes. 
 - `multi_line_text_box` is a plain field: `.language` and `.line_numbers` moved to `code_box`, which also replaces `syntax_viewer`. `SyntaxLanguage` and `tokenize` are gone, and `{{name}}` is coloured only with `.highlight_placeholders(true)`. It wraps long lines; `.word_wrap(false)` scrolls them sideways, as before.
 - `Theme::LIGHT` and `Theme::DARK` are gone: use `Theme::sagui().light()` and `.dark()`.
 - The theme, table column, popup, toast and drag APIs changed.
+- Containers such as `StackPanel`, `Border` and `Splitter` have no type parameters, so a function can name what it returns, and a deeply nested page no longer needs `.boxed()` to fit on the stack of a debug build. A view can no longer borrow: `View` is `'static`, and `.capture_id(..)` is gone in favour of `.bind_ref(..)`.
 - `number_input` takes any number type and has no default range. Validators return any error that converts, so `Err("..".into())` becomes `Err("..")`.
 - `field(..)` titles and `.accessible_label(..)` take text or a signal or closure that follows the language, so `name.into()` no longer compiles there.
 - `FontSpec` has new fields and is `#[non_exhaustive]`: build it with `FontSpec::new`. `Run::on_click` is no longer a public field: make a link with `.link(..)`.

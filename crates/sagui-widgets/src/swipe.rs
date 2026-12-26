@@ -58,24 +58,24 @@ impl SwipeAction {
 /// let row = swipe_actions(label("Message")).trailing([swipe_action("Delete", || {}).danger()]);
 /// ```
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn swipe_actions<V: View>(view: V) -> SwipeActions<V> {
+pub fn swipe_actions<V: View>(view: V) -> SwipeActions {
     SwipeActions {
         modifiers: Default::default(),
-        view,
+        view: view.into_child(),
         leading: Vec::new(),
         trailing: Vec::new(),
     }
 }
 
 /// The view made by [`swipe_actions`].
-pub struct SwipeActions<V> {
+pub struct SwipeActions {
     modifiers: sagui_core::tree::Modifiers,
-    view: V,
+    view: sagui_core::tree::AnyView,
     leading: Vec<SwipeAction>,
     trailing: Vec<SwipeAction>,
 }
 
-impl<V> SwipeActions<V> {
+impl SwipeActions {
     /// Uncovered by swiping to the right. The first is at the edge.
     pub fn leading(mut self, actions: impl IntoIterator<Item = SwipeAction>) -> Self {
         self.leading = actions.into_iter().collect();
@@ -89,16 +89,15 @@ impl<V> SwipeActions<V> {
     }
 }
 
-impl<V: View> SwipeActions<V> {
+impl SwipeActions {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
 
-impl<V: View> View for SwipeActions<V> {
+impl View for SwipeActions {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
         let child = self.view.build(tree);
         let split = self.leading.len();
         self.leading.append(&mut self.trailing);
@@ -121,7 +120,7 @@ impl<V: View> View for SwipeActions<V> {
             },
             smallvec![child],
         );
-        modifiers.apply(tree, id)
+        self.modifiers.apply(tree, id)
     }
 }
 

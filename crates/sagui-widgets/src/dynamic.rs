@@ -22,18 +22,18 @@ use std::time::Duration;
 
 /// Conditionally shows or collapses `child` based on a reactive boolean (signal, memo, or closure).
 /// When `false`, the child takes `0×0` space and is skipped during paint, hit-testing, focus, and a11y.
-pub struct Show<V> {
+pub struct Show {
     modifiers: sagui_core::tree::Modifiers,
     cond: ReactiveProp<bool>,
-    child: V,
+    child: sagui_core::tree::AnyView,
 }
 
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn show<V: View>(cond: impl IntoReactive<bool>, child: V) -> Show<V> {
+pub fn show<V: View>(cond: impl IntoReactive<bool>, child: V) -> Show {
     Show {
         modifiers: Default::default(),
         cond: cond.into_reactive(),
-        child,
+        child: child.into_child(),
     }
 }
 
@@ -43,15 +43,14 @@ struct ShowWidget {
     control: Option<(f64, f64)>,
 }
 
-impl<V: View> Show<V> {
+impl Show {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
-impl<V: View> View for Show<V> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
+impl View for Show {
+    fn build(self, tree: &mut UiTree) -> NodeId {
         let id = {
             let child_id = self.child.build(tree);
             tree.insert_widget(
@@ -63,7 +62,7 @@ impl<V: View> View for Show<V> {
                 smallvec![child_id],
             )
         };
-        modifiers.apply(tree, id)
+        self.modifiers.apply(tree, id)
     }
 }
 
@@ -123,11 +122,11 @@ impl Widget for ShowWidget {
 // ---------------------------------------------------------------------------
 
 /// Conditionally renders `then_view` when `cond` is `true`, or `else_view` when `false`.
-pub struct Either<A, B> {
+pub struct Either {
     modifiers: sagui_core::tree::Modifiers,
     cond: ReactiveProp<bool>,
-    then_view: A,
-    else_view: B,
+    then_view: sagui_core::tree::AnyView,
+    else_view: sagui_core::tree::AnyView,
 }
 
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
@@ -135,12 +134,12 @@ pub fn either<A: View, B: View>(
     cond: impl IntoReactive<bool>,
     then_view: A,
     else_view: B,
-) -> Either<A, B> {
+) -> Either {
     Either {
         modifiers: Default::default(),
         cond: cond.into_reactive(),
-        then_view,
-        else_view,
+        then_view: then_view.into_child(),
+        else_view: else_view.into_child(),
     }
 }
 
@@ -150,15 +149,14 @@ struct EitherWidget {
     control: Option<(f64, f64)>,
 }
 
-impl<A: View, B: View> Either<A, B> {
+impl Either {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
-impl<A: View, B: View> View for Either<A, B> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
+impl View for Either {
+    fn build(self, tree: &mut UiTree) -> NodeId {
         let id = {
             let a = self.then_view.build(tree);
             let b = self.else_view.build(tree);
@@ -171,7 +169,7 @@ impl<A: View, B: View> View for Either<A, B> {
                 smallvec![a, b],
             )
         };
-        modifiers.apply(tree, id)
+        self.modifiers.apply(tree, id)
     }
 }
 
@@ -968,9 +966,9 @@ impl<T: Clone + 'static, V: View + 'static> Widget for ItemsControlWidget<T, V> 
 
 /// Wraps `content` and paints a custom adorner overlay (validation badge, selection handles,
 /// drag indicators) on top of the content bounds.
-pub struct AdornerLayer<C> {
+pub struct AdornerLayer {
     modifiers: sagui_core::tree::Modifiers,
-    content: C,
+    content: sagui_core::tree::AnyView,
     adorner_paint: crate::custom_paint::PaintFn,
 }
 
@@ -978,10 +976,10 @@ pub struct AdornerLayer<C> {
 pub fn adorner_layer<C: View>(
     content: C,
     adorner_paint: impl Fn(&mut PaintCx<'_>, Rect) + 'static,
-) -> AdornerLayer<C> {
+) -> AdornerLayer {
     AdornerLayer {
         modifiers: Default::default(),
-        content,
+        content: content.into_child(),
         adorner_paint: Box::new(adorner_paint),
     }
 }
@@ -990,15 +988,14 @@ struct AdornerLayerWidget {
     adorner_paint: crate::custom_paint::PaintFn,
 }
 
-impl<C: View> AdornerLayer<C> {
+impl AdornerLayer {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
-impl<C: View> View for AdornerLayer<C> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
+impl View for AdornerLayer {
+    fn build(self, tree: &mut UiTree) -> NodeId {
         let id = {
             let child = self.content.build(tree);
             tree.insert_widget(
@@ -1008,7 +1005,7 @@ impl<C: View> View for AdornerLayer<C> {
                 smallvec![child],
             )
         };
-        modifiers.apply(tree, id)
+        self.modifiers.apply(tree, id)
     }
 }
 
@@ -1043,24 +1040,24 @@ impl Widget for AdornerLayerWidget {
 // ---------------------------------------------------------------------------
 
 /// Wraps `content` and displays a translucent scrim + animated spinner + optional message while `busy` is `true`.
-pub struct BusyIndicator<C> {
+pub struct BusyIndicator {
     modifiers: sagui_core::tree::Modifiers,
     busy: ReactiveProp<bool>,
     message: Option<TextSource>,
-    content: C,
+    content: sagui_core::tree::AnyView,
 }
 
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn busy_indicator<C: View>(busy: impl IntoReactive<bool>, content: C) -> BusyIndicator<C> {
+pub fn busy_indicator<C: View>(busy: impl IntoReactive<bool>, content: C) -> BusyIndicator {
     BusyIndicator {
         modifiers: Default::default(),
         busy: busy.into_reactive(),
         message: None,
-        content,
+        content: content.into_child(),
     }
 }
 
-impl<C> BusyIndicator<C> {
+impl BusyIndicator {
     /// Text under the spinner, also the name screen readers announce. It takes
     /// what a label takes, so it can follow the language:
     ///
@@ -1089,15 +1086,14 @@ struct BusyIndicatorWidget {
     message_size: Size,
 }
 
-impl<C: View> BusyIndicator<C> {
+impl BusyIndicator {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
-impl<C: View> View for BusyIndicator<C> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
+impl View for BusyIndicator {
+    fn build(self, tree: &mut UiTree) -> NodeId {
         let id = {
             let child = self.content.build(tree);
             tree.insert_widget(
@@ -1113,7 +1109,7 @@ impl<C: View> View for BusyIndicator<C> {
                 smallvec![child],
             )
         };
-        modifiers.apply(tree, id)
+        self.modifiers.apply(tree, id)
     }
 }
 

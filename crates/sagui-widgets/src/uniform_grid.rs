@@ -7,9 +7,9 @@ use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, ViewTuple, Widget};
 
-pub struct UniformGrid<C> {
+pub struct UniformGrid {
     modifiers: sagui_core::tree::Modifiers,
-    children: C,
+    children: Vec<sagui_core::tree::AnyView>,
     rows: ReactiveProp<usize>,
     columns: ReactiveProp<usize>,
     spacing: ReactiveProp<f64>,
@@ -26,10 +26,10 @@ struct Fit {
 
 /// Creates a `UniformGrid` with optional explicit `rows` / `columns` (0 = auto-compute square).
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn uniform_grid<C: ViewTuple>(children: C) -> UniformGrid<C> {
+pub fn uniform_grid<C: ViewTuple>(children: C) -> UniformGrid {
     UniformGrid {
         modifiers: Default::default(),
-        children,
+        children: children.into_children(),
         rows: ReactiveProp::Static(0),
         columns: ReactiveProp::Static(0),
         spacing: ReactiveProp::Static(0.0),
@@ -37,7 +37,7 @@ pub fn uniform_grid<C: ViewTuple>(children: C) -> UniformGrid<C> {
     }
 }
 
-impl<C> UniformGrid<C> {
+impl UniformGrid {
     pub fn rows(mut self, rows: impl IntoReactive<usize>) -> Self {
         self.rows = rows.into_reactive();
         self
@@ -95,17 +95,16 @@ struct UniformGridWidget {
     resolved_cols: usize,
 }
 
-impl<C: ViewTuple> UniformGrid<C> {
+impl UniformGrid {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
-impl<C: ViewTuple> View for UniformGrid<C> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
+impl View for UniformGrid {
+    fn build(self, tree: &mut UiTree) -> NodeId {
         let id = {
-            let children = self.children.build_all(tree);
+            let children = sagui_core::tree::build_children(self.children, tree);
             tree.insert_widget(
                 UniformGridWidget {
                     source_rows: self.rows,
@@ -121,7 +120,7 @@ impl<C: ViewTuple> View for UniformGrid<C> {
                 children,
             )
         };
-        modifiers.apply(tree, id)
+        self.modifiers.apply(tree, id)
     }
 }
 

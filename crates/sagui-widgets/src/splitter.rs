@@ -24,7 +24,7 @@ enum SplitterSizing {
     },
 }
 
-pub struct Splitter<A, B> {
+pub struct Splitter {
     modifiers: sagui_core::tree::Modifiers,
     orientation: Orientation,
     sizing: SplitterSizing,
@@ -37,13 +37,13 @@ pub struct Splitter<A, B> {
     bar_thickness: f64,
     label: Option<TextSource>,
     change: Option<Change>,
-    first: A,
-    second: B,
+    first: sagui_core::tree::AnyView,
+    second: sagui_core::tree::AnyView,
 }
 
 /// Creates a horizontally split container (`first` on left, `second` on right) with a draggable divider.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn hsplitter<A: View, B: View>(ratio: impl Bind<f64>, first: A, second: B) -> Splitter<A, B> {
+pub fn hsplitter<A: View, B: View>(ratio: impl Bind<f64>, first: A, second: B) -> Splitter {
     Splitter {
         modifiers: Default::default(),
         orientation: Orientation::Horizontal,
@@ -57,14 +57,14 @@ pub fn hsplitter<A: View, B: View>(ratio: impl Bind<f64>, first: A, second: B) -
         bar_thickness: 1.0,
         label: None,
         change: None,
-        first,
-        second,
+        first: first.into_child(),
+        second: second.into_child(),
     }
 }
 
 /// Creates a vertically split container (`first` on top, `second` on bottom) with a draggable divider.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn vsplitter<A: View, B: View>(ratio: impl Bind<f64>, first: A, second: B) -> Splitter<A, B> {
+pub fn vsplitter<A: View, B: View>(ratio: impl Bind<f64>, first: A, second: B) -> Splitter {
     Splitter {
         modifiers: Default::default(),
         orientation: Orientation::Vertical,
@@ -78,8 +78,8 @@ pub fn vsplitter<A: View, B: View>(ratio: impl Bind<f64>, first: A, second: B) -
         bar_thickness: 1.0,
         label: None,
         change: None,
-        first,
-        second,
+        first: first.into_child(),
+        second: second.into_child(),
     }
 }
 
@@ -96,7 +96,7 @@ pub fn hsplitter_lengths<A: View, B: View>(
     second_length: impl Bind<GridLength>,
     first: A,
     second: B,
-) -> Splitter<A, B> {
+) -> Splitter {
     Splitter {
         modifiers: Default::default(),
         orientation: Orientation::Horizontal,
@@ -113,8 +113,8 @@ pub fn hsplitter_lengths<A: View, B: View>(
         bar_thickness: 1.0,
         label: None,
         change: None,
-        first,
-        second,
+        first: first.into_child(),
+        second: second.into_child(),
     }
 }
 
@@ -126,7 +126,7 @@ pub fn vsplitter_lengths<A: View, B: View>(
     second_length: impl Bind<GridLength>,
     first: A,
     second: B,
-) -> Splitter<A, B> {
+) -> Splitter {
     Splitter {
         modifiers: Default::default(),
         orientation: Orientation::Vertical,
@@ -143,12 +143,12 @@ pub fn vsplitter_lengths<A: View, B: View>(
         bar_thickness: 1.0,
         label: None,
         change: None,
-        first,
-        second,
+        first: first.into_child(),
+        second: second.into_child(),
     }
 }
 
-impl<A, B> Splitter<A, B> {
+impl Splitter {
     pub fn clamp(mut self, min_ratio: f64, max_ratio: f64) -> Self {
         self.min_ratio = min_ratio.clamp(0.05, 0.95);
         self.max_ratio = max_ratio.clamp(self.min_ratio, 0.95);
@@ -223,7 +223,7 @@ struct SplitterWidget {
     default_name: String,
 }
 
-impl<A, B> Splitter<A, B> {
+impl Splitter {
     /// Called with the size of the first pane, in DIPs, when the user has resized
     /// it: once when a drag ends, and at each key or screen reader step.
     /// Application writes are excluded.
@@ -244,15 +244,14 @@ impl<A, B> Splitter<A, B> {
     }
 }
 
-impl<A: View, B: View> Splitter<A, B> {
+impl Splitter {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
-impl<A: View, B: View> View for Splitter<A, B> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
+impl View for Splitter {
+    fn build(self, tree: &mut UiTree) -> NodeId {
         let id = {
             let a = self.first.build(tree);
             let b = self.second.build(tree);
@@ -284,7 +283,7 @@ impl<A: View, B: View> View for Splitter<A, B> {
                 smallvec![a, b],
             )
         };
-        modifiers.apply(tree, id)
+        self.modifiers.apply(tree, id)
     }
 }
 

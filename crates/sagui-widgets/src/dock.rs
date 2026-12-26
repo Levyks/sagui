@@ -5,7 +5,7 @@ use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
 use sagui_core::style::Dock;
-use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+use sagui_core::tree::{AnyView, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 
 /// A child paired with a `Dock` edge for `DockPanel`.
@@ -35,52 +35,45 @@ pub trait DockExt: View + Sized {
 
 impl<V: View> DockExt for V {}
 
-pub trait DockTuple {
-    fn build_docked(self, tree: &mut UiTree) -> (SmallVec<[NodeId; 8]>, SmallVec<[Dock; 8]>);
+pub trait DockTuple: 'static {
+    fn into_entries(self) -> Vec<DockItem<AnyView>>;
 }
 
 impl<V: View> DockTuple for Vec<DockItem<V>> {
-    fn build_docked(self, tree: &mut UiTree) -> (SmallVec<[NodeId; 8]>, SmallVec<[Dock; 8]>) {
-        let mut ids = SmallVec::new();
-        let mut docks = SmallVec::new();
-        for item in self {
-            ids.push(item.view.build(tree));
-            docks.push(item.dock);
-        }
-        (ids, docks)
+    fn into_entries(self) -> Vec<DockItem<AnyView>> {
+        self.into_iter().map(IntoDockEntry::into_entry).collect()
     }
 }
 
 /// Anything that can be placed directly into a `dock_panel((...))` tuple:
 /// either a `DockItem<V>` (`.dock_top()`, etc.) or a bare `View` (defaults to `Dock::Left` / fill if last).
-pub trait IntoDockEntry {
-    fn build_entry(self, tree: &mut UiTree) -> (NodeId, Dock);
+pub trait IntoDockEntry: 'static {
+    fn into_entry(self) -> DockItem<AnyView>;
 }
 
 impl<V: View> IntoDockEntry for DockItem<V> {
-    fn build_entry(self, tree: &mut UiTree) -> (NodeId, Dock) {
-        (self.view.build(tree), self.dock)
+    fn into_entry(self) -> DockItem<AnyView> {
+        DockItem {
+            dock: self.dock,
+            view: self.view.into_child(),
+        }
     }
 }
 
 impl<V: View> IntoDockEntry for V {
-    fn build_entry(self, tree: &mut UiTree) -> (NodeId, Dock) {
-        (self.build(tree), Dock::Left)
+    fn into_entry(self) -> DockItem<AnyView> {
+        DockItem {
+            dock: Dock::Left,
+            view: self.into_child(),
+        }
     }
 }
 
 macro_rules! impl_dock_tuple {
     ($($idx:tt : $T:ident),+) => {
         impl<$($T: IntoDockEntry),+> DockTuple for ($($T,)+) {
-            fn build_docked(self, tree: &mut UiTree) -> (SmallVec<[NodeId; 8]>, SmallVec<[Dock; 8]>) {
-                let mut ids = SmallVec::new();
-                let mut docks = SmallVec::new();
-                $(
-                    let (id, dock) = self.$idx.build_entry(tree);
-                    ids.push(id);
-                    docks.push(dock);
-                )+
-                (ids, docks)
+            fn into_entries(self) -> Vec<DockItem<AnyView>> {
+                vec![$(self.$idx.into_entry()),+]
             }
         }
     };
@@ -95,9 +88,9 @@ impl_dock_tuple!(0: D0, 1: D1, 2: D2, 3: D3, 4: D4, 5: D5);
 impl_dock_tuple!(0: D0, 1: D1, 2: D2, 3: D3, 4: D4, 5: D5, 6: D6);
 impl_dock_tuple!(0: D0, 1: D1, 2: D2, 3: D3, 4: D4, 5: D5, 6: D6, 7: D7);
 
-pub struct DockPanel<C> {
+pub struct DockPanel {
     modifiers: sagui_core::tree::Modifiers,
-    children: C,
+    children: Vec<DockItem<AnyView>>,
     last_child_fill: ReactiveProp<bool>,
     spacing: ReactiveProp<f64>,
     padding: ReactiveProp<Insets>,
@@ -106,10 +99,10 @@ pub struct DockPanel<C> {
 
 /// Creates a WPF/MewUI-style `DockPanel` (`last_child_fill` defaults to `true`).
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn dock_panel<C: DockTuple>(children: C) -> DockPanel<C> {
+pub fn dock_panel<C: DockTuple>(children: C) -> DockPanel {
     DockPanel {
         modifiers: Default::default(),
-        children,
+        children: children.into_entries(),
         last_child_fill: ReactiveProp::Static(true),
         spacing: ReactiveProp::Static(0.0),
         padding: ReactiveProp::Static(Insets::ZERO),
@@ -117,7 +110,7 @@ pub fn dock_panel<C: DockTuple>(children: C) -> DockPanel<C> {
     }
 }
 
-impl<C> DockPanel<C> {
+impl DockPanel {
     pub fn last_child_fill(mut self, fill: impl IntoReactive<bool>) -> Self {
         self.last_child_fill = fill.into_reactive();
         self
@@ -152,18 +145,20 @@ struct DockPanelWidget {
     child_sizes: Vec<Size>,
 }
 
-impl<C: DockTuple> DockPanel<C> {
+impl DockPanel {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
-impl<C: DockTuple> View for DockPanel<C> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
-        let (ids, docks) = self.children.build_docked(tree);
-        place(
-            tree,
+impl View for DockPanel {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        let (ids, docks) = self
+            .children
+            .into_iter()
+            .map(|item| (item.view.build(tree), item.dock))
+            .unzip::<_, _, SmallVec<_>, SmallVec<_>>();
+        let id = tree.insert_widget(
             DockPanelWidget {
                 docks,
                 source_last_child_fill: self.last_child_fill,
@@ -177,21 +172,9 @@ impl<C: DockTuple> View for DockPanel<C> {
                 child_sizes: Vec::new(),
             },
             ids,
-            modifiers,
-        )
+        );
+        self.modifiers.apply(tree, id)
     }
-}
-
-/// Once, not for every combination of children.
-#[inline(never)]
-fn place(
-    tree: &mut UiTree,
-    widget: DockPanelWidget,
-    children: SmallVec<[NodeId; 8]>,
-    modifiers: sagui_core::tree::Modifiers,
-) -> NodeId {
-    let id = tree.insert_widget(widget, children);
-    modifiers.apply(tree, id)
 }
 
 impl Widget for DockPanelWidget {
@@ -321,16 +304,14 @@ impl Widget for DockPanelWidget {
 }
 
 impl DockTuple for sagui_core::tree::Children {
-    fn build_docked(self, _: &mut UiTree) -> (SmallVec<[NodeId; 8]>, SmallVec<[Dock; 8]>) {
-        (SmallVec::new(), SmallVec::new())
+    fn into_entries(self) -> Vec<DockItem<AnyView>> {
+        Vec::new()
     }
 }
 impl<C: DockTuple, V: IntoDockEntry> DockTuple for sagui_core::tree::Append<C, V> {
-    fn build_docked(self, tree: &mut UiTree) -> (SmallVec<[NodeId; 8]>, SmallVec<[Dock; 8]>) {
-        let (mut ids, mut meta) = self.0.build_docked(tree);
-        let (id, entry) = self.1.build_entry(tree);
-        ids.push(id);
-        meta.push(entry);
-        (ids, meta)
+    fn into_entries(self) -> Vec<DockItem<AnyView>> {
+        let mut entries = self.0.into_entries();
+        entries.push(self.1.into_entry());
+        entries
     }
 }

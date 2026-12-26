@@ -745,16 +745,12 @@ fn facts(state: &State, d: &Details) -> impl View + use<> {
     ]
 }
 
-fn many(views: Vec<AnyView>) -> sagui::widgets::StackPanel<Vec<AnyView>> {
+fn many(views: Vec<AnyView>) -> sagui::widgets::StackPanel {
     sagui::widgets::vstack(views)
 }
 
 /// A heading that hides what is below it, for this and every other widget.
-fn fold(
-    state: &State,
-    title: &str,
-    content: sagui::widgets::StackPanel<Vec<AnyView>>,
-) -> impl View + use<> {
+fn fold(state: &State, title: &str, content: sagui::widgets::StackPanel) -> impl View + use<> {
     let (folded, key, title) = (state.folded, title.to_owned(), title.to_owned());
     let open = {
         let key = key.clone();

@@ -86,10 +86,10 @@ A window with a virtualized list of 2,000 rows:
 
 | Program | Draws with | Size | Memory |
 | --- | --- | ---: | ---: |
-| **sagui**, default | Direct2D | 2.23 MiB | 27.6 / 43.0 |
+| **sagui**, default | Direct2D | 2.22 MiB | 27.6 / 43.0 |
 | **sagui**, `gdi,a11y,dialogs` | GDI | 2.16 MiB | 5.7 / 6.4 |
-| **sagui**, `sw,a11y,dialogs` | processor | 3.26 MiB | 12.4 / 13.1 |
-| **sagui**, `wgpu,a11y,dialogs` | wgpu | 7.90 MiB | 102.1 / 129.0 |
+| **sagui**, `sw,a11y,dialogs` | processor | 3.25 MiB | 12.4 / 13.1 |
+| **sagui**, `wgpu,a11y,dialogs` | wgpu | 7.89 MiB | 102.1 / 129.0 |
 | Slint 1.19 | OpenGL | 15.87 MiB | 28.5 / 44.9 |
 | Slint 1.19, software | processor | 15.87 MiB | 5.9 / 6.7 |
 | iced 0.14 | wgpu | 10.68 MiB | 75.0 / 102.8 |

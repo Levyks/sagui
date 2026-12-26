@@ -60,7 +60,7 @@ fn syntax_viewer_highlights_xml_across_lines_and_placeholders() {
 use sagui_core::reactive::RwSignal;
 use sagui_core::render::{ApproximateTextMeasurer, TextMeasurer};
 use sagui_core::style::FontSpec;
-use sagui_core::tree::ViewExt;
+use sagui_core::tree::NodeRef;
 use sagui_widgets::multi_line_text_box;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -86,11 +86,12 @@ fn editor(
         sagui_widgets::multiline_textbox::MultiLineTextBox,
     ) -> sagui_widgets::multiline_textbox::MultiLineTextBox,
 ) -> (TestHarness, NodeId) {
-    let mut id = NodeId::default();
+    let id_ref = NodeRef::new();
     let app = TestHarness::new(
-        vstack((build(multi_line_text_box(text)).capture_id(&mut id),)).padding(10.0),
+        vstack((build(multi_line_text_box(text)).bind_ref(id_ref.clone()),)).padding(10.0),
     )
     .with_size(600.0, 400.0);
+    let id = id_ref.id().unwrap();
     (app, id)
 }
 
@@ -99,10 +100,11 @@ fn coder(
     text: RwSignal<String>,
     build: impl FnOnce(sagui_widgets::CodeBox) -> sagui_widgets::CodeBox,
 ) -> (TestHarness, NodeId) {
-    let mut id = NodeId::default();
+    let id_ref = NodeRef::new();
     let field = code_box(text).line_numbers(false).size(320.0, 110.0);
-    let app = TestHarness::new(vstack((build(field).capture_id(&mut id),)).padding(10.0))
+    let app = TestHarness::new(vstack((build(field).bind_ref(id_ref.clone()),)).padding(10.0))
         .with_size(600.0, 400.0);
+    let id = id_ref.id().unwrap();
     (app, id)
 }
 
@@ -256,16 +258,17 @@ fn textbox_long_line_measures_linearly_and_hit_tests_correctly() {
     let line: String = (0..2000).map(|i| (b'a' + (i % 26) as u8) as char).collect();
     let text = RwSignal::new(line.clone());
     let measured = Rc::new(Cell::new(0));
-    let mut id = NodeId::default();
+    let id_ref = NodeRef::new();
     let mut app = TestHarness::new(
         vstack((multi_line_text_box(text)
             .word_wrap(false)
             .size(400.0, 120.0)
-            .capture_id(&mut id),))
+            .bind_ref(id_ref.clone()),))
         .padding(10.0),
     )
     .with_size(600.0, 400.0)
     .with_text_measurer(CountingMeasurer(measured.clone()));
+    let id = id_ref.id().unwrap();
     // O(n^2) prefix measuring would be ~2,000,000 chars.
     assert!(measured.get() < 5_000, "measured {} chars", measured.get());
 
@@ -476,15 +479,16 @@ fn textbox_vertical_scroll_follows_caret() {
 #[test]
 fn syntax_viewer_scrolls_horizontally_with_fixed_gutter() {
     let code = format!("<root>{}</root>\n<b/>", "x".repeat(200));
-    let mut id = NodeId::default();
+    let id_ref = NodeRef::new();
     let mut app = TestHarness::new(
         vstack((code_box(code)
             .language(syntax::XML)
             .highlight_placeholders(true)
             .size(300.0, 120.0)
-            .capture_id(&mut id),))
+            .bind_ref(id_ref.clone()),))
         .padding(4.0),
     );
+    let id = id_ref.id().unwrap();
     let b = app.bounds_of(id);
     let gutter = find_text(&app, "  1").1;
     let root = find_text(&app, "<root>").1;
@@ -565,10 +569,14 @@ fn gutter_keeps_rounded_corners_and_border_paints_on_top() {
     let (g, border) = gutter_and_border(&app, app.bounds_of(id));
     assert!(g < border, "border stroked after the gutter");
 
-    let mut vid = NodeId::default();
+    let vid_ref = NodeRef::new();
     let app = TestHarness::new(
-        vstack((code_box("x\ny").size(300.0, 100.0).capture_id(&mut vid),)).padding(4.0),
+        vstack((code_box("x\ny")
+            .size(300.0, 100.0)
+            .bind_ref(vid_ref.clone()),))
+        .padding(4.0),
     );
+    let vid = vid_ref.id().unwrap();
     let (g, border) = gutter_and_border(&app, app.bounds_of(vid));
     assert!(g < border, "border stroked after the gutter");
 }
@@ -600,10 +608,11 @@ fn scrolled_text_is_clipped_to_the_content_rect() {
         );
     }
 
-    let mut vid = NodeId::default();
+    let vid_ref = NodeRef::new();
     let mut app = TestHarness::new(
-        vstack((code_box(body).size(300.0, 150.0).capture_id(&mut vid),)).padding(4.0),
+        vstack((code_box(body).size(300.0, 150.0).bind_ref(vid_ref.clone()),)).padding(4.0),
     );
+    let vid = vid_ref.id().unwrap();
     let b = app.bounds_of(vid);
     app.wheel_at(b.center(), 0.0, -1.3);
     for (t, clip) in texts_with_clip(&app) {
@@ -619,15 +628,16 @@ fn scrolled_text_is_clipped_to_the_content_rect() {
 fn segmented_control_stretches_segments_across_its_bounds() {
     use sagui_widgets::segmented;
     let sel = RwSignal::new("A");
-    let mut id = NodeId::default();
+    let id_ref = NodeRef::new();
     let mut app = TestHarness::new(
         vstack((segmented(["A", "B", "C"], sel)
             .label(|s| s)
             .frame_width(360.0)
-            .capture_id(&mut id),))
+            .bind_ref(id_ref.clone()),))
         .padding(10.0),
     )
     .with_size(500.0, 200.0);
+    let id = id_ref.id().unwrap();
     let b = app.bounds_of(id);
     assert!((b.width() - 360.0).abs() < 1e-6);
     // Far right of the pill is the last segment (not dead background).
@@ -659,19 +669,28 @@ fn segmented_control_stretches_segments_across_its_bounds() {
 #[test]
 fn button_and_text_inputs_share_default_height() {
     use sagui_widgets::{button, hstack, password_box, select, text_box};
-    let (mut a, mut b, mut c, mut d) = Default::default();
+    let (a_ref, b_ref, c_ref, d_ref) = (
+        NodeRef::new(),
+        NodeRef::new(),
+        NodeRef::new(),
+        NodeRef::new(),
+    );
     let app = TestHarness::new(
         hstack((
-            button("Send").capture_id(&mut a),
-            text_box(RwSignal::new(String::new())).capture_id(&mut b),
+            button("Send").bind_ref(a_ref.clone()),
+            text_box(RwSignal::new(String::new())).bind_ref(b_ref.clone()),
             select(RwSignal::new(vec![0]), |n| *n)
                 .format_label(|n| n.to_string())
-                .capture_id(&mut c),
-            password_box(RwSignal::new(String::new())).capture_id(&mut d),
+                .bind_ref(c_ref.clone()),
+            password_box(RwSignal::new(String::new())).bind_ref(d_ref.clone()),
         ))
         .spacing(8.0),
     )
     .with_size(900.0, 200.0);
+    let a = a_ref.id().unwrap();
+    let b = b_ref.id().unwrap();
+    let c = c_ref.id().unwrap();
+    let d = d_ref.id().unwrap();
     let h = app.bounds_of(a).height();
     for id in [b, c, d] {
         assert!(
@@ -687,20 +706,23 @@ fn button_and_text_inputs_share_default_height() {
 #[test]
 fn bold_label_is_measured_with_the_bold_font() {
     use sagui_widgets::{hstack, label};
-    let (mut regular, mut bold, mut next) = Default::default();
+    let (regular_ref, bold_ref, next_ref) = (NodeRef::new(), NodeRef::new(), NodeRef::new());
     let app = TestHarness::new(vstack((
         label("arg0 template")
             .font_size(14.0)
-            .capture_id(&mut regular),
+            .bind_ref(regular_ref.clone()),
         hstack((
             label("arg0 template")
                 .bold()
                 .font_size(14.0)
-                .capture_id(&mut bold),
-            label("...").capture_id(&mut next),
+                .bind_ref(bold_ref.clone()),
+            label("...").bind_ref(next_ref.clone()),
         ))
         .spacing(8.0),
     )));
+    let regular = regular_ref.id().unwrap();
+    let bold = bold_ref.id().unwrap();
+    let next = next_ref.id().unwrap();
     let w_regular = app.bounds_of(regular).width();
     let w_bold = app.bounds_of(bold).width();
     assert!(w_bold > w_regular, "{w_bold} > {w_regular}");
@@ -862,14 +884,15 @@ impl TextMeasurer for WideMeasurer {
 
 fn code_editor(content: &str, tab_width: Option<usize>) -> (TestHarness, NodeId, RwSignal<String>) {
     let text = RwSignal::new(String::new());
-    let mut id = NodeId::default();
+    let id_ref = NodeRef::new();
     let mut field = code_box(text).line_numbers(false).size(400.0, 120.0);
     if let Some(width) = tab_width {
         field = field.tab_width(width);
     }
-    let mut app = TestHarness::new(vstack((field.capture_id(&mut id),)).padding(10.0))
+    let mut app = TestHarness::new(vstack((field.bind_ref(id_ref.clone()),)).padding(10.0))
         .with_size(600.0, 400.0)
         .with_text_measurer(WideMeasurer);
+    let id = id_ref.id().unwrap();
     // Written now, so the lines are built with this measurer.
     text.set(content.to_owned());
     app.pump_frame();
@@ -1086,14 +1109,15 @@ fn code_box_colours_placeholders_only_when_asked() {
 
 #[test]
 fn code_box_shows_a_text_without_a_signal_to_write() {
-    let mut id = NodeId::default();
+    let id_ref = NodeRef::new();
     let mut app = TestHarness::new(
         vstack((code_box("one\r\ntwo\n")
             .read_only(false)
-            .capture_id(&mut id),))
+            .bind_ref(id_ref.clone()),))
         .padding(10.0),
     )
     .with_size(600.0, 400.0);
+    let id = id_ref.id().unwrap();
     assert!(app.drawn_texts().contains(&"one"));
     assert!(
         !app.drawn_texts().iter().any(|t| t.trim() == "3"),

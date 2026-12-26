@@ -4,7 +4,7 @@ use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, Memo, ReactiveProp, ReadSignal, RwSignal};
 use sagui_core::render::PaintCx;
-use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+use sagui_core::tree::{AnyView, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 
 /// WPF/MewUI-style track sizing unit for `Grid` rows and columns.
@@ -105,58 +105,40 @@ pub trait GridCellExt: View + Sized {
 
 impl<V: View> GridCellExt for V {}
 
-pub trait IntoGridEntry {
-    fn build_grid_entry(self, tree: &mut UiTree) -> (NodeId, GridPlacement);
+pub trait IntoGridEntry: 'static {
+    fn into_entry(self) -> GridItem<AnyView>;
 }
 
 impl<V: View> IntoGridEntry for GridItem<V> {
-    fn build_grid_entry(self, tree: &mut UiTree) -> (NodeId, GridPlacement) {
-        (self.view.build(tree), self.placement)
+    fn into_entry(self) -> GridItem<AnyView> {
+        GridItem {
+            placement: self.placement,
+            view: self.view.into_child(),
+        }
     }
 }
 
 impl<V: View> IntoGridEntry for V {
-    fn build_grid_entry(self, tree: &mut UiTree) -> (NodeId, GridPlacement) {
-        (
-            self.build(tree),
-            GridPlacement {
-                row: 0,
-                col: 0,
-                row_span: 1,
-                col_span: 1,
-            },
-        )
+    fn into_entry(self) -> GridItem<AnyView> {
+        self.grid_cell(0, 0).into_entry()
     }
 }
 
-pub trait GridTuple {
-    fn build_grid(self, tree: &mut UiTree) -> (SmallVec<[NodeId; 8]>, Vec<GridPlacement>);
+pub trait GridTuple: 'static {
+    fn into_entries(self) -> Vec<GridItem<AnyView>>;
 }
 
 impl<V: View> GridTuple for Vec<GridItem<V>> {
-    fn build_grid(self, tree: &mut UiTree) -> (SmallVec<[NodeId; 8]>, Vec<GridPlacement>) {
-        let mut ids = SmallVec::new();
-        let mut placements = Vec::with_capacity(self.len());
-        for item in self {
-            ids.push(item.view.build(tree));
-            placements.push(item.placement);
-        }
-        (ids, placements)
+    fn into_entries(self) -> Vec<GridItem<AnyView>> {
+        self.into_iter().map(IntoGridEntry::into_entry).collect()
     }
 }
 
 macro_rules! impl_grid_tuple {
     ($($idx:tt : $T:ident),+) => {
         impl<$($T: IntoGridEntry),+> GridTuple for ($($T,)+) {
-            fn build_grid(self, tree: &mut UiTree) -> (SmallVec<[NodeId; 8]>, Vec<GridPlacement>) {
-                let mut ids = SmallVec::new();
-                let mut placements = Vec::new();
-                $(
-                    let (id, p) = self.$idx.build_grid_entry(tree);
-                    ids.push(id);
-                    placements.push(p);
-                )+
-                (ids, placements)
+            fn into_entries(self) -> Vec<GridItem<AnyView>> {
+                vec![$(self.$idx.into_entry()),+]
             }
         }
     };
@@ -171,7 +153,7 @@ impl_grid_tuple!(0: G0, 1: G1, 2: G2, 3: G3, 4: G4, 5: G5);
 impl_grid_tuple!(0: G0, 1: G1, 2: G2, 3: G3, 4: G4, 5: G5, 6: G6);
 impl_grid_tuple!(0: G0, 1: G1, 2: G2, 3: G3, 4: G4, 5: G5, 6: G6, 7: G7);
 
-pub struct Grid<C> {
+pub struct Grid {
     modifiers: sagui_core::tree::Modifiers,
     rows: ReactiveProp<Vec<GridLength>>,
     cols: ReactiveProp<Vec<GridLength>>,
@@ -179,12 +161,12 @@ pub struct Grid<C> {
     col_spacing: ReactiveProp<f64>,
     padding: ReactiveProp<Insets>,
     background: ReactiveProp<Option<Color>>,
-    children: C,
+    children: Vec<GridItem<AnyView>>,
 }
 
 /// Creates a WPF/MewUI-style `Grid` supporting `Px`, `Auto`, and `Star` rows/columns.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn grid<C: GridTuple>(children: C) -> Grid<C> {
+pub fn grid<C: GridTuple>(children: C) -> Grid {
     Grid {
         modifiers: Default::default(),
         rows: ReactiveProp::Static(vec![GridLength::STAR]),
@@ -193,11 +175,11 @@ pub fn grid<C: GridTuple>(children: C) -> Grid<C> {
         col_spacing: ReactiveProp::Static(0.0),
         padding: ReactiveProp::Static(Insets::ZERO),
         background: ReactiveProp::Static(None),
-        children,
+        children: children.into_entries(),
     }
 }
 
-impl<C> Grid<C> {
+impl Grid {
     pub fn rows(mut self, rows: impl IntoGridTracks) -> Self {
         self.rows = rows.into_grid_tracks().map(nonempty_tracks);
         self
@@ -263,17 +245,21 @@ struct GridWidget {
     measured_row_heights: Vec<f64>,
 }
 
-impl<C: GridTuple> Grid<C> {
+impl Grid {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
-impl<C: GridTuple> View for Grid<C> {
+impl View for Grid {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
         let id = {
-            let (ids, placements) = self.children.build_grid(tree);
+            let (ids, placements) = self
+                .children
+                .into_iter()
+                .map(|item| (item.view.build(tree), item.placement))
+                .unzip::<_, _, SmallVec<_>, Vec<_>>();
             tree.insert_widget(
                 GridWidget {
                     source_rows: self.rows,
@@ -491,16 +477,14 @@ impl GridWidget {
 }
 
 impl GridTuple for sagui_core::tree::Children {
-    fn build_grid(self, _: &mut UiTree) -> (SmallVec<[NodeId; 8]>, Vec<GridPlacement>) {
-        (SmallVec::new(), Vec::new())
+    fn into_entries(self) -> Vec<GridItem<AnyView>> {
+        Vec::new()
     }
 }
 impl<C: GridTuple, V: IntoGridEntry> GridTuple for sagui_core::tree::Append<C, V> {
-    fn build_grid(self, tree: &mut UiTree) -> (SmallVec<[NodeId; 8]>, Vec<GridPlacement>) {
-        let (mut ids, mut meta) = self.0.build_grid(tree);
-        let (id, entry) = self.1.build_grid_entry(tree);
-        ids.push(id);
-        meta.push(entry);
-        (ids, meta)
+    fn into_entries(self) -> Vec<GridItem<AnyView>> {
+        let mut entries = self.0.into_entries();
+        entries.push(self.1.into_entry());
+        entries
     }
 }

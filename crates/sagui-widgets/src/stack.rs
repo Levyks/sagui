@@ -22,7 +22,7 @@ impl IntoReactive<Orientation> for Orientation {
     }
 }
 
-pub struct StackPanel<C> {
+pub struct StackPanel {
     modifiers: sagui_core::tree::Modifiers,
     orientation: ReactiveProp<Orientation>,
     spacing: ReactiveProp<f64>,
@@ -34,12 +34,12 @@ pub struct StackPanel<C> {
     line_up: Option<LineUp>,
     control_child: Option<ControlChild>,
     background: ReactiveProp<Option<Color>>,
-    children: C,
+    children: Vec<sagui_core::tree::AnyView>,
 }
 
 /// Creates a vertical `StackPanel` from a tuple or `Vec` of child views.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn vstack<C: ViewTuple>(children: C) -> StackPanel<C> {
+pub fn vstack<C: ViewTuple>(children: C) -> StackPanel {
     StackPanel {
         modifiers: Default::default(),
         orientation: ReactiveProp::Static(Orientation::Vertical),
@@ -50,13 +50,13 @@ pub fn vstack<C: ViewTuple>(children: C) -> StackPanel<C> {
         line_up: None,
         control_child: None,
         background: ReactiveProp::Static(None),
-        children,
+        children: children.into_children(),
     }
 }
 
 /// Creates a horizontal `StackPanel` from a tuple or `Vec` of child views.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn hstack<C: ViewTuple>(children: C) -> StackPanel<C> {
+pub fn hstack<C: ViewTuple>(children: C) -> StackPanel {
     StackPanel {
         modifiers: Default::default(),
         orientation: ReactiveProp::Static(Orientation::Horizontal),
@@ -67,11 +67,11 @@ pub fn hstack<C: ViewTuple>(children: C) -> StackPanel<C> {
         line_up: None,
         control_child: None,
         background: ReactiveProp::Static(None),
-        children,
+        children: children.into_children(),
     }
 }
 
-impl<C> StackPanel<C> {
+impl StackPanel {
     pub fn orientation(mut self, orientation: impl IntoReactive<Orientation>) -> Self {
         self.orientation = orientation.into_reactive();
         self
@@ -168,18 +168,16 @@ struct StackPanelWidget {
     control: Option<(f64, f64)>,
 }
 
-impl<C: ViewTuple> StackPanel<C> {
+impl StackPanel {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
-impl<C: ViewTuple> View for StackPanel<C> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
-        let child_ids = self.children.build_all(tree);
-        place(
-            tree,
+impl View for StackPanel {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        let child_ids = sagui_core::tree::build_children(self.children, tree);
+        let id = tree.insert_widget(
             StackPanelWidget {
                 source_orientation: self.orientation,
                 source_spacing: self.spacing,
@@ -200,21 +198,9 @@ impl<C: ViewTuple> View for StackPanel<C> {
                 control: None,
             },
             child_ids,
-            modifiers,
-        )
+        );
+        self.modifiers.apply(tree, id)
     }
-}
-
-/// Once, not for every combination of children.
-#[inline(never)]
-fn place(
-    tree: &mut UiTree,
-    widget: StackPanelWidget,
-    children: smallvec::SmallVec<[NodeId; 8]>,
-    modifiers: sagui_core::tree::Modifiers,
-) -> NodeId {
-    let id = tree.insert_widget(widget, children);
-    modifiers.apply(tree, id)
 }
 
 impl Widget for StackPanelWidget {
@@ -485,26 +471,26 @@ impl StackPanelWidget {
 }
 
 /// Overlay siblings in source order within the same bounds.
-pub struct Layers<C> {
+pub struct Layers {
     modifiers: sagui_core::tree::Modifiers,
-    children: C,
+    children: Vec<sagui_core::tree::AnyView>,
 }
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn layers<C: ViewTuple>(children: C) -> Layers<C> {
+pub fn layers<C: ViewTuple>(children: C) -> Layers {
     Layers {
         modifiers: Default::default(),
-        children,
+        children: children.into_children(),
     }
 }
-impl<C: ViewTuple> Layers<C> {
+impl Layers {
     common_modifiers!();
     common_width!();
     common_height!();
     common_size!();
 }
-impl<C: ViewTuple> View for Layers<C> {
+impl View for Layers {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        let ids = self.children.build_all(tree);
+        let ids = sagui_core::tree::build_children(self.children, tree);
         let id = tree.insert_widget(LayerPanel::default(), ids);
         self.modifiers.apply(tree, id)
     }
@@ -669,6 +655,6 @@ impl Widget for Inset {
 /// Flexible empty space along the stack's main axis.
 #[inline(never)]
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn spacer() -> Layers<sagui_core::tree::Children> {
+pub fn spacer() -> Layers {
     layers(sagui_core::tree::Children).flex(1)
 }

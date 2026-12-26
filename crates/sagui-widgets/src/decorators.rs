@@ -9,9 +9,9 @@ use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
 
 /// Renders a layered soft drop shadow behind its child.
-pub struct ShadowDecorator<C> {
+pub struct ShadowDecorator {
     modifiers: sagui_core::tree::Modifiers,
-    child: C,
+    child: sagui_core::tree::AnyView,
     blur_radius: f64,
     offset: Point,
     /// The theme's container radius and shadow colour until set.
@@ -20,10 +20,10 @@ pub struct ShadowDecorator<C> {
 }
 
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn shadow_decorator<C: View>(child: C) -> ShadowDecorator<C> {
+pub fn shadow_decorator<C: View>(child: C) -> ShadowDecorator {
     ShadowDecorator {
         modifiers: Default::default(),
-        child,
+        child: child.into_child(),
         blur_radius: 10.0,
         offset: Point::new(0.0, 4.0),
         corner_radius: None,
@@ -31,7 +31,7 @@ pub fn shadow_decorator<C: View>(child: C) -> ShadowDecorator<C> {
     }
 }
 
-impl<C> ShadowDecorator<C> {
+impl ShadowDecorator {
     pub fn blur(mut self, radius: f64) -> Self {
         self.blur_radius = radius.max(0.0);
         self
@@ -60,15 +60,14 @@ struct ShadowDecoratorWidget {
     color: Option<Color>,
 }
 
-impl<C: View> ShadowDecorator<C> {
+impl ShadowDecorator {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
-impl<C: View> View for ShadowDecorator<C> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
+impl View for ShadowDecorator {
+    fn build(self, tree: &mut UiTree) -> NodeId {
         let id = {
             let child = self.child.build(tree);
             tree.insert_widget(
@@ -81,7 +80,7 @@ impl<C: View> View for ShadowDecorator<C> {
                 smallvec![child],
             )
         };
-        modifiers.apply(tree, id)
+        self.modifiers.apply(tree, id)
     }
 }
 

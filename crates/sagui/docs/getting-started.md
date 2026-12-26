@@ -133,5 +133,3 @@ The test locates controls using their role and accessible name. It exercises the
 - [WebAssembly](wasm.md) explains the browser host.
 - [Desktop applications](desktop.md): the window opens where it was, and one copy runs at a time.
 - [Running sagui on Android](android.md) and [Views for phones](phone.md) are for phones.
-
-A view holds its children by value, so a very deeply nested view can be too large for the main thread's stack in a debug build, mostly on Windows. If an application stops with a stack overflow while it builds its view, box the parts of the page with `.boxed()`, for example in the function that makes a section.

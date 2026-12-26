@@ -4,7 +4,7 @@ use sagui_core::localization::{Localization, Message};
 use sagui_core::platform::TrayClickDisambiguator;
 use sagui_core::reactive::RwSignal;
 use sagui_core::style::{Alignment, Theme};
-use sagui_core::tree::{ViewExt, WindowCommand};
+use sagui_core::tree::{NodeRef, WindowCommand};
 use sagui_widgets::{
     DockExt, GridCellExt, GridLength, MenuItem, SimpleDate, border, button, card, checkbox,
     context_menu, custom_paint, dock_panel, drop_down_button, expander, grid, group_box,
@@ -78,13 +78,14 @@ fn node_dependencies_follow_branches_and_keep_paint_reads_separate() {
 fn disabled_parent_blocks_input_and_releases_focus() {
     let enabled = RwSignal::new(true);
     let clicks = RwSignal::new(0usize);
-    let mut button_id = NodeId::default();
+    let button_id_ref = NodeRef::new();
     let mut app = TestHarness::new(
         vstack((button("Hit")
             .on_click(move || clicks.update(|n| *n += 1))
-            .capture_id(&mut button_id),))
+            .bind_ref(button_id_ref.clone()),))
         .enabled(enabled),
     );
+    let button_id = button_id_ref.id().unwrap();
     app.click(button_id);
     assert_eq!(clicks.get(), 1);
     assert_eq!(app.focused(), Some(button_id));
@@ -105,13 +106,14 @@ fn disabled_parent_blocks_input_and_releases_focus() {
 fn hidden_owner_closes_popup_and_releases_focus() {
     let visible = RwSignal::new(true);
     let items = RwSignal::new(vec!["One", "Two"]);
-    let mut combo_id = NodeId::default();
+    let combo_id_ref = NodeRef::new();
     let mut app = TestHarness::new(
         vstack((select(items, |s| *s)
             .label(|s| *s)
-            .capture_id(&mut combo_id),))
+            .bind_ref(combo_id_ref.clone()),))
         .visible(visible),
     );
+    let combo_id = combo_id_ref.id().unwrap();
     app.click(combo_id);
     assert!(app.has_open_popups());
     visible.set(false);
@@ -151,11 +153,12 @@ fn mounted_dimensions_and_typography_accept_signals() {
     let size = RwSignal::new(14.0);
     let width = RwSignal::new(Some(80.0));
     let text = RwSignal::new(String::from("initial"));
-    let mut id = NodeId::default();
+    let id_ref = NodeRef::new();
     let mut app = TestHarness::new(vstack((label(text.read_only())
         .font_size(size)
         .frame_width_auto(width)
-        .capture_id(&mut id),)));
+        .bind_ref(id_ref.clone()),)));
+    let id = id_ref.id().unwrap();
     assert_eq!(app.bounds_of(id).width(), 80.0);
     let initial_height = app.bounds_of(id).height();
     width.set(Some(120.0));
@@ -181,15 +184,16 @@ fn mounted_button_accepts_signal_text_and_appearance() {
     let size = RwSignal::new(14.0);
     let padding = RwSignal::new(Insets::uniform(4.0));
     let disabled = RwSignal::new(false);
-    let mut id = NodeId::default();
+    let id_ref = NodeRef::new();
     let mut app = TestHarness::new(vstack((
         button(text.read_only())
             .font_size(size)
             .padding(padding)
             .disabled(disabled)
-            .capture_id(&mut id),
+            .bind_ref(id_ref.clone()),
         button("Fixed").padding((8.0, 4.0)),
     )));
+    let id = id_ref.id().unwrap();
     app.press_key(Key::Tab, Modifiers::empty());
     assert_eq!(app.focused(), Some(id));
     let original_height = app.bounds_of(id).height();
@@ -214,17 +218,19 @@ fn mounted_slider_and_stepper_use_new_steps_for_the_next_input() {
     let max = RwSignal::new(100.0);
     let slider_value = RwSignal::new(10.0);
     let numeric_value = RwSignal::new(10.0);
-    let mut slider_id = NodeId::default();
-    let mut numeric_id = NodeId::default();
+    let slider_id_ref = NodeRef::new();
+    let numeric_id_ref = NodeRef::new();
     let mut app = TestHarness::new(vstack((
         slider(slider_value, 0.0, max)
             .step(step)
-            .capture_id(&mut slider_id),
+            .bind_ref(slider_id_ref.clone()),
         numeric_up_down(numeric_value)
             .range(0.0, max)
             .step(step)
-            .capture_id(&mut numeric_id),
+            .bind_ref(numeric_id_ref.clone()),
     )));
+    let slider_id = slider_id_ref.id().unwrap();
+    let numeric_id = numeric_id_ref.id().unwrap();
     app.press_key(Key::Tab, Modifiers::empty());
     assert_eq!(app.focused(), Some(slider_id));
     step.set(3.0);
@@ -248,13 +254,14 @@ fn progress_reads_derived_values_and_live_limits() {
     let unit = Memo::new(move || completed.get() * 10.0);
     let max = RwSignal::new(100.0);
     let indefinite = RwSignal::new(false);
-    let mut progress_id = NodeId::default();
+    let progress_id_ref = NodeRef::new();
     let mut app = TestHarness::new(
         progress_bar(unit)
             .max(max)
             .indeterminate(indefinite)
-            .capture_id(&mut progress_id),
+            .bind_ref(progress_id_ref.clone()),
     );
+    let progress_id = progress_id_ref.id().unwrap();
     let values = |app: &TestHarness| {
         let update = app.accessibility_tree();
         let node = &update
@@ -288,22 +295,24 @@ fn virtual_clock_advances_deterministically() {
 #[test]
 fn headless_counter_clicks_update_reactive_label() {
     let count = RwSignal::new(0);
-    let mut inc_btn = NodeId::default();
-    let mut reset_btn = NodeId::default();
+    let inc_btn_ref = NodeRef::new();
+    let reset_btn_ref = NodeRef::new();
 
     let mut app = TestHarness::new(
         vstack((
             label(move || format!("Count: {}", count.get())).font_size(24.0),
             button("Increment")
                 .on_click(move || count.update(|c| *c += 1))
-                .capture_id(&mut inc_btn),
+                .bind_ref(inc_btn_ref.clone()),
             button("Reset")
                 .on_click(move || count.set(0))
-                .capture_id(&mut reset_btn),
+                .bind_ref(reset_btn_ref.clone()),
         ))
         .spacing(12.0)
         .padding(20.0),
     );
+    let inc_btn = inc_btn_ref.id().unwrap();
+    let reset_btn = reset_btn_ref.id().unwrap();
 
     assert_eq!(app.drawn_texts(), vec!["Count: 0", "Increment", "Reset"]);
     assert_eq!(app.frames_rendered(), 1);
@@ -319,14 +328,15 @@ fn headless_counter_clicks_update_reactive_label() {
 
 #[test]
 fn border_insets_child_by_padding_and_stroke() {
-    let mut inner_id = NodeId::default();
+    let inner_id_ref = NodeRef::new();
     let app = TestHarness::new(
-        border(label("Inside").capture_id(&mut inner_id))
+        border(label("Inside").bind_ref(inner_id_ref.clone()))
             .padding(Insets::uniform(10.0))
             .border_color(Theme::sagui().colors.hairline)
             .border_width(2.0),
     )
     .with_size(200.0, 100.0);
+    let inner_id = inner_id_ref.id().unwrap();
 
     let b = app.bounds_of(inner_id);
     assert_eq!(b.x0, 12.0);
@@ -337,23 +347,29 @@ fn border_insets_child_by_padding_and_stroke() {
 
 #[test]
 fn dock_panel_docks_edges_and_fills_last_child() {
-    let mut top_id = NodeId::default();
-    let mut bottom_id = NodeId::default();
-    let mut left_id = NodeId::default();
-    let mut center_id = NodeId::default();
+    let top_id_ref = NodeRef::new();
+    let bottom_id_ref = NodeRef::new();
+    let left_id_ref = NodeRef::new();
+    let center_id_ref = NodeRef::new();
 
     let app = TestHarness::new(
         dock_panel((
-            border(label("Top")).capture_id(&mut top_id).dock_top(),
+            border(label("Top")).bind_ref(top_id_ref.clone()).dock_top(),
             border(label("Bottom"))
-                .capture_id(&mut bottom_id)
+                .bind_ref(bottom_id_ref.clone())
                 .dock_bottom(),
-            border(label("Left")).capture_id(&mut left_id).dock_left(),
-            border(label("Center")).capture_id(&mut center_id),
+            border(label("Left"))
+                .bind_ref(left_id_ref.clone())
+                .dock_left(),
+            border(label("Center")).bind_ref(center_id_ref.clone()),
         ))
         .spacing(4.0),
     )
     .with_size(400.0, 300.0);
+    let top_id = top_id_ref.id().unwrap();
+    let bottom_id = bottom_id_ref.id().unwrap();
+    let left_id = left_id_ref.id().unwrap();
+    let center_id = center_id_ref.id().unwrap();
 
     let top = app.bounds_of(top_id);
     let bottom = app.bounds_of(bottom_id);
@@ -375,18 +391,18 @@ fn dock_panel_docks_edges_and_fills_last_child() {
 
 #[test]
 fn grid_resolves_px_auto_star_and_spans() {
-    let mut a = NodeId::default();
-    let mut b = NodeId::default();
-    let mut c = NodeId::default();
-    let mut span = NodeId::default();
+    let a_ref = NodeRef::new();
+    let b_ref = NodeRef::new();
+    let c_ref = NodeRef::new();
+    let span_ref = NodeRef::new();
 
     let app = TestHarness::new(
         grid((
-            border(label("A")).capture_id(&mut a).grid_cell(0, 0),
-            border(label("B")).capture_id(&mut b).grid_cell(0, 1),
-            border(label("C")).capture_id(&mut c).grid_cell(0, 2),
+            border(label("A")).bind_ref(a_ref.clone()).grid_cell(0, 0),
+            border(label("B")).bind_ref(b_ref.clone()).grid_cell(0, 1),
+            border(label("C")).bind_ref(c_ref.clone()).grid_cell(0, 2),
             border(label("Span"))
-                .capture_id(&mut span)
+                .bind_ref(span_ref.clone())
                 .grid_cell(1, 0)
                 .col_span(3),
         ))
@@ -400,6 +416,10 @@ fn grid_resolves_px_auto_star_and_spans() {
         .row_spacing(10.0),
     )
     .with_size(420.0, 200.0);
+    let a = a_ref.id().unwrap();
+    let b = b_ref.id().unwrap();
+    let c = c_ref.id().unwrap();
+    let span = span_ref.id().unwrap();
 
     // 420 - 20 (gaps) - 100 (px) = 300 remaining -> 1*: 100, 2*: 200
     assert_eq!(app.bounds_of(a), Rect::new(0.0, 0.0, 100.0, 50.0));
@@ -410,19 +430,22 @@ fn grid_resolves_px_auto_star_and_spans() {
 
 #[test]
 fn wrap_panel_wraps_children_onto_second_row() {
-    let mut b1 = NodeId::default();
-    let mut b2 = NodeId::default();
-    let mut b3 = NodeId::default();
+    let b1_ref = NodeRef::new();
+    let b2_ref = NodeRef::new();
+    let b3_ref = NodeRef::new();
 
     let app = TestHarness::new(
         wrap_panel((
-            button("Button One").capture_id(&mut b1),
-            button("Button Two").capture_id(&mut b2),
-            button("Button Three").capture_id(&mut b3),
+            button("Button One").bind_ref(b1_ref.clone()),
+            button("Button Two").bind_ref(b2_ref.clone()),
+            button("Button Three").bind_ref(b3_ref.clone()),
         ))
         .spacing(8.0),
     )
     .with_size(270.0, 200.0);
+    let b1 = b1_ref.id().unwrap();
+    let b2 = b2_ref.id().unwrap();
+    let b3 = b3_ref.id().unwrap();
 
     let r1 = app.bounds_of(b1);
     let r2 = app.bounds_of(b2);
@@ -436,29 +459,29 @@ fn wrap_panel_wraps_children_onto_second_row() {
 
 #[test]
 fn scroll_viewer_scrolls_clamps_and_clips_hits() {
-    let mut sv_id = NodeId::default();
-    let mut first_btn = NodeId::default();
-    let mut last_btn = NodeId::default();
+    let first_btn_ref = NodeRef::new();
+    let last_btn_ref = NodeRef::new();
     let last_clicks = RwSignal::new(0);
 
     let mut app = TestHarness::new(
         scroll_viewer(
             vstack((
-                button("Item 1").capture_id(&mut first_btn),
+                button("Item 1").bind_ref(first_btn_ref.clone()),
                 button("Item 2"),
                 button("Item 3"),
                 button("Item 4"),
                 button("Item 5"),
                 button("Item 6")
                     .on_click(move || last_clicks.update(|c| *c += 1))
-                    .capture_id(&mut last_btn),
+                    .bind_ref(last_btn_ref.clone()),
             ))
             .spacing(12.0),
         )
-        .scroll_step(40.0)
-        .capture_id(&mut sv_id),
+        .scroll_step(40.0),
     )
     .with_size(200.0, 100.0);
+    let first_btn = first_btn_ref.id().unwrap();
+    let last_btn = last_btn_ref.id().unwrap();
 
     let initial_first_y = app.bounds_of(first_btn).y0;
     let initial_last_y = app.bounds_of(last_btn).y0;
@@ -484,23 +507,22 @@ fn scroll_viewer_scrolls_clamps_and_clips_hits() {
 
 #[test]
 fn tab_and_shift_tab_cycle_focus_skipping_disabled_and_enter_activates() {
-    let mut b1 = NodeId::default();
-    let mut b2_disabled = NodeId::default();
-    let mut b3 = NodeId::default();
+    let b1_ref = NodeRef::new();
+    let b3_ref = NodeRef::new();
     let b1_clicks = RwSignal::new(0);
     let b3_clicks = RwSignal::new(0);
 
     let mut app = TestHarness::new(vstack((
         button("First")
             .on_click(move || b1_clicks.update(|c| *c += 1))
-            .capture_id(&mut b1),
-        button("Disabled")
-            .disabled(true)
-            .capture_id(&mut b2_disabled),
+            .bind_ref(b1_ref.clone()),
+        button("Disabled").disabled(true),
         button("Third")
             .on_click(move || b3_clicks.update(|c| *c += 1))
-            .capture_id(&mut b3),
+            .bind_ref(b3_ref.clone()),
     )));
+    let b1 = b1_ref.id().unwrap();
+    let b3 = b3_ref.id().unwrap();
 
     assert_eq!(app.focused(), None);
 
@@ -529,16 +551,18 @@ fn tab_and_shift_tab_cycle_focus_skipping_disabled_and_enter_activates() {
 fn checkbox_and_toggle_switch_toggle_on_click_and_space() {
     let checked = RwSignal::new(false);
     let toggled = RwSignal::new(false);
-    let mut cb = NodeId::default();
-    let mut tg = NodeId::default();
+    let cb_ref = NodeRef::new();
+    let tg_ref = NodeRef::new();
 
     let mut app = TestHarness::new(
         vstack((
-            checkbox("Agree", checked).capture_id(&mut cb),
-            toggle_switch("Dark mode", toggled).capture_id(&mut tg),
+            checkbox("Agree", checked).bind_ref(cb_ref.clone()),
+            toggle_switch("Dark mode", toggled).bind_ref(tg_ref.clone()),
         ))
         .spacing(8.0),
     );
+    let cb = cb_ref.id().unwrap();
+    let tg = tg_ref.id().unwrap();
 
     app.click(cb);
     assert!(checked.get());
@@ -559,16 +583,18 @@ fn radio_buttons_update_shared_enum_signal() {
         Pro,
     }
     let plan = RwSignal::new(Plan::Free);
-    let mut free_id = NodeId::default();
-    let mut pro_id = NodeId::default();
+    let free_id_ref = NodeRef::new();
+    let pro_id_ref = NodeRef::new();
 
     let mut app = TestHarness::new(
         vstack((
-            radio_button("Free", Plan::Free, plan).capture_id(&mut free_id),
-            radio_button("Pro", Plan::Pro, plan).capture_id(&mut pro_id),
+            radio_button("Free", Plan::Free, plan).bind_ref(free_id_ref.clone()),
+            radio_button("Pro", Plan::Pro, plan).bind_ref(pro_id_ref.clone()),
         ))
         .spacing(8.0),
     );
+    let free_id = free_id_ref.id().unwrap();
+    let pro_id = pro_id_ref.id().unwrap();
 
     assert_eq!(plan.get(), Plan::Free);
     app.click(pro_id);
@@ -580,22 +606,19 @@ fn radio_buttons_update_shared_enum_signal() {
 #[test]
 fn slider_drag_keyboard_and_progress_bar_sync() {
     let val = RwSignal::new(25.0);
-    let mut sl_id = NodeId::default();
-    let mut pb_id = NodeId::default();
+    let sl_id_ref = NodeRef::new();
 
     let mut app = TestHarness::new(
         vstack((
             slider(val, 0.0, 100.0)
                 .step(5.0)
                 .width(200.0)
-                .capture_id(&mut sl_id),
-            progress_bar(val)
-                .max(100.0)
-                .width(200.0)
-                .capture_id(&mut pb_id),
+                .bind_ref(sl_id_ref.clone()),
+            progress_bar(val).max(100.0).width(200.0),
         ))
         .spacing(8.0),
     );
+    let sl_id = sl_id_ref.id().unwrap();
 
     let b = app.bounds_of(sl_id);
     // Drag from center to right edge (even slightly past bounds to verify pointer capture).
@@ -614,14 +637,15 @@ fn slider_drag_keyboard_and_progress_bar_sync() {
 #[test]
 fn textbox_typing_caret_selection_and_clipboard_roundtrip() {
     let text = RwSignal::new("Hello".to_owned());
-    let mut tb_id = NodeId::default();
+    let tb_id_ref = NodeRef::new();
 
     let mut app = TestHarness::new(
         vstack((text_box(text)
             .placeholder("Type here...")
-            .capture_id(&mut tb_id),))
+            .bind_ref(tb_id_ref.clone()),))
         .padding(10.0),
     );
+    let tb_id = tb_id_ref.id().unwrap();
 
     // Focus via Tab selects everything; End moves behind "Hello".
     app.press_key(Key::Tab, Modifiers::empty());
@@ -649,20 +673,22 @@ fn textbox_typing_caret_selection_and_clipboard_roundtrip() {
 
 #[test]
 fn hstack_center_alignment_vertically_centers_shorter_children() {
-    let mut tall = NodeId::default();
-    let mut short = NodeId::default();
+    let tall_ref = NodeRef::new();
+    let short_ref = NodeRef::new();
 
     let app = TestHarness::new(
         hstack((
-            button("Tall").capture_id(&mut tall),
+            button("Tall").bind_ref(tall_ref.clone()),
             progress_bar(RwSignal::new(50.0))
                 .height(10.0)
-                .capture_id(&mut short),
+                .bind_ref(short_ref.clone()),
         ))
         .align(Alignment::Center)
         .spacing(8.0),
     )
     .with_size(300.0, 60.0);
+    let tall = tall_ref.id().unwrap();
+    let short = short_ref.id().unwrap();
 
     let tb = app.bounds_of(tall);
     let sb = app.bounds_of(short);
@@ -672,7 +698,7 @@ fn hstack_center_alignment_vertically_centers_shorter_children() {
 #[test]
 fn tab_control_switches_active_panel_and_renders_only_selected() {
     let active = RwSignal::new(0usize);
-    let mut tc_id = NodeId::default();
+    let tc_id_ref = NodeRef::new();
 
     let mut app = TestHarness::new(
         tab_control(
@@ -682,9 +708,10 @@ fn tab_control_switches_active_panel_and_renders_only_selected() {
                 tab_item("Second", label("Page Two")),
             ],
         )
-        .capture_id(&mut tc_id),
+        .bind_ref(tc_id_ref.clone()),
     )
     .with_size(400.0, 200.0);
+    let tc_id = tc_id_ref.id().unwrap();
 
     assert!(app.drawn_texts().contains(&"Page One"));
     assert!(!app.drawn_texts().contains(&"Page Two"));
@@ -702,12 +729,9 @@ fn tab_control_switches_active_panel_and_renders_only_selected() {
 #[test]
 fn context_menu_opens_on_right_click_and_executes_action() {
     let ran = RwSignal::new(0);
-    let mut target_id = NodeId::default();
 
     let mut app = TestHarness::new(context_menu(
-        border(label("Right click me"))
-            .padding(Insets::uniform(20.0))
-            .capture_id(&mut target_id),
+        border(label("Right click me")).padding(Insets::uniform(20.0)),
         vec![
             MenuItem::action("Ping", move |_| ran.update(|c| *c += 1)),
             MenuItem::separator(),
@@ -729,18 +753,19 @@ fn context_menu_opens_on_right_click_and_executes_action() {
 #[test]
 fn menu_bar_opens_dropdown_and_triggers_item() {
     let saved = RwSignal::new(false);
-    let mut bar_id = NodeId::default();
+    let bar_id_ref = NodeRef::new();
 
     let mut app = TestHarness::new(dock_panel((
         menu_bar(vec![(
             "File",
             vec![MenuItem::action("Save", move |_| saved.set(true))],
         )])
-        .capture_id(&mut bar_id)
+        .bind_ref(bar_id_ref.clone())
         .dock_top(),
         label("Body"),
     )))
     .with_size(400.0, 200.0);
+    let bar_id = bar_id_ref.id().unwrap();
 
     let b = app.bounds_of(bar_id);
     app.click_at(Point::new(b.x0 + 20.0, b.center().y));
@@ -789,10 +814,12 @@ fn reactive_theme_switching_updates_paint_colors() {
 #[test]
 fn multiline_textbox_enter_arrows_backspace_and_clipboard() {
     let text = RwSignal::new("Line1".to_owned());
-    let mut ml_id = NodeId::default();
+    let ml_id_ref = NodeRef::new();
 
-    let mut app =
-        TestHarness::new(vstack((multi_line_text_box(text).capture_id(&mut ml_id),)).padding(10.0));
+    let mut app = TestHarness::new(
+        vstack((multi_line_text_box(text).bind_ref(ml_id_ref.clone()),)).padding(10.0),
+    );
+    let ml_id = ml_id_ref.id().unwrap();
 
     app.press_key(Key::Tab, Modifiers::empty());
     assert_eq!(app.focused(), Some(ml_id));
@@ -814,15 +841,17 @@ fn multiline_textbox_enter_arrows_backspace_and_clipboard() {
 
 #[test]
 fn tooltip_shows_on_hover_and_hides_on_leave() {
-    let mut btn_id = NodeId::default();
+    let btn_id_ref = NodeRef::new();
     let mut app = TestHarness::new(
-        vstack((
-            tooltip(button("Hover me").capture_id(&mut btn_id), "Helpful tip")
-                .delay(std::time::Duration::ZERO),
-        ))
+        vstack((tooltip(
+            button("Hover me").bind_ref(btn_id_ref.clone()),
+            "Helpful tip",
+        )
+        .delay(std::time::Duration::ZERO),))
         .padding(20.0),
     )
     .with_size(300.0, 200.0);
+    let btn_id = btn_id_ref.id().unwrap();
 
     assert!(!app.has_open_popups());
     let center = app.center_of(btn_id);
@@ -837,7 +866,7 @@ fn tooltip_shows_on_hover_and_hides_on_leave() {
 #[test]
 fn popup_menu_opens_nested_submenu_and_runs_action() {
     let ran = RwSignal::new(0);
-    let mut bar_id = NodeId::default();
+    let bar_id_ref = NodeRef::new();
 
     let mut app = TestHarness::new(dock_panel((
         menu_bar(vec![(
@@ -847,11 +876,12 @@ fn popup_menu_opens_nested_submenu_and_runs_action() {
                 vec![MenuItem::action("PNG", move |_| ran.update(|c| *c += 1))],
             )],
         )])
-        .capture_id(&mut bar_id)
+        .bind_ref(bar_id_ref.clone())
         .dock_top(),
         label("Body"),
     )))
     .with_size(500.0, 260.0);
+    let bar_id = bar_id_ref.id().unwrap();
 
     // Open File menu
     let b = app.bounds_of(bar_id);
@@ -872,13 +902,14 @@ fn popup_menu_opens_nested_submenu_and_runs_action() {
 #[test]
 fn expander_collapses_and_expands_child_visibility_and_height() {
     let open = RwSignal::new(false);
-    let mut exp_id = NodeId::default();
+    let exp_id_ref = NodeRef::new();
 
     let mut app = TestHarness::new(
-        vstack((expander("Details", open, label("Hidden content")).capture_id(&mut exp_id),))
+        vstack((expander("Details", open, label("Hidden content")).bind_ref(exp_id_ref.clone()),))
             .padding(10.0),
     )
     .with_size(300.0, 200.0);
+    let exp_id = exp_id_ref.id().unwrap();
 
     let collapsed_h = app.bounds_of(exp_id).height();
     assert!(!app.drawn_texts().contains(&"Hidden content"));
@@ -894,19 +925,21 @@ fn expander_collapses_and_expands_child_visibility_and_height() {
 #[test]
 fn splitter_drag_resizes_panes_and_clamps_ratio() {
     let ratio = RwSignal::new(0.5);
-    let mut left_id = NodeId::default();
-    let mut right_id = NodeId::default();
+    let left_id_ref = NodeRef::new();
+    let right_id_ref = NodeRef::new();
 
     let mut app = TestHarness::new(
         hsplitter(
             ratio,
-            border(label("Left")).capture_id(&mut left_id),
-            border(label("Right")).capture_id(&mut right_id),
+            border(label("Left")).bind_ref(left_id_ref.clone()),
+            border(label("Right")).bind_ref(right_id_ref.clone()),
         )
         .bar_thickness(6.0)
         .clamp(0.2, 0.8),
     )
     .with_size(406.0, 200.0);
+    let left_id = left_id_ref.id().unwrap();
+    let right_id = right_id_ref.id().unwrap();
 
     assert!((app.bounds_of(left_id).width() - 200.0).abs() < 1.0);
     assert!((app.bounds_of(right_id).width() - 200.0).abs() < 1.0);
@@ -919,8 +952,8 @@ fn splitter_drag_resizes_panes_and_clamps_ratio() {
 
 #[test]
 fn window_drag_area_drags_double_click_maximizes_and_allows_child_buttons() {
-    let mut min_btn = NodeId::default();
-    let mut close_btn = NodeId::default();
+    let min_btn_ref = NodeRef::new();
+    let close_btn_ref = NodeRef::new();
 
     let mut app = TestHarness::new(dock_panel((
         window_drag_area(
@@ -928,10 +961,10 @@ fn window_drag_area_drags_double_click_maximizes_and_allows_child_buttons() {
                 hstack((
                     button("-")
                         .on_click_with(|cx| cx.minimize_window())
-                        .capture_id(&mut min_btn),
+                        .bind_ref(min_btn_ref.clone()),
                     button("X")
                         .on_click_with(|cx| cx.close_window())
-                        .capture_id(&mut close_btn),
+                        .bind_ref(close_btn_ref.clone()),
                 ))
                 .spacing(4.0)
                 .dock_right(),
@@ -943,6 +976,8 @@ fn window_drag_area_drags_double_click_maximizes_and_allows_child_buttons() {
         label("Body"),
     )))
     .with_size(400.0, 200.0);
+    let min_btn = min_btn_ref.id().unwrap();
+    let close_btn = close_btn_ref.id().unwrap();
 
     // Single-click on empty title bar text -> DragMove
     app.click_at(Point::new(40.0, 18.0));
@@ -966,7 +1001,7 @@ fn window_drag_area_drags_double_click_maximizes_and_allows_child_buttons() {
 
 #[test]
 fn popup_menu_safe_triangle_keeps_submenu_open_on_diagonal_move() {
-    let mut bar_id = NodeId::default();
+    let bar_id_ref = NodeRef::new();
 
     let mut app = TestHarness::new(dock_panel((
         menu_bar(vec![(
@@ -983,11 +1018,12 @@ fn popup_menu_safe_triangle_keeps_submenu_open_on_diagonal_move() {
                 MenuItem::action("Quit", |_| {}),
             ],
         )])
-        .capture_id(&mut bar_id)
+        .bind_ref(bar_id_ref.clone())
         .dock_top(),
         label("Body"),
     )))
     .with_size(500.0, 260.0);
+    let bar_id = bar_id_ref.id().unwrap();
 
     let b = app.bounds_of(bar_id);
     let menu_y0 = b.y1 + 2.0;
@@ -1123,18 +1159,20 @@ fn retained_paint_cache_skips_unchanged_siblings() {
 
 #[test]
 fn dirty_region_tracks_only_invalidated_widget() {
-    let mut btn_a = NodeId::default();
-    let mut btn_b = NodeId::default();
+    let btn_a_ref = NodeRef::new();
+    let btn_b_ref = NodeRef::new();
 
     let mut app = TestHarness::new(
         hstack((
-            button("Left").capture_id(&mut btn_a),
-            button("Right").capture_id(&mut btn_b),
+            button("Left").bind_ref(btn_a_ref.clone()),
+            button("Right").bind_ref(btn_b_ref.clone()),
         ))
         .spacing(120.0)
         .padding(20.0),
     )
     .with_size(400.0, 120.0);
+    let btn_a = btn_a_ref.id().unwrap();
+    let btn_b = btn_b_ref.id().unwrap();
 
     // Drain initial full-frame dirty state.
     let _ = app.tree.take_dirty_region();
@@ -1202,26 +1240,30 @@ fn accessibility_tree_exposes_roles_labels_and_executes_uia_actions() {
     let text = RwSignal::new("initial".to_owned());
     let num = RwSignal::new(10.0);
 
-    let mut btn_id = NodeId::default();
-    let mut chk_id = NodeId::default();
-    let mut tb_id = NodeId::default();
-    let mut num_id = NodeId::default();
+    let btn_id_ref = NodeRef::new();
+    let chk_id_ref = NodeRef::new();
+    let tb_id_ref = NodeRef::new();
+    let num_id_ref = NodeRef::new();
 
     let mut app = TestHarness::new(
         vstack((
             button("Submit")
                 .on_click(move || clicks.update(|c| *c += 1))
-                .capture_id(&mut btn_id),
-            checkbox("Accept terms", checked).capture_id(&mut chk_id),
-            text_box(text).capture_id(&mut tb_id),
+                .bind_ref(btn_id_ref.clone()),
+            checkbox("Accept terms", checked).bind_ref(chk_id_ref.clone()),
+            text_box(text).bind_ref(tb_id_ref.clone()),
             numeric_up_down(num)
                 .range(0.0, 50.0)
                 .step(5.0)
-                .capture_id(&mut num_id),
+                .bind_ref(num_id_ref.clone()),
         ))
         .spacing(8.0),
     )
     .with_size(400.0, 260.0);
+    let btn_id = btn_id_ref.id().unwrap();
+    let chk_id = chk_id_ref.id().unwrap();
+    let tb_id = tb_id_ref.id().unwrap();
+    let num_id = num_id_ref.id().unwrap();
 
     let update = app.accessibility_tree();
     let find = |id: NodeId| {
@@ -1278,12 +1320,13 @@ fn accessibility_tree_exposes_roles_labels_and_executes_uia_actions() {
 #[test]
 fn toggle_switch_animates_smoothly_with_virtual_clock() {
     let on = RwSignal::new(false);
-    let mut toggle_id = NodeId::default();
+    let toggle_id_ref = NodeRef::new();
 
     let mut app = TestHarness::builder()
         .size(240, 60)
         .reduced_motion(false)
-        .mount(|| toggle_switch("Animated", on).capture_id(&mut toggle_id));
+        .mount(|| toggle_switch("Animated", on).bind_ref(toggle_id_ref.clone()));
+    let toggle_id = toggle_id_ref.id().unwrap();
 
     let knob_x = |app: &TestHarness| -> f64 {
         // The knob is the only circle the switch fills.
@@ -1316,16 +1359,17 @@ fn toggle_switch_animates_smoothly_with_virtual_clock() {
 #[test]
 fn numeric_up_down_steps_clamps_and_handles_keys() {
     let val = RwSignal::new(10.0);
-    let mut id = NodeId::default();
+    let id_ref = NodeRef::new();
 
     let mut app = TestHarness::new(
         numeric_up_down(val)
             .range(0.0, 20.0)
             .step(2.5)
             .decimals(1)
-            .capture_id(&mut id),
+            .bind_ref(id_ref.clone()),
     )
     .with_size(200.0, 60.0);
+    let id = id_ref.id().unwrap();
 
     let locale = Localization::bundled().unwrap();
     let formats = locale.formats();
@@ -1358,10 +1402,9 @@ fn numeric_up_down_steps_clamps_and_handles_keys() {
 #[test]
 fn date_picker_opens_calendar_and_selects_date() {
     let date = RwSignal::new(SimpleDate::new(2026, 12, 1));
-    let mut id = NodeId::default();
 
-    let mut app = TestHarness::new(vstack((date_picker(date).capture_id(&mut id),)).padding(10.0))
-        .with_size(320.0, 320.0);
+    let mut app =
+        TestHarness::new(vstack((date_picker(date),)).padding(10.0)).with_size(320.0, 320.0);
 
     let locale = Localization::bundled().unwrap();
     let formats = locale.formats();
@@ -1390,24 +1433,28 @@ fn brazilian_portuguese_localizes_controls_and_accessibility_values() {
     use sagui_widgets::{calendar, file_dialog_view};
 
     let date = RwSignal::new(SimpleDate::new(2026, 12, 31));
-    let mut calendar_id = NodeId::default();
-    let mut picker_id = NodeId::default();
-    let mut number_id = NodeId::default();
-    let mut password_id = NodeId::default();
+    let calendar_id_ref = NodeRef::new();
+    let picker_id_ref = NodeRef::new();
+    let number_id_ref = NodeRef::new();
+    let password_id_ref = NodeRef::new();
     let locale = brazilian_portuguese().with_override(Message::PasswordShow, "Mostrar senha");
     let mut app = TestHarness::with_localization(
         vstack((
-            date_picker(date).capture_id(&mut picker_id),
+            date_picker(date).bind_ref(picker_id_ref.clone()),
             numeric_up_down(RwSignal::new(1.25))
                 .decimals(2)
-                .capture_id(&mut number_id),
-            password_box(RwSignal::new("secret".to_owned())).capture_id(&mut password_id),
-            calendar(date).capture_id(&mut calendar_id),
+                .bind_ref(number_id_ref.clone()),
+            password_box(RwSignal::new("secret".to_owned())).bind_ref(password_id_ref.clone()),
+            calendar(date).bind_ref(calendar_id_ref.clone()),
         ))
         .spacing(6.0),
         locale.clone(),
     )
     .with_size(450.0, 450.0);
+    let picker_id = picker_id_ref.id().unwrap();
+    let number_id = number_id_ref.id().unwrap();
+    let password_id = password_id_ref.id().unwrap();
+    let calendar_id = calendar_id_ref.id().unwrap();
     for text in [
         "31/12/2026",
         "1,25",
@@ -1491,26 +1538,32 @@ fn live_locale_updates_open_menus_and_preserves_focus_and_edits() {
     let locale = RwSignal::new(english());
     let text = RwSignal::new(String::new());
     let date = RwSignal::new(SimpleDate::new(2026, 12, 31));
-    let mut text_id = NodeId::default();
-    let mut password_id = NodeId::default();
-    let mut button_id = NodeId::default();
-    let mut calendar_id = NodeId::default();
-    let mut picker_id = NodeId::default();
-    let mut number_id = NodeId::default();
+    let text_id_ref = NodeRef::new();
+    let password_id_ref = NodeRef::new();
+    let button_id_ref = NodeRef::new();
+    let calendar_id_ref = NodeRef::new();
+    let picker_id_ref = NodeRef::new();
+    let number_id_ref = NodeRef::new();
     let mut app = TestHarness::with_localization_signal(
         vstack((
-            text_box(text).capture_id(&mut text_id),
-            password_box(RwSignal::new("secret".to_owned())).capture_id(&mut password_id),
-            localized_button(Message::FileOpen).capture_id(&mut button_id),
+            text_box(text).bind_ref(text_id_ref.clone()),
+            password_box(RwSignal::new("secret".to_owned())).bind_ref(password_id_ref.clone()),
+            localized_button(Message::FileOpen).bind_ref(button_id_ref.clone()),
             numeric_up_down(RwSignal::new(1.25))
                 .decimals(2)
-                .capture_id(&mut number_id),
-            date_picker(date).capture_id(&mut picker_id),
-            calendar(date).capture_id(&mut calendar_id),
+                .bind_ref(number_id_ref.clone()),
+            date_picker(date).bind_ref(picker_id_ref.clone()),
+            calendar(date).bind_ref(calendar_id_ref.clone()),
         )),
         locale,
     )
     .with_size(500.0, 550.0);
+    let text_id = text_id_ref.id().unwrap();
+    let password_id = password_id_ref.id().unwrap();
+    let button_id = button_id_ref.id().unwrap();
+    let number_id = number_id_ref.id().unwrap();
+    let picker_id = picker_id_ref.id().unwrap();
+    let calendar_id = calendar_id_ref.id().unwrap();
     let short_button = app.bounds_of(button_id).width();
     assert!(app.drawn_texts().contains(&"12/31/2026"));
     let password_bounds = app.bounds_of(password_id);
@@ -1645,11 +1698,12 @@ fn live_locale_binding_is_inherited_by_existing_and_new_child_trees() {
     let locale = RwSignal::new(english());
     let parent = UiTree::with_localization_signal(locale.read_only());
     let mut existing_child = parent.new_child_tree();
-    let mut id = NodeId::default();
+    let id_ref = NodeRef::new();
     let mut child = TestHarness::with_tree(
-        vstack((localized_button(Message::FileOpen).capture_id(&mut id),)),
+        vstack((localized_button(Message::FileOpen).bind_ref(id_ref.clone()),)),
         existing_child.new_child_tree(),
     );
+    let id = id_ref.id().unwrap();
     child.click(id);
     assert_eq!(child.focused(), Some(id));
     assert!(child.drawn_texts().contains(&"Open"));
@@ -1704,15 +1758,15 @@ fn custom_localization_validates_and_aligns_calendar_days() {
     assert_eq!(locale.message(Message::Copy), "Copy");
 
     let date = RwSignal::new(SimpleDate::new(2026, 2, 15));
-    let mut id = NodeId::default();
-    let mut picker_id = NodeId::default();
+    let picker_id_ref = NodeRef::new();
     let mut app = TestHarness::with_localization(
         vstack((
-            date_picker(date).capture_id(&mut picker_id),
-            calendar(date).capture_id(&mut id),
+            date_picker(date).bind_ref(picker_id_ref.clone()),
+            calendar(date),
         )),
         locale,
     );
+    let picker_id = picker_id_ref.id().unwrap();
     let weekdays: Vec<_> = app
         .drawn_texts()
         .into_iter()
@@ -1747,11 +1801,12 @@ fn custom_localization_validates_and_aligns_calendar_days() {
 #[test]
 fn color_picker_opens_popup_and_selects_preset_color() {
     let color = RwSignal::new(Color::rgb(37, 99, 235));
-    let mut id = NodeId::default();
+    let id_ref = NodeRef::new();
 
     let mut app =
-        TestHarness::new(vstack((color_picker(color).capture_id(&mut id),)).padding(10.0))
+        TestHarness::new(vstack((color_picker(color).bind_ref(id_ref.clone()),)).padding(10.0))
             .with_size(320.0, 320.0);
+    let id = id_ref.id().unwrap();
 
     assert!(app.drawn_texts().contains(&"#2563EB"));
     app.click_at(app.center_of(id));
@@ -1794,12 +1849,13 @@ fn label_bold_monospace_and_custom_font_family_emit_font_spec() {
 #[test]
 fn textbox_right_click_context_menu_copies_and_pastes() {
     let text = RwSignal::new("Hello".to_owned());
-    let mut tb_id = NodeId::default();
+    let tb_id_ref = NodeRef::new();
 
     let mut app = TestHarness::new(
-        vstack((text_box(text).width(220.0).capture_id(&mut tb_id),)).padding(20.0),
+        vstack((text_box(text).width(220.0).bind_ref(tb_id_ref.clone()),)).padding(20.0),
     )
     .with_size(360.0, 220.0);
+    let tb_id = tb_id_ref.id().unwrap();
 
     // Focus, select all (Ctrl+A), then right-click to open Cut/Copy/Paste menu.
     let center = app.center_of(tb_id);
@@ -1847,12 +1903,13 @@ fn textbox_right_click_context_menu_copies_and_pastes() {
 #[test]
 fn textbox_undo_and_redo_ctrl_z_ctrl_y() {
     let text = RwSignal::new("A".to_owned());
-    let mut tb_id = NodeId::default();
+    let tb_id_ref = NodeRef::new();
 
-    let mut app = TestHarness::new(vstack(
-        (text_box(text).width(220.0).capture_id(&mut tb_id),),
-    ))
+    let mut app = TestHarness::new(vstack((text_box(text)
+        .width(220.0)
+        .bind_ref(tb_id_ref.clone()),)))
     .with_size(300.0, 100.0);
+    let tb_id = tb_id_ref.id().unwrap();
 
     app.click_at(app.center_of(tb_id));
     app.press_key(Key::End, Modifiers::empty());
@@ -1876,12 +1933,17 @@ fn textbox_undo_and_redo_ctrl_z_ctrl_y() {
 #[test]
 fn password_box_masks_and_toggles_visibility() {
     let secret = RwSignal::new("hunter2".to_owned());
-    let mut pw_id = NodeId::default();
+    let pw_id_ref = NodeRef::new();
 
     let mut app = TestHarness::builder()
         .redact_secrets(false)
         .size(300, 100)
-        .mount(|| vstack((password_box(secret).width(220.0).capture_id(&mut pw_id),)));
+        .mount(|| {
+            vstack((password_box(secret)
+                .width(220.0)
+                .bind_ref(pw_id_ref.clone()),))
+        });
+    let pw_id = pw_id_ref.id().unwrap();
 
     assert!(app.drawn_texts().contains(&"•••••••"));
     assert!(!app.drawn_texts().contains(&"hunter2"));
@@ -1949,21 +2011,23 @@ fn image_and_canvas_emit_2d_primitives() {
 fn separator_group_box_toggle_button_and_segmented_control() {
     let latched = RwSignal::new(false);
     let seg = RwSignal::new("Day");
-    let mut tb_id = NodeId::default();
-    let mut seg_id = NodeId::default();
+    let tb_id_ref = NodeRef::new();
+    let seg_id_ref = NodeRef::new();
 
     let mut app = TestHarness::new(group_box(
         "Formatting",
         vstack((
-            toggle_button("Bold", latched).capture_id(&mut tb_id),
+            toggle_button("Bold", latched).bind_ref(tb_id_ref.clone()),
             hseparator(),
             segmented(["Day", "Week", "Month"], seg)
                 .label(|p| p)
-                .capture_id(&mut seg_id),
+                .bind_ref(seg_id_ref.clone()),
         ))
         .spacing(8.0),
     ))
     .with_size(320.0, 180.0);
+    let tb_id = tb_id_ref.id().unwrap();
+    let seg_id = seg_id_ref.id().unwrap();
 
     assert!(app.drawn_texts().contains(&"Formatting"));
     app.click_at(app.center_of(tb_id));
@@ -2013,8 +2077,8 @@ fn toast_host_displays_and_dismisses_on_click() {
 fn drop_down_button_and_split_button_actions_and_popups() {
     let primary_clicks = RwSignal::new(0usize);
     let menu_clicks = RwSignal::new(0usize);
-    let mut dd_id = NodeId::default();
-    let mut sb_id = NodeId::default();
+    let dd_id_ref = NodeRef::new();
+    let sb_id_ref = NodeRef::new();
 
     let mut app = TestHarness::new(
         hstack((
@@ -2024,7 +2088,7 @@ fn drop_down_button_and_split_button_actions_and_popups() {
                     menu_clicks.update(|c| *c += 1);
                 })],
             )
-            .capture_id(&mut dd_id),
+            .bind_ref(dd_id_ref.clone()),
             split_button(
                 "Run",
                 move |_| primary_clicks.update(|c| *c += 1),
@@ -2032,12 +2096,14 @@ fn drop_down_button_and_split_button_actions_and_popups() {
                     menu_clicks.update(|c| *c += 10);
                 })],
             )
-            .capture_id(&mut sb_id),
+            .bind_ref(sb_id_ref.clone()),
         ))
         .spacing(12.0)
         .padding(16.0),
     )
     .with_size(360.0, 200.0);
+    let dd_id = dd_id_ref.id().unwrap();
+    let sb_id = sb_id_ref.id().unwrap();
 
     // Clicking DropDownButton opens its menu.
     app.click_at(app.center_of(dd_id));
@@ -2063,7 +2129,7 @@ fn drop_down_button_and_split_button_actions_and_popups() {
 #[test]
 fn toolbar_and_navigation_view_switch_pages_and_collapse() {
     let selected = RwSignal::new(0usize);
-    let mut nav_id = NodeId::default();
+    let nav_id_ref = NodeRef::new();
 
     let mut app = TestHarness::new(vstack((
         tool_bar((button("New"), vseparator(), button("Save"))),
@@ -2075,9 +2141,10 @@ fn toolbar_and_navigation_view_switch_pages_and_collapse() {
             ],
         )
         .pane_width(140.0)
-        .capture_id(&mut nav_id),
+        .bind_ref(nav_id_ref.clone()),
     )))
     .with_size(420.0, 260.0);
+    let nav_id = nav_id_ref.id().unwrap();
 
     assert!(app.drawn_texts().contains(&"Home Content"));
     assert!(!app.drawn_texts().contains(&"Settings Content"));
@@ -2096,15 +2163,16 @@ fn toolbar_and_navigation_view_switch_pages_and_collapse() {
 
 #[test]
 fn file_dropped_event_and_open_window_request() {
-    let mut btn_id = NodeId::default();
+    let btn_id_ref = NodeRef::new();
     let mut app = TestHarness::new(
         button("Spawn")
             .on_click_with(|cx| {
                 cx.open_window("Child", Size::new(240.0, 120.0), label("Inside Child"));
             })
-            .capture_id(&mut btn_id),
+            .bind_ref(btn_id_ref.clone()),
     )
     .with_size(200.0, 100.0);
+    let btn_id = btn_id_ref.id().unwrap();
 
     app.click_at(app.center_of(btn_id));
     let reqs = app.tree.take_new_window_requests();
@@ -2164,7 +2232,7 @@ fn keyed_rows_keep_focus_drafts_and_live_inputs_across_collection_changes() {
     let pulse = RwSignal::new(0);
     let mounts = Rc::new(Cell::new(0));
     let effects = Rc::new(Cell::new(0));
-    let mut list = NodeId::default();
+    let list_ref = NodeRef::new();
     let mut app = TestHarness::new(
         for_each_keyed(rows.read_only(), |item| item.0, {
             let mounts = mounts.clone();
@@ -2186,8 +2254,9 @@ fn keyed_rows_keep_focus_drafts_and_live_inputs_across_collection_changes() {
             }
         })
         .presenter(presenter)
-        .capture_id(&mut list),
+        .bind_ref(list_ref.clone()),
     );
+    let list = list_ref.id().unwrap();
     let initial = app.tree.children_of(list);
     app.press_key(Key::Tab, Modifiers::empty());
     let editor = app.focused().unwrap();
@@ -2256,15 +2325,16 @@ fn keyed_rows_recover_after_a_duplicate_update_is_rejected() {
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
     let items = RwSignal::new(vec![(1, "first")]);
-    let mut list = NodeId::default();
+    let list_ref = NodeRef::new();
     let mut app = TestHarness::new(
         sagui_widgets::for_each_keyed(
             items,
             |row| row.0,
             |_, row| label(move || row.get().1.to_owned()),
         )
-        .capture_id(&mut list),
+        .bind_ref(list_ref.clone()),
     );
+    let list = list_ref.id().unwrap();
     let initial = app.tree.children_of(list);
     items.set(vec![(1, "changed"), (1, "duplicate")]);
     assert!(catch_unwind(AssertUnwindSafe(|| app.pump_frame())).is_err());
@@ -2457,12 +2527,12 @@ fn panel_text_select_grid_and_menu_bindings_update_live() {
     let first = RwSignal::new(NodeId::default());
     let second = RwSignal::new(NodeId::default());
 
-    let mut first_id = NodeId::default();
-    let mut second_id = NodeId::default();
+    let first_id_ref = NodeRef::new();
+    let second_id_ref = NodeRef::new();
     let mut app = TestHarness::new(vstack((
         hstack((
-            label("A").capture_id(&mut first_id),
-            label("B").capture_id(&mut second_id),
+            label("A").bind_ref(first_id_ref.clone()),
+            label("B").bind_ref(second_id_ref.clone()),
         ))
         .spacing(spacing),
         uniform_grid((label("U1"), label("U2"))).columns(rows),
@@ -2477,6 +2547,8 @@ fn panel_text_select_grid_and_menu_bindings_update_live() {
             vec![MenuItem::separator()],
         )]),
     )));
+    let first_id = first_id_ref.id().unwrap();
+    let second_id = second_id_ref.id().unwrap();
     first.set(first_id);
     second.set(second_id);
 
@@ -2665,11 +2737,14 @@ fn markup_text_block_updates_live_runs_and_font_size() {
 #[test]
 fn visible_widget_tooltip_updates_its_shared_text_source() {
     let tip = RwSignal::new("before".to_string());
-    let mut target = NodeId::default();
+    let target_ref = NodeRef::new();
     let mut app = TestHarness::new(
-        tooltip(button("Hover").capture_id(&mut target), move || tip.get())
-            .delay(std::time::Duration::ZERO),
+        tooltip(button("Hover").bind_ref(target_ref.clone()), move || {
+            tip.get()
+        })
+        .delay(std::time::Duration::ZERO),
     );
+    let target = target_ref.id().unwrap();
     app.move_to(app.center_of(target));
     assert!(app.drawn_texts().contains(&"before"));
     tip.set("after".into());
@@ -2688,12 +2763,13 @@ fn validated_text_and_numeric_contracts_handle_external_and_user_writes() {
             Err("too short".to_owned())
         }
     });
-    let mut text_id = NodeId::default();
+    let text_id_ref = NodeRef::new();
     let mut app = TestHarness::new(
         text_box(name.signal())
             .validation_error(name.error_signal())
-            .capture_id(&mut text_id),
+            .bind_ref(text_id_ref.clone()),
     );
+    let text_id = text_id_ref.id().unwrap();
     assert!(app.drawn_texts().contains(&"too short"));
 
     name.set("abc".into());

@@ -27,21 +27,18 @@ fn hud_size(theme: &sagui_core::style::Theme) -> Size {
 /// Wraps `content` and renders a live floating DevTools HUD (FPS, frame ms, draw commands,
 /// node count) whenever `visible` is `true`. `visible` accepts a static `bool` or any
 /// reactive boolean source.
-pub struct DevToolsOverlay<C> {
+pub struct DevToolsOverlay {
     modifiers: sagui_core::tree::Modifiers,
     visible: ReactiveProp<bool>,
-    content: C,
+    content: sagui_core::tree::AnyView,
 }
 
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn dev_tools_overlay<C: View>(
-    visible: impl IntoReactive<bool>,
-    content: C,
-) -> DevToolsOverlay<C> {
+pub fn dev_tools_overlay<C: View>(visible: impl IntoReactive<bool>, content: C) -> DevToolsOverlay {
     DevToolsOverlay {
         modifiers: Default::default(),
         visible: visible.into_reactive(),
-        content,
+        content: content.into_child(),
     }
 }
 
@@ -55,15 +52,14 @@ struct DevToolsHudWidget {
     cached_visible: bool,
 }
 
-impl<C: View> DevToolsOverlay<C> {
+impl DevToolsOverlay {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
-impl<C: View> View for DevToolsOverlay<C> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
+impl View for DevToolsOverlay {
+    fn build(self, tree: &mut UiTree) -> NodeId {
         let id = {
             let child = self.content.build(tree);
             let hud = tree.insert_widget(
@@ -81,7 +77,7 @@ impl<C: View> View for DevToolsOverlay<C> {
                 smallvec![child, hud],
             )
         };
-        modifiers.apply(tree, id)
+        self.modifiers.apply(tree, id)
     }
 }
 

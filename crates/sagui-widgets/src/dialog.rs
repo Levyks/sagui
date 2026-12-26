@@ -554,30 +554,29 @@ impl Widget for Surface {
 /// .title("Remove device?")
 /// ```
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn dialog_buttons<T: ViewTuple>(buttons: T) -> DialogButtons<T> {
+pub fn dialog_buttons<T: ViewTuple>(buttons: T) -> DialogButtons {
     DialogButtons {
         modifiers: Default::default(),
-        buttons,
+        buttons: buttons.into_children(),
     }
 }
 
 /// The view made by [`dialog_buttons`].
-pub struct DialogButtons<T> {
+pub struct DialogButtons {
     modifiers: sagui_core::tree::Modifiers,
-    buttons: T,
+    buttons: Vec<sagui_core::tree::AnyView>,
 }
 
-impl<T: ViewTuple> DialogButtons<T> {
+impl DialogButtons {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
 
-impl<T: ViewTuple> View for DialogButtons<T> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
-        let children = self.buttons.build_all(tree);
+impl View for DialogButtons {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        let children = sagui_core::tree::build_children(self.buttons, tree);
         let id = tree.insert_widget(
             ButtonRow {
                 sizes: SmallVec::new(),
@@ -585,7 +584,7 @@ impl<T: ViewTuple> View for DialogButtons<T> {
             },
             children,
         );
-        modifiers.apply(tree, id)
+        self.modifiers.apply(tree, id)
     }
 }
 

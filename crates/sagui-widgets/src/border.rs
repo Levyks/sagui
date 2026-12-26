@@ -7,9 +7,9 @@ use sagui_core::render::{FillRule, PaintCx, PathGeometry};
 use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
 
-pub struct Border<C> {
+pub struct Border {
     modifiers: sagui_core::tree::Modifiers,
-    child: C,
+    child: sagui_core::tree::AnyView,
     padding: Option<ReactiveProp<Insets>>,
     background: Option<Color>,
     border_color: Option<Color>,
@@ -21,10 +21,10 @@ pub struct Border<C> {
 
 /// Wraps a single child view with optional background, border stroke, corner radius, and padding.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn border<C: View>(child: C) -> Border<C> {
+pub fn border<C: View>(child: C) -> Border {
     Border {
         modifiers: Default::default(),
-        child,
+        child: child.into_child(),
         padding: None,
         background: None,
         border_color: None,
@@ -38,10 +38,10 @@ pub fn border<C: View>(child: C) -> Border<C> {
 /// A card: the theme's surface colour, a hairline, and the container radius and
 /// padding of `theme.container`. It casts no shadow.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn card<C: View>(child: C) -> Border<C> {
+pub fn card<C: View>(child: C) -> Border {
     Border {
         modifiers: Default::default(),
-        child,
+        child: child.into_child(),
         padding: None,
         background: None,
         border_color: None,
@@ -52,7 +52,7 @@ pub fn card<C: View>(child: C) -> Border<C> {
     }
 }
 
-impl<C> Border<C> {
+impl Border {
     pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
         self.padding = Some(padding.into_reactive());
         self
@@ -292,18 +292,16 @@ impl BorderWidget {
     }
 }
 
-impl<C: View> Border<C> {
+impl Border {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
-impl<C: View> View for Border<C> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
+impl View for Border {
+    fn build(self, tree: &mut UiTree) -> NodeId {
         let child_id = self.child.build(tree);
-        place(
-            tree,
+        let id = tree.insert_widget(
             BorderWidget {
                 padding_prop: self.padding,
                 padding: Insets::ZERO,
@@ -314,22 +312,10 @@ impl<C: View> View for Border<C> {
                 themed_surface: self.themed_surface,
                 uneven: self.uneven,
             },
-            child_id,
-            modifiers,
-        )
+            smallvec![child_id],
+        );
+        self.modifiers.apply(tree, id)
     }
-}
-
-/// Once, not for every type of child.
-#[inline(never)]
-fn place(
-    tree: &mut UiTree,
-    widget: BorderWidget,
-    child: NodeId,
-    modifiers: sagui_core::tree::Modifiers,
-) -> NodeId {
-    let id = tree.insert_widget(widget, smallvec![child]);
-    modifiers.apply(tree, id)
 }
 
 impl Widget for BorderWidget {

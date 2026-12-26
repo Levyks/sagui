@@ -5,9 +5,9 @@ use sagui_core::render::PaintCx;
 use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
 
-pub struct WindowDragArea<C> {
+pub struct WindowDragArea {
     modifiers: sagui_core::tree::Modifiers,
-    child: C,
+    child: sagui_core::tree::AnyView,
     double_click_maximize: bool,
 }
 
@@ -16,15 +16,15 @@ pub struct WindowDragArea<C> {
 /// Interactive child controls inside `child` (such as buttons, menus, tabs, or text inputs)
 /// still receive pointer events normally without triggering a window drag.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn window_drag_area<C: View>(child: C) -> WindowDragArea<C> {
+pub fn window_drag_area<C: View>(child: C) -> WindowDragArea {
     WindowDragArea {
         modifiers: Default::default(),
-        child,
+        child: child.into_child(),
         double_click_maximize: true,
     }
 }
 
-impl<C> WindowDragArea<C> {
+impl WindowDragArea {
     pub fn double_click_maximize(mut self, enabled: bool) -> Self {
         self.double_click_maximize = enabled;
         self
@@ -35,15 +35,14 @@ struct WindowDragAreaWidget {
     double_click_maximize: bool,
 }
 
-impl<C: View> WindowDragArea<C> {
+impl WindowDragArea {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
-impl<C: View> View for WindowDragArea<C> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
+impl View for WindowDragArea {
+    fn build(self, tree: &mut UiTree) -> NodeId {
         let id = {
             let child_id = self.child.build(tree);
             tree.insert_widget(
@@ -53,7 +52,7 @@ impl<C: View> View for WindowDragArea<C> {
                 smallvec![child_id],
             )
         };
-        modifiers.apply(tree, id)
+        self.modifiers.apply(tree, id)
     }
 }
 

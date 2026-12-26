@@ -35,8 +35,7 @@ pub mod props;
 #[cfg(feature = "a11y")]
 pub use a11y::{SemanticChild, SemanticNode, WINDOW_ROOT_ID, a11y_to_node_id, node_id_to_a11y};
 pub use props::{
-    AnyView, CaptureIdView, CursorType, Modifiers, NodeProps, NodeRef, ReactiveInvalidation,
-    StyledView, ViewExt,
+    AnyView, CursorType, Modifiers, NodeProps, NodeRef, ReactiveInvalidation, StyledView, ViewExt,
 };
 
 use crate::event::{Event, Propagation};
@@ -1063,14 +1062,25 @@ pub trait Widget: 'static {
 }
 
 /// Builder trait for constructing UI trees with fluent Rust code.
-pub trait View {
+///
+/// A view owns what it needs: it cannot borrow from the function that makes it.
+pub trait View: 'static {
     fn build(self, tree: &mut UiTree) -> NodeId;
+
+    /// The form in which containers hold their children.
+    #[doc(hidden)]
+    fn into_child(self) -> AnyView
+    where
+        Self: Sized,
+    {
+        AnyView::new(self)
+    }
 }
 
 /// Builds a view with reactive state released when its mounted subtree is removed.
-pub fn scoped_view<V: View>(build: impl FnOnce(&mut ReactiveScope) -> V) -> impl View {
+pub fn scoped_view<V: View>(build: impl FnOnce(&mut ReactiveScope) -> V + 'static) -> impl View {
     struct ScopedView<F>(F);
-    impl<V: View, F: FnOnce(&mut ReactiveScope) -> V> View for ScopedView<F> {
+    impl<V: View, F: FnOnce(&mut ReactiveScope) -> V + 'static> View for ScopedView<F> {
         fn build(self, tree: &mut UiTree) -> NodeId {
             let mut scope = ReactiveScope::new();
             let id = tree.mount(|tree| (self.0)(&mut scope).build(tree));
@@ -1081,30 +1091,40 @@ pub fn scoped_view<V: View>(build: impl FnOnce(&mut ReactiveScope) -> V) -> impl
     ScopedView(build)
 }
 
-/// Tuple helper so `.children((a, b, c))` or `vstack((a, b))` works without boxing.
+/// The children of a container: a tuple of views, or a `Vec` of one kind.
+///
+/// A container holds them as [`AnyView`]s, so that its type, and the code made for
+/// it, is the same whatever its children are.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a list of views",
     label = "expected several views in a tuple, or a `Vec` of one kind",
     note = "put a single view in a tuple of one, `(view,)`, with the comma",
     note = "`form!`, `row!` and `col!` take views one after another; give them to the macro, not to each other"
 )]
-pub trait ViewTuple {
-    fn build_all(self, tree: &mut UiTree) -> SmallVec<[NodeId; 8]>;
+pub trait ViewTuple: 'static {
+    fn into_children(self) -> Vec<AnyView>;
+}
+
+/// Builds the children of a container, in order.
+pub fn build_children(children: Vec<AnyView>, tree: &mut UiTree) -> SmallVec<[NodeId; 8]> {
+    let mut ids = SmallVec::new();
+    for child in children {
+        ids.push(child.build(tree));
+    }
+    ids
 }
 
 impl<V: View> ViewTuple for Vec<V> {
-    fn build_all(self, tree: &mut UiTree) -> SmallVec<[NodeId; 8]> {
-        self.into_iter().map(|v| v.build(tree)).collect()
+    fn into_children(self) -> Vec<AnyView> {
+        self.into_iter().map(View::into_child).collect()
     }
 }
 
 macro_rules! impl_view_tuple {
     ($($idx:tt : $T:ident),+) => {
         impl<$($T: View),+> ViewTuple for ($($T,)+) {
-            fn build_all(self, tree: &mut UiTree) -> SmallVec<[NodeId; 8]> {
-                let mut ids = SmallVec::new();
-                $(ids.push(self.$idx.build(tree));)+
-                ids
+            fn into_children(self) -> Vec<AnyView> {
+                vec![$(self.$idx.into_child()),+]
             }
         }
     };
@@ -2429,6 +2449,12 @@ impl UiTree {
         };
         let disabled = ancestor_disabled || node.local_disabled;
         let changed = node.flags.contains(NodeFlags::DISABLED) != disabled;
+        // An enabled node that stays so has nothing to tell the nodes below it: each
+        // was brought up to date when it was made or changed. A page would otherwise
+        // walk all it has so far for each container it adds.
+        if !changed && !disabled {
+            return;
+        }
         node.flags.set(NodeFlags::DISABLED, disabled);
         let children = node.children.clone();
         if changed && let Some(widget) = &mut node.widget {
@@ -3032,15 +3058,15 @@ impl<V: View> View for Option<V> {
 pub struct Children;
 pub struct Append<C, V>(pub C, pub V);
 impl ViewTuple for Children {
-    fn build_all(self, _: &mut UiTree) -> SmallVec<[NodeId; 8]> {
-        SmallVec::new()
+    fn into_children(self) -> Vec<AnyView> {
+        Vec::new()
     }
 }
 impl<C: ViewTuple, V: View> ViewTuple for Append<C, V> {
-    fn build_all(self, tree: &mut UiTree) -> SmallVec<[NodeId; 8]> {
-        let mut ids = self.0.build_all(tree);
-        ids.push(self.1.build(tree));
-        ids
+    fn into_children(self) -> Vec<AnyView> {
+        let mut children = self.0.into_children();
+        children.push(self.1.into_child());
+        children
     }
 }
 

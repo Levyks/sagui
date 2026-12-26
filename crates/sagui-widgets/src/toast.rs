@@ -215,14 +215,14 @@ impl ToastPlacement {
 /// bottom right corner unless [`placed`](ToastHost::placement) elsewhere. See
 /// [`toasts`].
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn toast_host<V: View>(toasts: Toasts, child: V) -> ToastHost<V> {
+pub fn toast_host<V: View>(toasts: Toasts, child: V) -> ToastHost {
     ToastHost {
         modifiers: Default::default(),
         toasts,
         max_visible: 3,
         placement: ToastPlacement::default(),
         inset: Insets::uniform(0.0),
-        child,
+        child: child.into_child(),
     }
 }
 
@@ -237,16 +237,16 @@ pub fn toast_host<V: View>(toasts: Toasts, child: V) -> ToastHost<V> {
 /// });
 /// let root = toast_host(notices, save).placement(ToastPlacement::TopRight);
 /// ```
-pub struct ToastHost<V> {
+pub struct ToastHost {
     modifiers: sagui_core::tree::Modifiers,
     toasts: Toasts,
     max_visible: usize,
     placement: ToastPlacement,
     inset: Insets,
-    child: V,
+    child: sagui_core::tree::AnyView,
 }
 
-impl<V: View> ToastHost<V> {
+impl ToastHost {
     /// How many are on screen at once; the rest wait their turn. Default 3.
     pub fn max_visible(mut self, count: usize) -> Self {
         self.max_visible = count.max(1);
@@ -272,9 +272,8 @@ impl<V: View> ToastHost<V> {
     common_size!();
 }
 
-impl<V: View> View for ToastHost<V> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
+impl View for ToastHost {
+    fn build(self, tree: &mut UiTree) -> NodeId {
         let child = self.child.build(tree);
         let layer = tree.insert_widget(
             Layer {
@@ -292,7 +291,7 @@ impl<V: View> View for ToastHost<V> {
         // A message must get through a dialog.
         tree.keep_above_popups(layer);
         let id = tree.insert_widget(Host, smallvec![child, layer]);
-        modifiers.apply(tree, id)
+        self.modifiers.apply(tree, id)
     }
 }
 

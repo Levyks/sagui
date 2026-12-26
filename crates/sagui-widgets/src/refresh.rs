@@ -36,33 +36,32 @@ pub fn pull_to_refresh<V: View>(
     busy: impl IntoReactive<bool>,
     refresh: impl FnMut() + 'static,
     view: V,
-) -> PullToRefresh<V> {
+) -> PullToRefresh {
     PullToRefresh {
         modifiers: Default::default(),
-        view,
+        view: view.into_child(),
         busy: busy.into_reactive(),
         refresh: Box::new(refresh),
     }
 }
 
 /// The view made by [`pull_to_refresh`].
-pub struct PullToRefresh<V> {
+pub struct PullToRefresh {
     modifiers: sagui_core::tree::Modifiers,
-    view: V,
+    view: sagui_core::tree::AnyView,
     busy: ReactiveProp<bool>,
     refresh: Box<dyn FnMut()>,
 }
 
-impl<V: View> PullToRefresh<V> {
+impl PullToRefresh {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
 
-impl<V: View> View for PullToRefresh<V> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
+impl View for PullToRefresh {
+    fn build(self, tree: &mut UiTree) -> NodeId {
         let child = self.view.build(tree);
         let id = tree.insert_widget(
             Refresh {
@@ -77,7 +76,7 @@ impl<V: View> View for PullToRefresh<V> {
             },
             smallvec![child],
         );
-        modifiers.apply(tree, id)
+        self.modifiers.apply(tree, id)
     }
 }
 

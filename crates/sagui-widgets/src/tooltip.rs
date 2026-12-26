@@ -7,9 +7,9 @@ use std::time::Duration;
 
 pub use sagui_core::tree::TooltipPlacement as ToolTipPlacement;
 
-pub struct ToolTip<C> {
+pub struct ToolTip {
     modifiers: sagui_core::tree::Modifiers,
-    child: C,
+    child: sagui_core::tree::AnyView,
     tooltip: Tooltip,
 }
 
@@ -19,11 +19,11 @@ pub struct ToolTip<C> {
 /// after shows the neighbour's at once. It takes no input and wraps long text. The
 /// `.tooltip(..)` modifier does the same for any view.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn tooltip<C: View>(child: C, text: impl IntoTextSource) -> ToolTip<C> {
+pub fn tooltip<C: View>(child: C, text: impl IntoTextSource) -> ToolTip {
     let text: TextSource = text.into_text_source();
     ToolTip {
         modifiers: Default::default(),
-        child,
+        child: child.into_child(),
         tooltip: Tooltip::text(move || text.eval()),
     }
 }
@@ -34,15 +34,15 @@ pub fn tooltip<C: View>(child: C, text: impl IntoTextSource) -> ToolTip<C> {
 pub fn tooltip_view<C: View, V: View + 'static>(
     child: C,
     content: impl Fn() -> V + 'static,
-) -> ToolTip<C> {
+) -> ToolTip {
     ToolTip {
         modifiers: Default::default(),
-        child,
+        child: child.into_child(),
         tooltip: Tooltip::view(content),
     }
 }
 
-impl<C> ToolTip<C> {
+impl ToolTip {
     pub fn placement(mut self, placement: ToolTipPlacement) -> Self {
         self.tooltip = self.tooltip.placement(placement);
         self
@@ -55,18 +55,17 @@ impl<C> ToolTip<C> {
     }
 }
 
-impl<C: View> ToolTip<C> {
+impl ToolTip {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
 
-impl<C: View> View for ToolTip<C> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
+impl View for ToolTip {
+    fn build(self, tree: &mut UiTree) -> NodeId {
         let id = self.child.build(tree);
         tree.set_tooltip(id, self.tooltip);
-        modifiers.apply(tree, id)
+        self.modifiers.apply(tree, id)
     }
 }

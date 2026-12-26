@@ -753,7 +753,7 @@ impl Widget for Probe {
 
 struct ProbeView<S>(S);
 
-impl<S: IntoSource<Item>> View for ProbeView<S> {
+impl<S: IntoSource<Item> + 'static> View for ProbeView<S> {
     fn build(self, tree: &mut UiTree) -> NodeId {
         tree.mount(|tree| {
             let engine = Engine::new(self.0, |item: &Item| item.id);

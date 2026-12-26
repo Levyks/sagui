@@ -11,26 +11,26 @@ use sagui_core::style::Theme;
 use sagui_core::tree::{NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
 
-pub struct GroupBox<V: View> {
+pub struct GroupBox {
     modifiers: sagui_core::tree::Modifiers,
     title: TextSource,
-    child: V,
+    child: sagui_core::tree::AnyView,
     padding: Option<ReactiveProp<Insets>>,
 }
 
 /// A card with a title: the surface colour, a hairline and the container radius and
 /// padding of the theme.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn group_box<V: View>(title: impl IntoTextSource, child: V) -> GroupBox<V> {
+pub fn group_box<V: View>(title: impl IntoTextSource, child: V) -> GroupBox {
     GroupBox {
         modifiers: Default::default(),
         title: title.into_text_source(),
-        child,
+        child: child.into_child(),
         padding: None,
     }
 }
 
-impl<V: View> GroupBox<V> {
+impl GroupBox {
     pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
         self.padding = Some(padding.into_reactive());
         self
@@ -50,15 +50,14 @@ fn header(theme: &Theme, title: Size) -> f64 {
     title.height + f64::from(theme.metrics.gap_label) * 2.0
 }
 
-impl<V: View> GroupBox<V> {
+impl GroupBox {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
-impl<V: View> View for GroupBox<V> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
+impl View for GroupBox {
+    fn build(self, tree: &mut UiTree) -> NodeId {
         let id = {
             let child_id = self.child.build(tree);
             tree.insert_widget(
@@ -72,7 +71,7 @@ impl<V: View> View for GroupBox<V> {
                 smallvec![child_id],
             )
         };
-        modifiers.apply(tree, id)
+        self.modifiers.apply(tree, id)
     }
 }
 

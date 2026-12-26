@@ -101,31 +101,30 @@ impl Pages {
 /// );
 /// ```
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn page_stack<V: View>(pages: Pages, home: V) -> PageStack<V> {
+pub fn page_stack<V: View>(pages: Pages, home: V) -> PageStack {
     PageStack {
         modifiers: Default::default(),
         pages,
-        home,
+        home: home.into_child(),
     }
 }
 
 /// The view made by [`page_stack`].
-pub struct PageStack<V> {
+pub struct PageStack {
     modifiers: sagui_core::tree::Modifiers,
     pages: Pages,
-    home: V,
+    home: sagui_core::tree::AnyView,
 }
 
-impl<V: View> PageStack<V> {
+impl PageStack {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
 
-impl<V: View> View for PageStack<V> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
+impl View for PageStack {
+    fn build(self, tree: &mut UiTree) -> NodeId {
         let home = self.home.build(tree);
         let pages = self.pages;
         let id = tree.insert_widget(
@@ -150,7 +149,7 @@ impl<V: View> View for PageStack<V> {
                 pages.pop();
             },
         );
-        modifiers.apply(tree, id)
+        self.modifiers.apply(tree, id)
     }
 }
 

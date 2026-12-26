@@ -5,25 +5,25 @@ use sagui_core::id::NodeId;
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, ViewTuple, Widget};
 
-pub struct ToolBar<T: ViewTuple> {
+pub struct ToolBar {
     modifiers: sagui_core::tree::Modifiers,
-    children: T,
+    children: Vec<sagui_core::tree::AnyView>,
     spacing: Option<f64>,
     padding: Option<Insets>,
 }
 
 /// Creates a styled horizontal `ToolBar` strip for buttons, toggles, and separators.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn tool_bar<T: ViewTuple>(children: T) -> ToolBar<T> {
+pub fn tool_bar<T: ViewTuple>(children: T) -> ToolBar {
     ToolBar {
         modifiers: Default::default(),
-        children,
+        children: children.into_children(),
         spacing: None,
         padding: None,
     }
 }
 
-impl<T: ViewTuple> ToolBar<T> {
+impl ToolBar {
     pub fn gap(self, gap: impl Into<f64>) -> Self {
         self.spacing(gap)
     }
@@ -47,17 +47,16 @@ struct ToolBarWidget {
     child_sizes: Vec<Size>,
 }
 
-impl<T: ViewTuple> ToolBar<T> {
+impl ToolBar {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
-impl<T: ViewTuple> View for ToolBar<T> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
+impl View for ToolBar {
+    fn build(self, tree: &mut UiTree) -> NodeId {
         let id = {
-            let ids = self.children.build_all(tree);
+            let ids = sagui_core::tree::build_children(self.children, tree);
             tree.insert_widget(
                 ToolBarWidget {
                     spacing: self.spacing,
@@ -69,7 +68,7 @@ impl<T: ViewTuple> View for ToolBar<T> {
                 ids,
             )
         };
-        modifiers.apply(tree, id)
+        self.modifiers.apply(tree, id)
     }
 }
 
@@ -165,6 +164,6 @@ impl Widget for ToolBarWidget {
 
 /// Multi-band `ToolBarHost` stacking multiple `ToolBar` bands vertically (equivalent to MewUI's `ToolBarHost`).
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn tool_bar_host<T: ViewTuple>(bands: T) -> crate::stack::StackPanel<T> {
+pub fn tool_bar_host<T: ViewTuple>(bands: T) -> crate::stack::StackPanel {
     crate::stack::vstack(bands).spacing(0.0)
 }

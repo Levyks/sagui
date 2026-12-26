@@ -311,22 +311,22 @@ impl Widget for RepeatButtonWidget {
 // ButtonGroup — visually joined strip of buttons/controls
 // ---------------------------------------------------------------------------
 
-pub struct ButtonGroup<C> {
+pub struct ButtonGroup {
     modifiers: sagui_core::tree::Modifiers,
-    children: C,
+    children: Vec<sagui_core::tree::AnyView>,
     vertical: bool,
 }
 
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn button_group<C: ViewTuple>(children: C) -> ButtonGroup<C> {
+pub fn button_group<C: ViewTuple>(children: C) -> ButtonGroup {
     ButtonGroup {
         modifiers: Default::default(),
-        children,
+        children: children.into_children(),
         vertical: false,
     }
 }
 
-impl<C> ButtonGroup<C> {
+impl ButtonGroup {
     pub fn vertical(mut self) -> Self {
         self.vertical = true;
         self
@@ -351,18 +351,17 @@ struct ButtonGroupWidget {
     waker: RwSignal<u64>,
 }
 
-impl<C: ViewTuple> ButtonGroup<C> {
+impl ButtonGroup {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
-impl<C: ViewTuple> View for ButtonGroup<C> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
+impl View for ButtonGroup {
+    fn build(self, tree: &mut UiTree) -> NodeId {
         let id = {
             let (children, outlined, buttons) =
-                crate::button::joined(|| self.children.build_all(tree));
+                crate::button::joined(|| sagui_core::tree::build_children(self.children, tree));
             for slot in &buttons {
                 crate::button::cuts_its_name(slot);
             }
@@ -382,7 +381,7 @@ impl<C: ViewTuple> View for ButtonGroup<C> {
                 children,
             )
         };
-        modifiers.apply(tree, id)
+        self.modifiers.apply(tree, id)
     }
 }
 
