@@ -116,10 +116,7 @@ pub(crate) trait Rows<K> {
 }
 
 /// Which of the engine's groups a row is in.
-pub(crate) fn group_of<K>(engine: &Keyed<K>, row: usize) -> usize
-where
-    K: Clone + Eq + Hash + 'static,
-{
+pub(crate) fn group_of(engine: &Keyed, row: usize) -> usize {
     engine.with_groups(|groups| groups.partition_point(|&(first, _)| first <= row))
 }
 

@@ -3,7 +3,8 @@
 
 use crate::{
     engine::{
-        AnyRow, Engine, IntoSource, Read, ReadRow, Remote, Row, Rules, Status, mount_row, reader,
+        AnyKey, AnyRow, Engine, IntoSource, Read, ReadRow, Remote, Row, Rules, Status, mount_row,
+        numbered, reader,
         source::{Kind, Local},
     },
     list::key_id,
@@ -192,17 +193,16 @@ fn built(cx: &mut TreeLayoutCx<'_>, view: &ViewRow, read: ReadRow) -> Built {
 
 /// Items identified by a key, through the data engine.
 struct Keyed {
-    engine: Engine<u64>,
+    engine: Engine,
     view: ViewRow,
     revision: u64,
-    held: [Vec<u64>; 2],
+    held: [Vec<Option<AnyKey>>; 2],
 }
 
 impl RowViews for Keyed {
     fn id(&self, item: usize) -> u64 {
-        self.engine
-            .key(item)
-            .unwrap_or_else(|| key_id(&(item, "not loaded")))
+        let key = self.engine.key(item);
+        key.map_or_else(|| key_id(&(item, "not loaded")), |key| key.0)
     }
 
     fn mount(&mut self, item: usize, cx: &mut TreeLayoutCx<'_>) -> Option<Built> {
@@ -211,29 +211,26 @@ impl RowViews for Keyed {
     }
 
     fn hold(&mut self, newest: bool, items: &[usize]) {
-        let keys = items.iter().filter_map(|&item| self.engine.key(item));
+        let keys = items.iter().map(|&item| self.engine.key(item));
         self.held[usize::from(newest)] = keys.collect();
     }
 
     fn held(&self, newest: bool) -> Option<(usize, usize)> {
-        let held = &self.held[usize::from(newest)];
-        let mut held = held.iter().enumerate();
-        held.find_map(|(nth, key)| {
-            let at = if newest {
-                self.engine.rows_through(key)
-            } else {
-                self.engine.position(key)
-            };
-            Some((nth, at?))
-        })
+        self.engine.held(&self.held[usize::from(newest)], newest)
     }
 }
 
 impl VirtualModel for Keyed {
     fn sync(&mut self) -> (usize, Option<sagui_core::map::Set<u64>>) {
         let revision = self.engine.revision();
-        let changed = (std::mem::replace(&mut self.revision, revision) != revision)
-            .then(|| self.engine.take_changes().removed.into_iter().collect());
+        let changed = (std::mem::replace(&mut self.revision, revision) != revision).then(|| {
+            self.engine
+                .take_changes()
+                .removed
+                .iter()
+                .map(|key| key.0)
+                .collect()
+        });
         (self.engine.len(), changed)
     }
 
@@ -242,7 +239,7 @@ impl VirtualModel for Keyed {
     }
 
     fn position(&self, id: u64) -> Option<usize> {
-        self.engine.position(&id)
+        self.engine.position(AnyKey(id))
     }
 
     fn status(&self) -> Status {
@@ -260,7 +257,7 @@ impl VirtualModel for Keyed {
 }
 
 fn keyed(source: Kind, key: KeyHash, view: ViewRow) -> Model {
-    let engine = Engine::over(source, key, Rules::default());
+    let engine = Engine::over(source, numbered(key), Rules::default());
     engine.start();
     Model(Box::new(Keyed {
         engine,

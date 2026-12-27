@@ -5,7 +5,7 @@
 
 use super::Choice;
 use crate::{
-    engine::{Engine, Grouping, IntoSource, Read, Rules, Status, reader, typed},
+    engine::{Engine, Grouping, IntoSource, Names, Read, Rules, Status, named, reader, typed},
     list::{ListData, ListPane, PaneStyle, Picker, Rows},
     status::StatusViews,
     textbox::{Suggest, SuggestFactory},
@@ -15,13 +15,13 @@ use sagui_core::{
     reactive::{self, RwSignal, signal},
     tree::{CloseReason, Cx, PopupHandle, UiTree, View},
 };
-use std::{cell::Cell, hash::Hash, rc::Rc};
+use std::{cell::Cell, rc::Rc};
 
 /// Rows the list shows before it scrolls.
 const MAX_ROWS: usize = 8;
 
-struct Suggestions<K: 'static> {
-    engine: Engine<K>,
+struct Suggestions {
+    engine: Engine,
     label: Read<String>,
     description: Read<Option<String>>,
     /// The text the list is for.
@@ -59,7 +59,7 @@ pub(crate) fn factory<T: Choice>(source: impl IntoSource<T> + 'static) -> Sugges
             })),
             columns: None,
         };
-        let engine = Engine::new(source, reader(T::key), rules);
+        let engine = Engine::new(source, named(T::key, &Names::new()), rules);
         engine.set_narrowing();
         engine.start_lazy();
         Box::new(Suggestions {
@@ -75,7 +75,7 @@ pub(crate) fn factory<T: Choice>(source: impl IntoSource<T> + 'static) -> Sugges
     })
 }
 
-impl<K: Clone + Eq + Hash + 'static> Suggestions<K> {
+impl Suggestions {
     /// Whether there is something to show for the text.
     fn worth_showing(&self, text: &str) -> bool {
         if self.engine.is_remote() {
@@ -133,7 +133,7 @@ impl<K: Clone + Eq + Hash + 'static> Suggestions<K> {
     }
 }
 
-impl<K: Clone + Eq + Hash + 'static> Suggest for Suggestions<K> {
+impl Suggest for Suggestions {
     fn edited(&mut self, cx: &mut Cx<'_>, text: &str) {
         // Empty text asks a remote source nothing; Down does.
         if text.is_empty() && self.engine.is_remote() {
@@ -185,10 +185,10 @@ impl<K: Clone + Eq + Hash + 'static> Suggest for Suggestions<K> {
     }
 }
 
-fn build_pane<K: Clone + Eq + Hash + 'static>(
+fn build_pane(
     tree: &mut UiTree,
-    engine: Engine<K>,
-    rows: Rows<K>,
+    engine: Engine,
+    rows: Rows,
     query: RwSignal<String>,
     picked: RwSignal<Option<String>>,
 ) -> NodeId {
@@ -197,7 +197,7 @@ fn build_pane<K: Clone + Eq + Hash + 'static>(
     data.query = Some(query);
     data.mark = Some(crate::fold::find);
     data.keep_missing = true;
-    data.on_activate = Some(Rc::new(move |key: &K| {
+    data.on_activate = Some(Rc::new(move |key| {
         let mut text = None;
         reactive::untracked(|| {
             engine.item_of(key, &mut |item| {

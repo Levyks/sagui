@@ -5,13 +5,14 @@
 //! source, sorting follows keys and sort values, and the visible rows follow
 //! both plus the filter. Selecting an item touches none of them.
 //!
-//! Most of it needs only the keys: [`Core`] and the [`Keyed`] handle are
-//! compiled once for each key type, which applications have few of. An
-//! [`Engine`] can read the items too, without their type, see [`item`].
+//! It is compiled once, whatever items and keys an application has: both are
+//! held without their type, see [`item`] and [`key`]. A [`Keyed`] handle knows
+//! the keys, and an [`Engine`] can read the items too.
 
 mod diff;
 mod immutable;
 mod item;
+mod key;
 mod navigation;
 mod order;
 mod remote;
@@ -23,18 +24,19 @@ mod tests;
 
 pub(crate) use diff::Changed;
 pub(crate) use item::{AnyItem, Items, Read, reader, typed};
+pub(crate) use key::{AnyKey, KeyOf, Names, named, numbered};
 pub(crate) use navigation::{Move, TypeAhead, step};
 pub(crate) use order::{Compare, Headings, SortColumns, SortValue, Sorter, comparer, hide};
 pub(crate) use remote::{Control, Delivery, Driver, Status, request};
 pub use remote::{Query, Remote, Reply, Sort, remote};
 pub use row::Row;
 pub(crate) use row::{AnyRow, ReadRow};
-pub(crate) use selection::Many;
 pub use selection::SelectedKeys;
-pub(crate) use selection::{Selection, Selector};
+pub(crate) use selection::{Many, Selection, Selector, Several, several, single, unbound};
 pub use source::IntoSource;
 pub(crate) use source::Source;
 
+use crate::scroll::RowKey;
 use diff::Keys;
 pub(crate) use diff::Page;
 use order::{Sorted, Visible};
@@ -46,7 +48,6 @@ use sagui_core::{
 use source::{Kind, Local};
 use std::{cell::RefCell, hash::Hash, rc::Rc};
 
-pub(crate) type KeyOf<K> = Read<K>;
 pub(crate) type Predicate = Read<bool>;
 /// Gets the item and the search text in lower case.
 pub(crate) type Matcher = Rc<dyn Fn(&AnyItem, &str) -> bool>;
@@ -199,21 +200,25 @@ impl View {
 }
 
 /// The part of the engine's state that knows keys but no items.
-struct Core<K: 'static> {
-    items: Rc<Data<K>>,
-    keys: Keys<K>,
+struct Core {
+    items: Rc<Data>,
+    keys: Keys,
     view: View,
-    changed: diff::Changed<K>,
+    changed: diff::Changed,
+    /// The keys removed as last told by [`Keyed::take_changes`].
+    gone: Vec<AnyKey>,
+    /// Which keys the widget still needs when no item has them.
+    held: Option<Rc<dyn Fn(AnyKey) -> bool>>,
     /// Closed groups, see [`Keyed::set_fold`].
     fold: Option<Fold>,
     /// With rows that never change, the answers already given.
-    kept: Option<Box<dyn immutable::Kept<K>>>,
+    kept: Option<Box<dyn immutable::Kept>>,
 }
 
 /// The items, and what the application said about them.
-struct Data<K> {
+struct Data {
     backend: Backend,
-    key: KeyOf<K>,
+    key: Rc<dyn KeyOf>,
     rules: RefCell<Rules>,
 }
 
@@ -298,11 +303,11 @@ fn connect(model: Rc<RefCell<dyn Model>>) -> Signals {
 }
 
 /// The signal of `.shown_into(..)` and what writes it.
-pub(crate) type ShownInto<K> = (RwSignal<usize>, fn(Keyed<K>, RwSignal<usize>));
+pub(crate) type ShownInto = (RwSignal<usize>, fn(Keyed, RwSignal<usize>));
 
 /// Keeps `count` at the number of rows that match. Only `.shown_into(..)`
 /// links this.
-pub(crate) fn count_into<K: Clone + Eq + Hash + 'static>(rows: Keyed<K>, count: RwSignal<usize>) {
+pub(crate) fn count_into(rows: Keyed, count: RwSignal<usize>) {
     Effect::new(move || {
         let matching = rows.matching();
         reactive::untracked(|| count.set_if_changed(matching));
@@ -315,15 +320,15 @@ fn bump(input: RwSignal<u64>) {
 }
 
 /// The rows of an engine as far as their keys go. Every [`Engine`] is one.
-pub(crate) struct Keyed<K: 'static> {
+pub(crate) struct Keyed {
     /// Of a remote source.
     control: Option<Rc<dyn Control>>,
-    core: Rc<RefCell<Core<K>>>,
+    core: Rc<RefCell<Core>>,
     signals: Signals,
 }
 
 /// Another handle to the same rows.
-impl<K: 'static> Clone for Keyed<K> {
+impl Clone for Keyed {
     fn clone(&self) -> Self {
         Self {
             control: self.control.clone(),
@@ -334,13 +339,13 @@ impl<K: 'static> Clone for Keyed<K> {
 }
 
 /// The rows of a widget and their items.
-pub(crate) struct Engine<K: 'static> {
-    keyed: Keyed<K>,
-    items: Rc<Data<K>>,
+pub(crate) struct Engine {
+    keyed: Keyed,
+    items: Rc<Data>,
 }
 
 /// Another handle to the same rows.
-impl<K: 'static> Clone for Engine<K> {
+impl Clone for Engine {
     fn clone(&self) -> Self {
         Self {
             keyed: self.keyed.clone(),
@@ -349,24 +354,24 @@ impl<K: 'static> Clone for Engine<K> {
     }
 }
 
-impl<K: 'static> std::ops::Deref for Engine<K> {
-    type Target = Keyed<K>;
+impl std::ops::Deref for Engine {
+    type Target = Keyed;
 
-    fn deref(&self) -> &Keyed<K> {
+    fn deref(&self) -> &Keyed {
         &self.keyed
     }
 }
 
-impl<K: Clone + Eq + Hash + 'static> Engine<K> {
+impl Engine {
     /// Create inside a mounted view, which owns the engine's memos. Set the
     /// initial sort, then call [`Keyed::start`].
-    pub fn new<T: 'static>(source: impl IntoSource<T>, key: KeyOf<K>, rules: Rules) -> Self {
+    pub fn new<T: 'static>(source: impl IntoSource<T>, key: Rc<dyn KeyOf>, rules: Rules) -> Self {
         Self::over(source.into_source().0, key, rules)
     }
 
     /// [`new`](Self::new), once for all item types.
     #[inline(never)]
-    pub fn over(source: Kind, key: KeyOf<K>, rules: Rules) -> Self {
+    pub fn over(source: Kind, key: Rc<dyn KeyOf>, rules: Rules) -> Self {
         let (backend, id, control) = match source {
             Kind::Local(local) => {
                 let id = local.id;
@@ -392,7 +397,7 @@ impl<K: Clone + Eq + Hash + 'static> Engine<K> {
 
     /// Reads the current rows. Tracked, like a signal. Do not call back into the
     /// engine from `f`.
-    pub fn with(&self, f: &mut dyn FnMut(Rows<'_, K>)) {
+    pub fn with(&self, f: &mut dyn FnMut(Rows<'_>)) {
         let _ = self.signals.view.get();
         let core = self.core.borrow();
         self.items.read(&mut |items| f(Rows { core: &core, items }));
@@ -415,7 +420,7 @@ impl<K: Clone + Eq + Hash + 'static> Engine<K> {
     }
 
     /// [`item`](Self::item) for a key, shown or not.
-    pub fn item_of(&self, key: &K, f: &mut dyn FnMut(&AnyItem)) {
+    pub fn item_of(&self, key: AnyKey, f: &mut dyn FnMut(&AnyItem)) {
         self.at(self.keyed.slot_of(key), f);
     }
 
@@ -425,18 +430,23 @@ impl<K: Clone + Eq + Hash + 'static> Engine<K> {
         self.with(&mut |rows| f(rows.items, &rows.core.view.visible.rows));
     }
 
+    /// Where the row with a key given from outside is.
+    pub fn find(&self, key: RowKey<'_>) -> Option<usize> {
+        self.position(self.items.key.find(key)?)
+    }
+
     /// What reads the item with this key, for a [`Row`].
-    pub fn reads(&self, key: K) -> ReadRow {
+    pub fn reads(&self, key: AnyKey) -> ReadRow {
         let engine = self.clone();
-        Rc::new(move |read| engine.item_of(&key, read))
+        Rc::new(move |read| engine.item_of(key, read))
     }
 }
 
-impl<K: Clone + Eq + Hash + 'static> Keyed<K> {
+impl Keyed {
     #[inline(never)]
     fn new(
         control: Option<Rc<dyn Control>>,
-        items: Rc<Data<K>>,
+        items: Rc<Data>,
         local: Option<SignalId>,
         asked: Asked,
     ) -> Self {
@@ -448,6 +458,8 @@ impl<K: Clone + Eq + Hash + 'static> Keyed<K> {
                 ..View::default()
             },
             changed: Default::default(),
+            gone: Vec::new(),
+            held: None,
             fold: None,
             kept: None,
         }));
@@ -476,6 +488,12 @@ impl<K: Clone + Eq + Hash + 'static> Keyed<K> {
     /// Not true of a rule in general.
     pub fn set_narrowing(&self) {
         self.core.borrow_mut().view.narrows = true;
+    }
+
+    /// For a widget that needs keys no item has any more, to give them back to the
+    /// application. By default they are forgotten.
+    pub fn hold_keys(&self, held: Rc<dyn Fn(AnyKey) -> bool>) {
+        self.core.borrow_mut().held = Some(held);
     }
 
     /// Orders by the first entry, then the next ones. Empty restores source
@@ -556,9 +574,9 @@ impl<K: Clone + Eq + Hash + 'static> Keyed<K> {
 
     /// How many rows on screen are at or before the key's. With the source
     /// order kept, a row the filter hides still says where it was.
-    pub fn rows_through(&self, key: &K) -> Option<usize> {
+    pub fn rows_through(&self, key: AnyKey) -> Option<usize> {
         self.peek(|core| {
-            let slot = *core.keys.by_key.get(key)?;
+            let slot = *core.keys.by_key.get(&key)?;
             let visible = &core.view.visible;
             if core.view.plain() {
                 Some(visible.rows.partition_point(|&row| row <= slot))
@@ -570,9 +588,9 @@ impl<K: Clone + Eq + Hash + 'static> Keyed<K> {
 
     /// For `RowViews::held`: the first of `keys` still here, and its row, or
     /// with `newest` how many rows are at or before it.
-    pub fn held(&self, keys: &[Option<K>], newest: bool) -> Option<(usize, usize)> {
+    pub fn held(&self, keys: &[Option<AnyKey>], newest: bool) -> Option<(usize, usize)> {
         keys.iter().enumerate().find_map(|(nth, key)| {
-            let key = key.as_ref()?;
+            let key = (*key)?;
             let at = if newest {
                 self.rows_through(key)
             } else {
@@ -595,7 +613,7 @@ impl<K: Clone + Eq + Hash + 'static> Keyed<K> {
     }
 
     /// What the keys alone answer. Tracked, like [`Engine::with`].
-    fn peek<R>(&self, f: impl FnOnce(&Core<K>) -> R) -> R {
+    fn peek<R>(&self, f: impl FnOnce(&Core) -> R) -> R {
         let _ = self.signals.view.get();
         f(&self.core.borrow())
     }
@@ -611,34 +629,29 @@ impl<K: Clone + Eq + Hash + 'static> Keyed<K> {
     }
 
     /// Where the item with this key is, shown or not. Tracked.
-    fn slot_of(&self, key: &K) -> Option<usize> {
-        self.peek(|core| core.keys.by_key.get(key).map(|&slot| slot as usize))
-    }
-
-    /// Reads the key of the row on screen where it is, without a clone.
-    pub(crate) fn with_key<R>(&self, row: usize, f: impl FnOnce(&K) -> R) -> Option<R> {
-        self.peek(|core| {
-            let &slot = core.view.visible.rows.get(row)?;
-            core.keys.slots.get(slot as usize)?.as_ref().map(f)
-        })
+    fn slot_of(&self, key: AnyKey) -> Option<usize> {
+        self.peek(|core| core.keys.by_key.get(&key).map(|&slot| slot as usize))
     }
 
     /// The key of the row on screen.
-    pub(crate) fn key(&self, row: usize) -> Option<K> {
-        self.with_key(row, K::clone)
+    pub(crate) fn key(&self, row: usize) -> Option<AnyKey> {
+        self.peek(|core| {
+            let &slot = core.view.visible.rows.get(row)?;
+            *core.keys.slots.get(slot as usize)?
+        })
     }
 
     /// Where the key is on screen. `None` when it is filtered out or unknown.
-    pub(crate) fn position(&self, key: &K) -> Option<usize> {
+    pub(crate) fn position(&self, key: AnyKey) -> Option<usize> {
         self.peek(|core| {
-            let &slot = core.keys.by_key.get(key)?;
+            let &slot = core.keys.by_key.get(&key)?;
             core.view.visible.row_of(slot as usize)
         })
     }
 
     /// Whether the source has the key, shown or not.
-    pub(crate) fn contains(&self, key: &K) -> bool {
-        self.peek(|core| core.keys.by_key.contains_key(key))
+    pub(crate) fn contains(&self, key: AnyKey) -> bool {
+        self.peek(|core| core.keys.by_key.contains_key(&key))
     }
 
     /// Reads the first row and label of each group.
@@ -646,10 +659,9 @@ impl<K: Clone + Eq + Hash + 'static> Keyed<K> {
         self.peek(|core| f(&core.view.visible.groups))
     }
 
-    /// The rows without their items, so that what only needs keys is compiled
-    /// once for each key type. Tracked. Do not call back into the engine from
+    /// The rows by their keys. Tracked. Do not call back into the engine from
     /// `f`.
-    pub(crate) fn with_keys(&self, f: &mut dyn FnMut(&RowKeys<'_, K>)) {
+    pub(crate) fn with_keys(&self, f: &mut dyn FnMut(&RowKeys<'_>)) {
         let _ = self.signals.view.get();
         let core = self.core.borrow();
         core.items.ask(&mut |items| {
@@ -663,22 +675,31 @@ impl<K: Clone + Eq + Hash + 'static> Keyed<K> {
 
     /// Drops selected keys that were deleted from a local source. A remote source
     /// never prunes, and a widget that keeps missing keys does not call this.
-    pub fn prune(&self, selector: &Selector<K>) {
+    pub fn prune(&self, selector: &Selector) {
         if !self.is_remote() {
             self.with_keys(&mut |rows| selector.prune_keys(rows));
         }
     }
 
     /// The changes since the last call.
-    pub fn take_changes(&self) -> Changed<K> {
+    pub fn take_changes(&self) -> Changed {
         let _ = self.signals.view.get();
         let mut core = self.core.borrow_mut();
         let mut changed = std::mem::take(&mut core.changed);
         // A row that was replaced may have come back since.
+        let core = &mut *core;
+        let here = &core.keys.by_key;
+        changed.removed.retain(|key| !here.contains_key(key));
+        // What went before that and is still gone, nothing asks about any more.
+        for key in std::mem::replace(&mut core.gone, changed.removed.clone()) {
+            core.release(key);
+        }
         changed
-            .removed
-            .retain(|key| !core.keys.by_key.contains_key(key));
-        changed
+    }
+
+    /// Forgets a key that the widget held, unless it still does or an item has it.
+    pub fn release(&self, key: AnyKey) {
+        self.core.borrow().release(key);
     }
 
     /// Leaves rows of closed groups out, keeping their headings. Call again
@@ -784,7 +805,7 @@ pub(crate) fn mount_row(
     (node, Box::new(move || row.touch()))
 }
 
-impl<K: Clone + Eq + Hash> Data<K> {
+impl Data {
     fn read(&self, f: &mut dyn FnMut(&dyn Items)) {
         match &self.backend {
             Backend::Local(source) => (source.read)(f),
@@ -793,19 +814,18 @@ impl<K: Clone + Eq + Hash> Data<K> {
     }
 
     /// The keys of a local source, or `None` when they are still `old`.
-    fn keys(&self, old: &[Option<K>]) -> Option<Vec<Option<K>>> {
-        let key = &self.key;
+    fn keys(&self, old: &[Option<AnyKey>]) -> Option<Vec<Option<AnyKey>>> {
+        let name = &self.key;
         let mut keys = None;
         self.read(&mut |items| {
             let items = || (0..items.count()).filter_map(|slot| items.at(slot));
             let mut rest = old.iter();
-            let same = items().all(|item| {
-                rest.next()
-                    .is_some_and(|old| old.as_ref() == Some(&key(item)))
-            }) && rest.next().is_none();
+            let same = items()
+                .all(|item| matches!(rest.next(), Some(Some(old)) if name.is(item, *old)))
+                && rest.next().is_none();
             if !same {
                 let mut new = Vec::with_capacity(old.len());
-                new.extend(items().map(|item| Some(key(item))));
+                new.extend(items().map(|item| Some(name.key(item))));
                 keys = Some(new);
             }
         });
@@ -813,21 +833,11 @@ impl<K: Clone + Eq + Hash> Data<K> {
     }
 
     /// Places the pages a remote source delivered. Returns whether any came.
-    fn deliver(&self, keys: &mut Keys<K>, changed: &mut Changed<K>) -> bool {
-        let Backend::Remote(driver) = &self.backend else {
-            return false;
-        };
-        driver.deliver(&mut |page| match page {
-            Some((page, items)) => {
-                let key = |i| (self.key)(items.at(i).expect("a page has all its items"));
-                (keys.replace(page, &key, changed), keys.slots.len())
-            }
-            None => {
-                let old = std::mem::take(keys);
-                keys.note_changes(old, changed);
-                (Vec::new(), 0)
-            }
-        })
+    fn deliver(&self, keys: &mut Keys, changed: &mut Changed) -> bool {
+        match &self.backend {
+            Backend::Local(_) => false,
+            Backend::Remote(driver) => driver.deliver(&*self.key, keys, changed),
+        }
     }
 
     fn sort(&self, by: &[Sorter], sorted: &mut Sorted, force: bool) -> bool {
@@ -881,7 +891,16 @@ impl Reading<'_> {
     }
 }
 
-impl<K: Clone + Eq + Hash> Model for Core<K> {
+impl Core {
+    fn release(&self, key: AnyKey) {
+        let held = self.held.as_ref().is_some_and(|held| held(key));
+        if !held && !self.keys.by_key.contains_key(&key) {
+            self.items.key.forget(key);
+        }
+    }
+}
+
+impl Model for Core {
     fn take(&mut self) -> bool {
         let Some(id) = self.view.local else {
             return self.items.deliver(&mut self.keys, &mut self.changed);
@@ -960,12 +979,12 @@ impl<K: Clone + Eq + Hash> Model for Core<K> {
 }
 
 /// The rows as a widget sees them. Row numbers are positions on screen.
-pub(crate) struct Rows<'a, K: 'static> {
-    core: &'a Core<K>,
+pub(crate) struct Rows<'a> {
+    core: &'a Core,
     items: &'a dyn Items,
 }
 
-impl<'a, K: Eq + Hash> Rows<'a, K> {
+impl<'a> Rows<'a> {
     pub fn len(&self) -> usize {
         self.core.view.visible.rows.len()
     }
@@ -979,24 +998,24 @@ impl<'a, K: Eq + Hash> Rows<'a, K> {
         self.items.at(self.slot(row)?)
     }
 
-    pub fn key(&self, row: usize) -> Option<&'a K> {
-        self.core.keys.slots.get(self.slot(row)?)?.as_ref()
+    pub fn key(&self, row: usize) -> Option<AnyKey> {
+        *self.core.keys.slots.get(self.slot(row)?)?
     }
 
     /// Where the key is on screen. `None` when it is filtered out or unknown.
-    pub fn position(&self, key: &K) -> Option<usize> {
-        let slot = *self.core.keys.by_key.get(key)?;
+    pub fn position(&self, key: AnyKey) -> Option<usize> {
+        let slot = *self.core.keys.by_key.get(&key)?;
         self.core.view.visible.row_of(slot as usize)
     }
 
     /// Whether the source has the key, shown or not.
-    pub fn contains(&self, key: &K) -> bool {
-        self.core.keys.by_key.contains_key(key)
+    pub fn contains(&self, key: AnyKey) -> bool {
+        self.core.keys.by_key.contains_key(&key)
     }
 
     /// The item with this key, shown or not.
-    pub fn item_of(&self, key: &K) -> Option<&'a AnyItem> {
-        self.items.at(*self.core.keys.by_key.get(key)? as usize)
+    pub fn item_of(&self, key: AnyKey) -> Option<&'a AnyItem> {
+        self.items.at(*self.core.keys.by_key.get(&key)? as usize)
     }
 
     /// The first row and label of each group.
@@ -1006,27 +1025,27 @@ impl<'a, K: Eq + Hash> Rows<'a, K> {
 }
 
 /// [`Rows`] as selection sees them.
-pub(crate) struct RowKeys<'a, K> {
+pub(crate) struct RowKeys<'a> {
     visible: &'a Visible,
-    keys: &'a Keys<K>,
+    keys: &'a Keys,
     items: &'a Reading<'a>,
 }
 
-impl<'a, K: Eq + Hash> RowKeys<'a, K> {
+impl RowKeys<'_> {
     pub(crate) fn len(&self) -> usize {
         self.visible.rows.len()
     }
 
-    pub(crate) fn key(&self, row: usize) -> Option<&'a K> {
-        self.keys.slots.get(self.visible.slot(row)?)?.as_ref()
+    pub(crate) fn key(&self, row: usize) -> Option<AnyKey> {
+        *self.keys.slots.get(self.visible.slot(row)?)?
     }
 
-    pub(crate) fn position(&self, key: &K) -> Option<usize> {
-        self.visible.row_of(*self.keys.by_key.get(key)? as usize)
+    pub(crate) fn position(&self, key: AnyKey) -> Option<usize> {
+        self.visible.row_of(*self.keys.by_key.get(&key)? as usize)
     }
 
-    pub(crate) fn contains(&self, key: &K) -> bool {
-        self.keys.by_key.contains_key(key)
+    pub(crate) fn contains(&self, key: AnyKey) -> bool {
+        self.keys.by_key.contains_key(&key)
     }
 
     /// Loaded and not disabled: it can be highlighted and chosen.
@@ -1034,5 +1053,14 @@ impl<'a, K: Eq + Hash> RowKeys<'a, K> {
         self.visible
             .slot(row)
             .is_some_and(|slot| self.items.enabled(slot))
+    }
+
+    pub(crate) fn enabled_key(&self, row: usize) -> Option<AnyKey> {
+        self.key(row).filter(|_| self.is_enabled(row))
+    }
+
+    /// The keys of these rows, without the disabled ones.
+    pub(crate) fn enabled(&self, rows: std::ops::Range<usize>) -> Vec<AnyKey> {
+        rows.filter_map(|row| self.enabled_key(row)).collect()
     }
 }

@@ -1,14 +1,14 @@
-//! The only part of the table that knows the key type. The widget
+//! The part of the table that knows the keys. The widget
 //! works with row numbers and row tokens through [`Model`], so its layout,
 //! painting and input code exists once in a program.
 use super::column::{Marks, Readers, Value};
 use super::edit::CellEditor;
 use super::picks::Picks;
-use crate::engine::{Engine, Sort, Sorter, Status, mount_row};
+use crate::engine::{AnyKey, Engine, Sort, Sorter, Status, mount_row};
 use crate::scroll::RowKey;
 use crate::{BadgeTone, CheckState, MenuItem};
 use sagui_core::{id::NodeId, tree::TreeLayoutCx};
-use std::{cell::RefCell, hash::Hash, rc::Rc};
+use std::rc::Rc;
 
 /// A mounted cell or detail view and how to tell it that its item changed.
 pub(crate) struct Mounted {
@@ -80,13 +80,6 @@ pub(crate) trait Model {
     fn retry(&self);
 }
 
-#[derive(Default)]
-struct Tokens<K> {
-    by_key: sagui_core::map::Map<K, u64>,
-    keys: sagui_core::map::Map<u64, K>,
-    last: u64,
-}
-
 /// A question about the item of a row.
 #[derive(Clone, Copy)]
 pub(crate) enum Ask {
@@ -117,24 +110,23 @@ pub(crate) fn plain_marks() -> Rc<std::cell::Cell<Marks>> {
     }))
 }
 
-pub(crate) struct Items<K: 'static> {
-    engine: Engine<K>,
-    picks: Box<dyn Picks<K>>,
+pub(crate) struct Items {
+    engine: Engine,
+    picks: Box<dyn Picks>,
     readers: Rc<Readers>,
-    on_activate: Option<Rc<dyn Fn(K)>>,
-    tokens: RefCell<Tokens<K>>,
+    on_activate: Option<Rc<dyn Fn(AnyKey)>>,
     /// The column that names a row when there is no label.
     name_column: Option<usize>,
     /// The separators of the language, shared with the widget.
     marks: Rc<std::cell::Cell<Marks>>,
 }
 
-impl<K: Clone + Eq + Hash + 'static> Items<K> {
+impl Items {
     pub fn new(
-        engine: Engine<K>,
-        picks: Box<dyn Picks<K>>,
+        engine: Engine,
+        picks: Box<dyn Picks>,
         readers: Rc<Readers>,
-        on_activate: Option<Rc<dyn Fn(K)>>,
+        on_activate: Option<Rc<dyn Fn(AnyKey)>>,
         name_column: Option<usize>,
         marks: Rc<std::cell::Cell<Marks>>,
     ) -> Self {
@@ -145,11 +137,6 @@ impl<K: Clone + Eq + Hash + 'static> Items<K> {
             on_activate,
             name_column,
             marks,
-            tokens: RefCell::new(Tokens {
-                by_key: sagui_core::map::Map::default(),
-                keys: sagui_core::map::Map::default(),
-                last: 0,
-            }),
         }
     }
 
@@ -204,7 +191,7 @@ impl<K: Clone + Eq + Hash + 'static> Items<K> {
     }
 }
 
-impl<K: Clone + Eq + Hash + 'static> Model for Items<K> {
+impl Model for Items {
     fn sync(&mut self) -> Synced {
         let revision = self.engine.revision();
         let picks = &mut self.picks;
@@ -213,50 +200,27 @@ impl<K: Clone + Eq + Hash + 'static> Model for Items<K> {
             engine.with_keys(&mut |rows| picks.prune(rows));
         }
         let changed = engine.take_changes();
-        let tokens = self.tokens.get_mut();
-        let removed = changed
-            .removed
-            .iter()
-            .filter_map(|key| {
-                let token = tokens.by_key.remove(key)?;
-                tokens.keys.remove(&token);
-                Some(token)
-            })
-            .collect();
         Synced {
             revision,
             rows: engine.len(),
             total: engine.total(),
             status: engine.status(),
             has_more: engine.has_more(),
-            removed,
+            removed: changed.removed.iter().map(|key| key.0).collect(),
             updated: changed.updated,
         }
     }
 
     fn through(&self, token: u64) -> Option<usize> {
-        let tokens = self.tokens.borrow();
-        self.engine.rows_through(tokens.keys.get(&token)?)
+        self.engine.rows_through(AnyKey(token))
     }
 
     fn token(&self, row: usize) -> Option<u64> {
-        self.engine.with_key(row, |key| {
-            let mut tokens = self.tokens.borrow_mut();
-            if let Some(&token) = tokens.by_key.get(key) {
-                return token;
-            }
-            tokens.last += 1;
-            let token = tokens.last;
-            tokens.by_key.insert(key.clone(), token);
-            tokens.keys.insert(token, key.clone());
-            token
-        })
+        Some(self.engine.key(row)?.0)
     }
 
     fn row_of(&self, token: u64) -> Option<usize> {
-        let tokens = self.tokens.borrow();
-        let key = tokens.keys.get(&token)?;
-        self.engine.position(key)
+        self.engine.position(AnyKey(token))
     }
 
     fn enabled(&self, row: usize) -> bool {
@@ -304,9 +268,8 @@ impl<K: Clone + Eq + Hash + 'static> Model for Items<K> {
     }
 
     fn selected(&self, row: usize) -> bool {
-        self.engine
-            .with_key(row, |key| self.picks.contains(key))
-            .unwrap_or(false)
+        let key = self.engine.key(row);
+        key.is_some_and(|key| self.picks.contains(key))
     }
 
     fn choose(&mut self, row: usize, toggle: bool, range: bool) {
@@ -318,8 +281,8 @@ impl<K: Clone + Eq + Hash + 'static> Model for Items<K> {
     fn toggle(&mut self, row: usize) {
         let picks = &mut self.picks;
         self.engine.with_keys(&mut |rows| {
-            if let Some(key) = rows.key(row).filter(|_| rows.is_enabled(row)) {
-                picks.toggle(rows, key.clone());
+            if let Some(key) = rows.enabled_key(row) {
+                picks.toggle(rows, key);
             }
         });
     }
@@ -383,8 +346,7 @@ impl<K: Clone + Eq + Hash + 'static> Model for Items<K> {
     }
 
     fn find_key(&self, key: RowKey<'_>) -> Option<usize> {
-        let key = key.get::<K>()?;
-        self.engine.position(key)
+        self.engine.find(key)
     }
 
     fn activate(&self, row: usize) {

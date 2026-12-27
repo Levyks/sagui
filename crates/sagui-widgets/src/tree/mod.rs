@@ -16,8 +16,8 @@ mod widget;
 use crate::{
     IntoSource, Reply, ScrollHandle,
     engine::{
-        AnyItem, Engine, Items, KeyOf, Many, Predicate, Read, Rules, SelectedKeys, reader,
-        source::Kind, typed,
+        AnyItem, Engine, Items, KeyOf, Many, Names, Predicate, Read, Rules, SelectedKeys, named,
+        reader, source::Kind, typed,
     },
     status::StatusViews,
 };
@@ -286,7 +286,11 @@ pub struct Plain<K: 'static> {
     modifiers: Modifiers,
     /// Taken when the tree is built.
     source: Option<Kind>,
-    key: KeyOf<K>,
+    /// For the items of the source, which the engine reads.
+    name: Rc<dyn KeyOf>,
+    names: Names<K>,
+    /// For the items under them.
+    key: Read<K>,
     label: Option<Read<String>>,
     children: Option<Children>,
     disabled: Option<Predicate>,
@@ -342,18 +346,25 @@ pub fn tree<T: 'static, K: Clone + Eq + Hash + 'static>(
     source: impl IntoSource<T>,
     key: impl Fn(&T) -> K + 'static,
 ) -> Tree<T, K> {
+    let names = Names::new();
+    let key = Rc::new(key);
+    let same = key.clone();
+    let name = named(move |item| same(item), &names);
+    let key = reader(move |item| key(item));
     Tree {
-        plain: Plain::new(source.into_source().0, reader(key)),
+        plain: Plain::new(source.into_source().0, name, names, key),
         item: PhantomData,
     }
 }
 
 impl<K: 'static> Plain<K> {
     #[inline(never)]
-    fn new(source: Kind, key: KeyOf<K>) -> Box<Self> {
+    fn new(source: Kind, name: Rc<dyn KeyOf>, names: Names<K>, key: Read<K>) -> Box<Self> {
         Box::new(Self {
             modifiers: Default::default(),
             source: Some(source),
+            name,
+            names,
             key,
             label: None,
             children: None,
@@ -713,7 +724,7 @@ fn build<K: Clone + Eq + Hash + 'static>(tree: &mut UiTree, mut plain: Box<Plain
             "check_state requires CheckBehavior::Custom"
         );
         let source = plain.source.take().expect("a tree is built once");
-        let engine = Engine::over(source, plain.key.clone(), Rules::default());
+        let engine = Engine::over(source, plain.name.clone(), Rules::default());
         engine.start();
         let options = Options {
             behavior: plain.behavior,

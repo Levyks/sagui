@@ -118,7 +118,7 @@ fn revision<T: 'static>(signal: RwSignal<T>) -> u64 {
 
 pub(super) struct Keyed<K: 'static> {
     config: Box<Plain<K>>,
-    engine: Engine<K>,
+    engine: Engine,
     selected: RwSignal<Option<K>>,
     multi: Option<Box<dyn Many<K>>>,
     expanded: RwSignal<HashSet<K>>,
@@ -133,7 +133,7 @@ pub(super) struct Keyed<K: 'static> {
 }
 
 impl<K: Clone + Eq + Hash + 'static> Keyed<K> {
-    pub(super) fn new(mut config: Box<Plain<K>>, engine: Engine<K>) -> Self {
+    pub(super) fn new(mut config: Box<Plain<K>>, engine: Engine) -> Self {
         Self {
             selected: config.selected.unwrap_or_else(|| signal(None)),
             multi: config.selected_many.take(),
@@ -291,8 +291,9 @@ impl<K: Clone + Eq + Hash + 'static> TreeItems for Keyed<K> {
                 };
                 walk.reserve(rows.len());
                 for row in 0..rows.len() {
-                    if let (Some(item), Some(key)) = (rows.item(row), rows.key(row)) {
-                        walk.item(item, key.clone(), None);
+                    let key = rows.key(row).and_then(|key| config.names.get(key));
+                    if let (Some(item), Some(key)) = (rows.item(row), key) {
+                        walk.item(item, key, None);
                     }
                 }
             })

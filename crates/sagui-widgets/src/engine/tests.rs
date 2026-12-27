@@ -89,15 +89,39 @@ fn items(names: &[&str]) -> Vec<Item> {
         .collect()
 }
 
-type TestEngine = Engine<u32>;
+type TestEngine = Engine;
 
-/// [`Engine::with`] that gives something back.
-trait Look<K: 'static> {
-    fn look<R>(&self, f: impl FnOnce(Rows<'_, K>) -> R) -> R;
+/// A number stands for itself.
+fn id(id: u32) -> AnyKey {
+    AnyKey(id.into())
 }
 
-impl<K: Clone + Eq + Hash + 'static> Look<K> for Engine<K> {
-    fn look<R>(&self, f: impl FnOnce(Rows<'_, K>) -> R) -> R {
+impl PartialEq<u32> for AnyKey {
+    fn eq(&self, other: &u32) -> bool {
+        *self == id(*other)
+    }
+}
+
+impl std::fmt::Debug for AnyKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// [`super::named`] with names of its own.
+fn named<T: 'static, K: Clone + Eq + Hash + 'static>(
+    key: impl Fn(&T) -> K + 'static,
+) -> Rc<dyn KeyOf> {
+    super::named(key, &Names::new())
+}
+
+/// [`Engine::with`] that gives something back.
+trait Look {
+    fn look<R>(&self, f: impl FnOnce(Rows<'_>) -> R) -> R;
+}
+
+impl Look for Engine {
+    fn look<R>(&self, f: impl FnOnce(Rows<'_>) -> R) -> R {
         let (mut f, mut result) = (Some(f), None);
         self.with(&mut |rows| result = f.take().map(|f| f(rows)));
         result.expect("a source reads its items once")
@@ -114,7 +138,7 @@ fn name_of(item: Option<&AnyItem>) -> &str {
 
 fn engine(host: &mut Host, source: impl IntoSource<Item>) -> TestEngine {
     host.mount(|| {
-        let engine = Engine::new(source, reader(|item: &Item| item.id), Rules::default());
+        let engine = Engine::new(source, named(|item: &Item| item.id), Rules::default());
         engine.start();
         engine
     })
@@ -248,7 +272,7 @@ fn filter_and_several_sort_columns_change_only_the_order_on_screen() {
     let ids = |engine: &TestEngine| {
         engine.look(|rows| {
             (0..rows.len())
-                .map(|r| *rows.key(r).unwrap())
+                .map(|r| rows.key(r).unwrap().0 as u32)
                 .collect::<Vec<_>>()
         })
     };
@@ -268,10 +292,10 @@ fn filter_and_several_sort_columns_change_only_the_order_on_screen() {
     engine.set_filter(Some(reader(move |i: &Item| i.name != hidden.get())));
     assert_eq!(ids(&engine), [3, 1, 4]);
     engine.look(|rows| {
-        assert_eq!(rows.position(&1), Some(1));
-        assert_eq!(rows.position(&2), None, "filtered out");
-        assert!(rows.contains(&2));
-        assert_eq!(name_of(rows.item_of(&2)), "a");
+        assert_eq!(rows.position(id(1)), Some(1));
+        assert_eq!(rows.position(id(2)), None, "filtered out");
+        assert!(rows.contains(id(2)));
+        assert_eq!(name_of(rows.item_of(id(2))), "a");
     });
     // The filter reads a signal, so writing it is enough.
     hidden.set("c".into());
@@ -363,7 +387,7 @@ fn value_sorting_recomputes_values_but_only_resorts_when_one_differs() {
     // Selecting, or anything else outside the engine, costs it nothing.
     calls.set(0);
     let chosen = signal(None::<u32>);
-    Selector::new(Selection::Single(chosen.bind())).set_only(2);
+    Selector::new(Selection::Single(single(chosen.bind(), &Names::new()))).set_only(id(2));
     host.run();
     let _ = names(&engine);
     assert_eq!(calls.get(), 0);
@@ -402,14 +426,12 @@ fn memo_and_read_only_sources_work() {
     let mut host = Host::new();
     let count = signal(2u32);
     let model = sagui_core::reactive::Memo::new(move || (0..count.get()).collect::<Vec<_>>());
-    let engine: Engine<u32> =
-        host.mount(|| Engine::new(model, reader(|n: &u32| *n), Rules::default()));
+    let engine: Engine = host.mount(|| Engine::new(model, named(|n: &u32| *n), Rules::default()));
     assert_eq!(engine.look(|r| r.len()), 2);
     count.set(5);
     assert_eq!(engine.look(|r| r.len()), 5);
     let read = signal(vec![7u32]).read_only();
-    let engine: Engine<u32> =
-        host.mount(|| Engine::new(read, reader(|n: &u32| *n), Rules::default()));
+    let engine: Engine = host.mount(|| Engine::new(read, named(|n: &u32| *n), Rules::default()));
     assert_eq!(
         engine.look(|r| r.item(0).map(|n| *typed::<u32>(n))),
         Some(7)
@@ -467,7 +489,7 @@ fn ranges_follow_screen_order_and_skip_disabled_rows() {
 fn ordered_selection_keeps_the_order_of_choosing_up_to_a_maximum() {
     let mut host = Host::new();
     let engine = engine(&mut host, signal(items(&["a", "b", "c", "d"])));
-    let chosen = signal(Vec::new());
+    let chosen = signal(Vec::<u32>::new());
     let mut selector = Selector::new(Selection::Ordered(chosen.bind()));
     selector.max = 3;
     for row in [2, 0, 3, 1] {
@@ -488,7 +510,10 @@ fn pruning_drops_deleted_keys_but_not_filtered_ones() {
     let engine = engine(&mut host, model);
     let single = signal(Some(1u32));
     let set = signal(HashSet::from([1, 2, 3]));
-    let one = Selector::new(Selection::Single(single.bind()));
+    let one = Selector::new(Selection::Single(super::single(
+        single.bind(),
+        &Names::new(),
+    )));
     let many = Selector::new(Selection::Set(set.bind()));
     engine.set_filter(Some(reader(|i: &Item| i.name != "a")));
     engine.prune(&one);
@@ -636,7 +661,7 @@ fn a_known_total_leaves_placeholders_and_fills_asked_ranges() {
     reply_first.page_of(vec![item(7, "g"), item(8, "h")], 9);
     host.run();
     assert_eq!(names(&engine)[5..], ["-", "g", "h", "i"]);
-    assert_eq!(engine.look(|r| r.position(&8)), Some(7));
+    assert_eq!(engine.look(|r| r.position(id(8))), Some(7));
     engine.ensure_range(0..2);
     engine.ensure_range(6..9);
     assert_eq!(server.pending(), 0, "already loaded");
@@ -740,7 +765,10 @@ fn sorting_asks_the_server_again_and_never_sorts_locally() {
     );
     assert_eq!(names(&engine), ["b", "a"], "not sorted or filtered here");
     let chosen = signal(Some(99u32));
-    engine.prune(&Selector::new(Selection::Single(chosen.bind())));
+    engine.prune(&Selector::new(Selection::Single(single(
+        chosen.bind(),
+        &Names::new(),
+    ))));
     assert_eq!(chosen.get(), Some(99), "a remote source never prunes");
     reply.page(items(&["z", "y"]), false);
     host.run();
@@ -796,10 +824,10 @@ fn replies_can_be_answered_from_a_thread() {
 #[test]
 fn items_that_cannot_leave_the_ui_thread_load_too() {
     let mut host = Host::new();
-    let engine: Engine<u32> = host.mount(|| {
+    let engine: Engine = host.mount(|| {
         let engine = Engine::new(
             remote(|_, reply: Reply<Rc<u32>>| reply.page(vec![Rc::new(5)], false)),
-            reader(|n: &Rc<u32>| **n),
+            named(|n: &Rc<u32>| **n),
             Rules::default(),
         );
         engine.start();
@@ -857,7 +885,7 @@ struct ProbeView<S>(S);
 impl<S: IntoSource<Item> + 'static> View for ProbeView<S> {
     fn build(self, tree: &mut UiTree) -> NodeId {
         tree.mount(|tree| {
-            let engine = Engine::new(self.0, reader(|item: &Item| item.id), Rules::default());
+            let engine = Engine::new(self.0, named(|item: &Item| item.id), Rules::default());
             engine.start();
             tree.insert_widget(Probe { engine }, Default::default())
         })
@@ -982,11 +1010,11 @@ fn engine_bench() {
         });
         model.update(|m| m[500].id = 500);
         let chosen = signal(None::<u32>);
-        let mut selector = Selector::new(Selection::Single(chosen.bind()));
+        let mut selector = Selector::new(Selection::Single(single(chosen.bind(), &Names::new())));
         engine.revision();
         time("select a row in the middle", || {
             engine.with_keys(&mut |rows| selector.choose_key(rows, 50_000, false, false));
-            engine.look(|rows| rows.position(&chosen.get().unwrap()));
+            engine.look(|rows| rows.position(id(chosen.get().unwrap())));
         });
         engine.set_filter(Some(reader(move |i: &Item| i.id % 10 != hidden.get() % 10)));
         engine.revision();
@@ -1013,8 +1041,8 @@ fn engine_bench() {
     println!("\nengine, String keys");
     let mut host = Host::new();
     let model = signal(data());
-    let strings: Engine<String> =
-        host.mount(|| Engine::new(model, reader(|i: &Item| i.name.clone()), Rules::default()));
+    let strings: Engine =
+        host.mount(|| Engine::new(model, named(|i: &Item| i.name.clone()), Rules::default()));
     strings.revision();
     time("one item changes, same key", || {
         model.update(|m| m[500].id = 500);
@@ -1119,8 +1147,8 @@ fn a_row_handle_follows_its_item_and_survives_its_removal() {
     let source = sagui_core::reactive::signal(items(&["Ada", "Bob"]));
     let (engine, any, row) = host.mount(|| {
         let engine: TestEngine =
-            Engine::new(source, reader(|item: &Item| item.id), Rules::default());
-        let any = AnyRow::new(engine.reads(2));
+            Engine::new(source, named(|item: &Item| item.id), Rules::default());
+        let any = AnyRow::new(engine.reads(id(2)));
         let row: Row<Item> = any.of();
         (engine, any, row)
     });
@@ -1244,8 +1272,8 @@ fn random_changes(seed: u64) {
                 if rows > 0 {
                     let row = below(rows as u64);
                     engine.with_keys(&mut |rows| selector.choose_key(rows, row, what == 8, false));
-                    let (id, enabled) =
-                        engine.look(|rows| (*rows.key(row).unwrap(), enabled(&engine, row)));
+                    let (id, enabled) = engine
+                        .look(|rows| (rows.key(row).unwrap().0 as u32, enabled(&engine, row)));
                     if enabled {
                         if what == 9 {
                             expected_chosen.clear();
@@ -1261,7 +1289,7 @@ fn random_changes(seed: u64) {
                 expected_chosen.extend(engine.look(|rows| {
                     (0..rows.len())
                         .filter(|&row| enabled(&engine, row))
-                        .map(|row| *rows.key(row).unwrap())
+                        .map(|row| rows.key(row).unwrap().0 as u32)
                         .collect::<Vec<_>>()
                 }));
             }
@@ -1282,16 +1310,18 @@ fn random_changes(seed: u64) {
         }
         let at = format!("seed {seed}, step {step}, operation {what}");
         engine.look(|rows| {
-            let ids: Vec<u32> = (0..rows.len()).map(|r| *rows.key(r).unwrap()).collect();
+            let ids: Vec<u32> = (0..rows.len())
+                .map(|r| rows.key(r).unwrap().0 as u32)
+                .collect();
             let wanted: Vec<u32> = shown.iter().map(|i| i.id).collect();
             assert_eq!(ids, wanted, "{at}");
             for (row, item) in shown.iter().enumerate() {
                 assert_eq!(name_of(rows.item(row)), item.name, "{at}");
-                assert_eq!(rows.position(&item.id), Some(row), "{at}");
+                assert_eq!(rows.position(id(item.id)), Some(row), "{at}");
                 assert_eq!(enabled(&engine, row), !item.name.starts_with('d'), "{at}");
             }
             for item in &source {
-                assert_eq!(name_of(rows.item_of(&item.id)), item.name, "{at}");
+                assert_eq!(name_of(rows.item_of(id(item.id))), item.name, "{at}");
             }
         });
         let now: HashSet<u32> = source.iter().map(|i| i.id).collect();
@@ -1301,8 +1331,8 @@ fn random_changes(seed: u64) {
         // Now and then, as a widget does: what is new and gone since last time.
         if below(3) == 0 {
             let changed = engine.take_changes();
-            let new: HashSet<u32> = changed.inserted.iter().copied().collect();
-            let gone: HashSet<u32> = changed.removed.iter().copied().collect();
+            let new: HashSet<u32> = changed.inserted.iter().map(|key| key.0 as u32).collect();
+            let gone: HashSet<u32> = changed.removed.iter().map(|key| key.0 as u32).collect();
             // At least the net difference: what came and went again in
             // between may be listed too, but never on the wrong side.
             if !emptied {
@@ -1351,8 +1381,76 @@ fn a_comparison_sorts_like_a_plain_sort_after_any_change() {
         let mut expected = model.with(Clone::clone);
         expected.sort_by(|a, b| if descending { by(b, a) } else { by(a, b) });
         let ids: Vec<u32> = expected.iter().map(|item| item.id).collect();
-        let shown: Vec<u32> =
-            engine.look(|rows| (0..rows.len()).map(|r| *rows.key(r).unwrap()).collect());
+        let shown: Vec<u32> = engine.look(|rows| {
+            (0..rows.len())
+                .map(|r| rows.key(r).unwrap().0 as u32)
+                .collect()
+        });
         assert_eq!(shown, ids, "step {step}");
     }
+}
+
+/// Keys that are not numbers are kept only as long as something needs them.
+#[test]
+fn a_key_is_forgotten_once_it_is_gone_and_nothing_holds_it() {
+    let mut host = Host::new();
+    let source = signal(items(&["a", "b"]));
+    let names = Names::new();
+    let key = super::named(|item: &Item| item.name.clone(), &names);
+    let engine = host.mount(|| {
+        let engine = Engine::new(source, key, Rules::default());
+        engine.start();
+        engine
+    });
+    let (a, b) = (names.find(&"a".to_owned()), names.find(&"b".to_owned()));
+    assert!(a != b);
+    assert_eq!(names.get(a).as_deref(), Some("a"));
+    let held = Rc::new(Cell::new(true));
+    let hold = held.clone();
+    engine.hold_keys(Rc::new(move |key| key == b && hold.get()));
+
+    source.set(Vec::new());
+    host.run();
+    assert_eq!(engine.take_changes().removed.len(), 2);
+    assert!(names.get(a).is_some(), "still asked about");
+    engine.take_changes();
+    assert!(names.get(a).is_none());
+    assert!(names.get(b).is_some());
+    held.set(false);
+    engine.release(b);
+    assert!(names.get(b).is_none());
+    source.set(items(&["b"]));
+    host.run();
+    assert!(engine.contains(b));
+    assert_eq!(names.get(b).as_deref(), Some("b"));
+}
+
+/// All of them have the same hash.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Clash(u32);
+
+impl Hash for Clash {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
+#[test]
+fn keys_with_the_same_hash_stay_apart() {
+    let mut host = Host::new();
+    let source = signal((0..5u32).collect::<Vec<_>>());
+    let names = Names::new();
+    let key = super::named(|n: &u32| Clash(*n), &names);
+    let engine = host.mount(|| Engine::new(source, key, Rules::default()));
+    let rows = |engine: &Engine| -> Vec<u32> {
+        (0..engine.len())
+            .map(|row| names.get(engine.key(row).unwrap()).unwrap().0)
+            .collect()
+    };
+    assert_eq!(rows(&engine), [0, 1, 2, 3, 4]);
+    let last = names.find(&Clash(4));
+    source.set(vec![2, 4, 7]);
+    host.run();
+    engine.take_changes();
+    engine.take_changes();
+    assert_eq!(rows(&engine), [2, 4, 7]);
+    assert!(names.find(&Clash(4)) == last && engine.contains(last));
 }

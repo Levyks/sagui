@@ -16,7 +16,7 @@ use sagui_core::{
     render::PaintCx,
     tree::{Cx, NodeFlags},
 };
-use std::{cell::RefCell, hash::Hash, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 /// The first row and name of each group. A closed one has no rows, so it starts
 /// where the next one does.
@@ -79,10 +79,7 @@ struct Folding {
     first_kept: usize,
 }
 
-pub(crate) fn install<K: Clone + Eq + Hash + 'static>(
-    engine: Keyed<K>,
-    query: Option<RwSignal<String>>,
-) -> Box<dyn PaneFold> {
+pub(crate) fn install(engine: Keyed, query: Option<RwSignal<String>>) -> Box<dyn PaneFold> {
     let closed: Rc<RefCell<Closed>> = Rc::default();
     let state = closed.clone();
     let refresh = move || {

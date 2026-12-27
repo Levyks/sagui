@@ -1,7 +1,8 @@
 //! Items loaded on demand: the public loader contract and the request
 //! bookkeeping behind it.
 use super::{
-    AnyItem, Items,
+    AnyItem, Changed, Items, KeyOf,
+    diff::Keys,
     source::{IntoSource, Kind, Source},
 };
 use sagui_core::{
@@ -401,11 +402,6 @@ pub(crate) enum Delivery {
     },
 }
 
-/// Gives the items of a page their slots, `None` for one past the total, and
-/// tells how many slots there are then. Without a page it forgets every row.
-pub(crate) type Place<'a> =
-    dyn FnMut(Option<(&super::Page, &dyn Items)>) -> (Vec<Option<u32>>, usize) + 'a;
-
 /// The engine's view of a remote source. A trait object, so that none of this
 /// is linked into an application that only has local items.
 pub(crate) trait Driver {
@@ -413,7 +409,7 @@ pub(crate) trait Driver {
     fn drain(&self) -> Vec<Delivery>;
     /// Puts the rows that came where they belong, tracked. Returns whether any
     /// did.
-    fn deliver(&self, place: &mut Place<'_>) -> bool;
+    fn deliver(&self, name: &dyn KeyOf, keys: &mut Keys, changed: &mut Changed) -> bool;
     /// Gives the rows to `f`, by slot.
     fn read(&self, f: &mut dyn FnMut(&dyn Items));
     fn control(&self) -> Rc<dyn Control>;
@@ -719,7 +715,7 @@ impl Driver for RemoteSource {
         std::mem::take(&mut self.control.shared.deliveries.borrow_mut())
     }
 
-    fn deliver(&self, place: &mut Place<'_>) -> bool {
+    fn deliver(&self, name: &dyn KeyOf, keys: &mut Keys, changed: &mut Changed) -> bool {
         let _ = self.control.version();
         let deliveries = self.drain();
         let rows = &mut self.rows.borrow_mut().0;
@@ -734,7 +730,8 @@ impl Driver for RemoteSource {
             } = delivery
             else {
                 rows.clear();
-                place(None);
+                let old = std::mem::take(keys);
+                keys.note_changes(old, changed);
                 continue;
             };
             if reset {
@@ -752,8 +749,9 @@ impl Driver for RemoteSource {
                 more,
                 sparse,
             };
-            let (slots, len) = place(Some((&page, &*items)));
-            rows.resize_with(len, || None);
+            let key = |i| name.key(items.at(i).expect("a page has all its items"));
+            let slots = keys.replace(&page, &key, changed);
+            rows.resize_with(keys.slots.len(), || None);
             for (at, slot) in slots.into_iter().enumerate() {
                 if let Some(slot) = slot {
                     rows[slot as usize] = Some((items.clone(), at as u32));

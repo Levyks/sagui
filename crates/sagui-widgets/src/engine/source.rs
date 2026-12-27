@@ -41,11 +41,13 @@ impl<T: 'static> IntoSource<T> for Source<T> {
     }
 }
 
+/// Hands the items to the function it is given.
+type ReadItems = Box<dyn Fn(&mut dyn FnMut(&dyn Items))>;
+
 /// A tracked reader of a model that lives in the application.
 pub(crate) struct Local {
     pub id: SignalId,
-    /// Hands the items to the function it is given.
-    pub read: Box<dyn Fn(&mut dyn FnMut(&dyn Items))>,
+    pub read: ReadItems,
 }
 
 macro_rules! local_source {

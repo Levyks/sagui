@@ -1,7 +1,7 @@
 //! The data table: typed, keyed and virtual. See [`table`] and [`Column`].
 //!
-//! The pieces: [`column`] is what the application declares, `model` the only
-//! generic code, `grid` the widget's state and layout, `header`, `body`,
+//! The pieces: [`column`] is what the application declares, `model` its
+//! rows, `grid` the widget's state and layout, `header`, `body`,
 //! `keyboard` and `semantics` its faces, and the rest are behaviours a table
 //! only links when it asks for them.
 
@@ -34,7 +34,8 @@ pub use edit::CellEditor;
 pub use state::{TableSelection, TableState, table_state};
 
 use crate::engine::{
-    Engine, Grouping, IntoSource, Keyed, Matcher, Row, Rules, SelectedKeys, Selection, reader,
+    AnyKey, Engine, Grouping, IntoSource, Keyed, Matcher, Names, Row, Rules, SelectedKeys, Several,
+    named, reader, single,
 };
 use crate::scroll::{ScrollHandle, ScrollLink};
 use crate::{BadgeTone, CheckState, MenuItem};
@@ -47,14 +48,14 @@ use sagui_core::{
     style::TextStyle,
     tree::{UiTree, View, ViewExt},
 };
-use std::{cell::Cell, collections::HashSet, hash::Hash, marker::PhantomData, rc::Rc};
+use std::{cell::Cell, hash::Hash, marker::PhantomData, rc::Rc};
 
 type Marks = Rc<Cell<column::Marks>>;
 /// How `.filter_text(..)` finds text in a row, and its marks.
 type MakeMatcher = fn(Rc<Readers>, Marks) -> Matcher;
-type MakeEngine<K> = Box<dyn FnOnce(Rules) -> Engine<K>>;
-type MakeSearch<K> = fn(Keyed<K>, Marks, ReactiveProp<String>) -> Box<dyn Plugin>;
-type MakePicks<K> = Box<dyn FnOnce() -> Box<dyn picks::Picks<K>>>;
+type MakeEngine = Box<dyn FnOnce(Rules) -> Engine>;
+type MakeSearch = fn(Keyed, Marks, ReactiveProp<String>) -> Box<dyn Plugin>;
+type MakePicks = Box<dyn FnOnce() -> Box<dyn picks::Picks>>;
 
 /// Makes the plugin that gives a table the height of its rows.
 type MakeRows = fn(usize) -> Box<dyn Plugin>;
@@ -63,54 +64,55 @@ type MakeRows = fn(usize) -> Box<dyn Plugin>;
 ///
 /// In a box, so that a chain of modifiers moves one pointer.
 pub struct Table<T: 'static, K: 'static> {
-    plain: Box<Plain<K>>,
+    plain: Box<Plain>,
+    names: Names<K>,
     item: PhantomData<fn(T) -> T>,
 }
 
 // For the modifiers every view has.
 impl<T, K> std::ops::Deref for Table<T, K> {
-    type Target = Plain<K>;
+    type Target = Plain;
 
-    fn deref(&self) -> &Plain<K> {
+    fn deref(&self) -> &Plain {
         &self.plain
     }
 }
 
 impl<T, K> std::ops::DerefMut for Table<T, K> {
-    fn deref_mut(&mut self) -> &mut Plain<K> {
+    fn deref_mut(&mut self) -> &mut Plain {
         &mut self.plain
     }
 }
 
-/// What was said about a table. It does not name the item type, so that the code
-/// which reads it is compiled once for each key type.
+/// What was said about a table. It names neither the item nor the key type, so that
+/// the code which reads it is compiled once.
 #[doc(hidden)]
-pub struct Plain<K: 'static> {
+pub struct Plain {
     /// Taken when the table is built.
-    engine: Option<MakeEngine<K>>,
+    engine: Option<MakeEngine>,
     rules: Rules,
     /// Only `.filter_text(..)` links the search.
     matcher: Option<MakeMatcher>,
     readers: Readers,
     modifiers: sagui_core::tree::Modifiers,
-    single: Option<Binding<Option<K>>>,
-    multi: Option<Selection<K>>,
+    single: Option<Binding<Option<AnyKey>>>,
+    multi: Option<Box<dyn Several>>,
     /// A function pointer, so that only `.selection()` links its code.
-    matching: Option<MakePicks<K>>,
+    matching: Option<MakePicks>,
     /// Only `.immutable_rows()` links the memory of matches.
-    immutable: Option<fn(&Keyed<K>)>,
-    search: Option<(MakeSearch<K>, ReactiveProp<String>)>,
+    immutable: Option<fn(&Keyed)>,
+    search: Option<(MakeSearch, ReactiveProp<String>)>,
     /// Only `.shown_into(..)` links the count.
-    shown: Option<crate::engine::ShownInto<K>>,
-    on_activate: Option<Rc<dyn Fn(K)>>,
-    reorder: Option<reorder::Make<K>>,
+    shown: Option<crate::engine::ShownInto>,
+    on_activate: Option<Rc<dyn Fn(AnyKey)>>,
+    reorder: Option<reorder::Make>,
     reorder_any_view: bool,
     parts: Box<Parts>,
 }
 
-impl<K> Plain<K> {
+impl Plain {
     #[inline(never)]
-    fn new(engine: MakeEngine<K>) -> Box<Self> {
+    fn new(engine: MakeEngine) -> Box<Self> {
         Box::new(Self {
             engine: Some(engine),
             rules: Rules::default(),
@@ -173,10 +175,11 @@ pub fn table<T: 'static, K: Clone + Eq + Hash + 'static>(
     items: impl IntoSource<T> + 'static,
     key: impl Fn(&T) -> K + 'static,
 ) -> Table<T, K> {
+    let names = Names::new();
+    let key = named(key, &names);
     Table {
-        plain: Plain::new(Box::new(move |rules| {
-            Engine::new(items, reader(key), rules)
-        })),
+        plain: Plain::new(Box::new(move |rules| Engine::new(items, key, rules))),
+        names,
         item: PhantomData,
     }
 }
@@ -213,7 +216,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// The selected key. Next to `.selected_many`, the key last addressed.
     #[inline(never)]
     pub fn selected(mut self, value: impl Bind<Option<K>>) -> Self {
-        self.plain.single = Some(value.bind());
+        self.plain.single = Some(single(value.bind(), &self.names));
         self
     }
 
@@ -221,7 +224,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// shown.
     #[inline(never)]
     pub fn selected_many<C: SelectedKeys<K>>(mut self, value: impl Bind<C>) -> Self {
-        self.plain.multi = Some(C::selection(value.bind()));
+        self.plain.multi = Some(C::several(value.bind(), &self.names));
         self
     }
 
@@ -231,9 +234,11 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     #[inline(never)]
     pub fn selection(mut self, value: impl Bind<TableSelection<K>>) -> Self {
         let value = value.bind();
+        let names = self.names.clone();
         self.plain.matching = Some(Box::new(move || {
             Box::new(picks::Matching {
                 value,
+                names,
                 anchor: None,
             })
         }));
@@ -368,7 +373,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// See [`Table::reorder_in_any_view`].
     #[inline(never)]
     pub fn on_reorder(mut self, report: impl Fn(crate::Reorder<K>) + 'static) -> Self {
-        self.plain.reorder = Some(reorder::plugin(Rc::new(report)));
+        self.plain.reorder = Some(reorder::plugin(crate::reorder::typed(report, &self.names)));
         self
     }
     /// Lets `on_reorder` move rows while sorted, filtered, grouped or remote too.
@@ -382,7 +387,10 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// Runs on a double click or Enter on a row.
     #[inline(never)]
     pub fn on_activate(mut self, activate: impl Fn(K) + 'static) -> Self {
-        self.plain.on_activate = Some(Rc::new(activate));
+        let names = self.names.clone();
+        self.plain.on_activate = Some(Rc::new(move |key| {
+            names.get(key).into_iter().for_each(&activate);
+        }));
         self
     }
 
@@ -878,12 +886,7 @@ fn assemble(
 }
 
 /// Makes the widget around the engine.
-fn finish<K: Clone + Eq + Hash + 'static>(
-    tree: &mut UiTree,
-    plain: &mut Plain<K>,
-    engine: Engine<K>,
-    readers: Rc<Readers>,
-) -> NodeId {
+fn finish(tree: &mut UiTree, plain: &mut Plain, engine: Engine, readers: Rc<Readers>) -> NodeId {
     if let Some(immutable) = plain.immutable {
         immutable(&engine);
     }
@@ -892,14 +895,13 @@ fn finish<K: Clone + Eq + Hash + 'static>(
         .search
         .take()
         .map(|(plugin, text)| plugin(Keyed::clone(&engine), marks.clone(), text));
-    let picks: Box<dyn picks::Picks<K>> = match plain.matching.take() {
+    let picks: Box<dyn picks::Picks> = match plain.matching.take() {
         Some(matching) => matching(),
         None => {
             // Check boxes need somewhere to keep several rows.
-            let has_check = plain.parts.specs.iter().any(|s| s.kind == Kind::Check);
             let multi = plain.multi.take().or_else(|| {
-                (has_check && plain.single.is_none())
-                    .then(|| Selection::Several(Box::new(signal(HashSet::new()).bind())))
+                let make = plain.parts.specs.iter().find_map(|spec| spec.several)?;
+                plain.single.is_none().then(make)
             });
             Box::new(picks::Chosen::new(plain.single.take(), multi, || {
                 signal(None)
@@ -944,7 +946,7 @@ fn finish<K: Clone + Eq + Hash + 'static>(
 }
 
 #[inline(never)]
-fn build<K: Clone + Eq + Hash + 'static>(tree: &mut UiTree, mut plain: Box<Plain<K>>) -> NodeId {
+fn build(tree: &mut UiTree, mut plain: Box<Plain>) -> NodeId {
     tree.mount(move |tree| {
         let parts = &mut *plain.parts;
         assert!(!parts.specs.is_empty(), "table() needs at least one column");

@@ -3,7 +3,7 @@
 use super::edit::{CellEditor, Editing};
 use crate::date::SimpleDate;
 use crate::engine::{AnyItem, AnyRow, Compare, Items, Read, Row, SortColumns, SortValue, comparer};
-use crate::engine::{reader, typed};
+use crate::engine::{Several, reader, typed, unbound};
 use crate::label::{IntoTextSource, TextSource};
 use crate::rich_text::{Cutter, TextTrimming};
 use crate::{BadgeTone, MenuItem};
@@ -70,6 +70,8 @@ pub(crate) struct Spec {
     pub footer: bool,
     /// Set with the editor, so that tables without one do not link editing.
     pub editing: Option<fn() -> Box<dyn super::Plugin>>,
+    /// Set by [`Column::check`], for a table that nothing is bound to.
+    pub several: Option<fn() -> Box<dyn Several>>,
     /// Set by [`Column::hide_below`], in the same way.
     pub hiding: Option<fn() -> Box<dyn super::Plugin>>,
 }
@@ -98,6 +100,7 @@ impl Spec {
             names: true,
             footer: false,
             editing: None,
+            several: None,
             hiding: None,
         })
     }
@@ -430,8 +433,10 @@ impl<T: 'static> Column<T> {
     /// Check boxes that select rows, with a header box for all of them. Pinned
     /// to the left. Bind `.selected_many` or `.selection` to read the choice.
     pub fn check() -> Self {
+        let mut spec = Spec::boxes(Kind::Check, "check");
+        spec.several = Some(unbound);
         Self {
-            spec: Spec::boxes(Kind::Check, "check"),
+            spec,
             data: Data::new(Value::None),
             item: PhantomData,
         }
