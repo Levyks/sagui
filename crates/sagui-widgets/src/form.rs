@@ -916,19 +916,35 @@ fn start_check<T: Clone + PartialEq + 'static>(
     (state, run)
 }
 
+#[inline(never)]
+fn make_sync_error(
+    explicit: Rc<Option<ReactiveProp<Option<ValidationError>>>>,
+    bound_error: Option<reactive::Memo<Option<ValidationError>>>,
+    validate: Option<ErrorReader>,
+) -> ErrorReader {
+    Rc::new(move || {
+        explicit
+            .as_ref()
+            .as_ref()
+            .and_then(|e| e.eval())
+            .or_else(|| bound_error.and_then(|m| m.get()))
+            .or_else(|| validate.as_ref().and_then(|v| v()))
+    })
+}
+
 impl<T: Clone + PartialEq + 'static> InputOptions<T> {
-    // Kept out of the builders that call it, which are repeated for each value type.
-    #[inline(never)]
+    #[inline]
     pub(crate) fn insert<W: Widget>(
         self,
         tree: &mut UiTree,
         binding: Binding<T>,
         inner: W,
     ) -> NodeId {
-        self.insert_with_children(tree, binding, inner, SmallVec::new())
+        self.insert_boxed(tree, binding, Box::new(inner), SmallVec::new())
     }
 
     /// Like [`insert`](Self::insert), for editors with child views.
+    #[inline]
     pub(crate) fn insert_with_children<W: Widget>(
         self,
         tree: &mut UiTree,
@@ -936,49 +952,32 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
         inner: W,
         children: SmallVec<[NodeId; 8]>,
     ) -> NodeId {
-        if self.required && self.label.is_none() {
-            // Whoever draws the label, `field`, is to show the marker.
-            UNMARKED.set(true);
-        }
-        let locale = tree.language_tag().map(|_| tree.localization().clone());
-        let inner: Box<dyn Widget> = Box::new(inner);
-        let control = self.wrap(locale, binding, inner);
-        place(tree, control, children)
+        self.insert_boxed(tree, binding, Box::new(inner), children)
     }
 
-    /// What depends on the value's type: the rules, the asynchronous check and
-    /// the handlers. Everything the control does with them it does through
-    /// [`Value`], so that it exists once.
-    fn wrap<I: Widget + ?Sized>(
+    // Kept out of the builders that call it, once per value type (independent of widget type).
+    #[inline(never)]
+    fn insert_boxed(
         mut self,
-        locale: Option<Localization>,
+        tree: &mut UiTree,
         binding: Binding<T>,
-        inner: Box<I>,
-    ) -> InputControl<I> {
+        inner: Box<dyn Widget>,
+        children: SmallVec<[NodeId; 8]>,
+    ) -> NodeId {
         let bound_error = binding.error_signal();
         let validators = std::mem::take(&mut self.validator);
-        let explicit = Rc::new(self.error.take());
-        let app_error = explicit.clone();
-        let model = binding.clone();
-        // Errors known at once: given by the app or found by a rule.
-        let sync_error: ErrorReader = Rc::new(move || {
-            explicit
-                .as_ref()
-                .as_ref()
-                .and_then(|e| e.eval())
-                .or_else(|| bound_error.and_then(|m| m.get()))
-                .or_else(|| {
-                    if validators.is_empty() {
-                        return None;
-                    }
-                    model.with(|v| validators.iter().find_map(|check| check(v).err()))
-                })
+        let app_error = Rc::new(self.error.take());
+        let validate: Option<ErrorReader> = (!validators.is_empty()).then(|| {
+            let model = binding.clone();
+            Rc::new(move || model.with(|v| validators.iter().find_map(|check| check(v).err())))
+                as ErrorReader
         });
+        let sync_error = make_sync_error(app_error.clone(), bound_error, validate);
         let check = self
             .check
             .take()
             .map(|start| start(binding.clone(), sync_error.clone()));
-        let value = Box::new(Model {
+        let value: Box<dyn Value> = Box::new(Model {
             binding,
             change: self.change.take(),
             missing: self.missing.take(),
@@ -996,25 +995,40 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
             natural_height: self.natural_height,
             resets: self.resets,
         };
-        let touched = self.touched.take().unwrap_or_else(|| signal(false));
-        assemble(
-            locale, inner, value, options, touched, app_error, check, sync_error,
+        finish_insert(
+            tree,
+            inner,
+            value,
+            options,
+            self.touched.take(),
+            app_error,
+            check,
+            sync_error,
+            children,
         )
     }
 }
 
-/// The part of [`InputOptions::wrap`] that does not depend on the value.
+/// The part of [`InputOptions::insert`] that does not depend on the value or widget type.
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn assemble<I: Widget + ?Sized>(
-    locale: Option<Localization>,
-    inner: Box<I>,
+fn finish_insert(
+    tree: &mut UiTree,
+    inner: Box<dyn Widget>,
     value: Box<dyn Value>,
     options: Shown,
-    touched: RwSignal<bool>,
+    touched: Option<RwSignal<bool>>,
     app_error: Rc<Option<ReactiveProp<Option<ValidationError>>>>,
     check: Option<(RwSignal<CheckState>, Debounced)>,
     sync_error: ErrorReader,
-) -> InputControl<I> {
+    children: SmallVec<[NodeId; 8]>,
+) -> NodeId {
+    if options.required && options.label.is_none() {
+        // Whoever draws the label, `field`, is to show the marker.
+        UNMARKED.set(true);
+    }
+    let locale = tree.language_tag().map(|_| tree.localization().clone());
+    let touched = touched.unwrap_or_else(|| signal(false));
     let error: ErrorReader = match &check {
         None => sync_error,
         Some((state, _)) => {
@@ -1027,7 +1041,7 @@ fn assemble<I: Widget + ?Sized>(
             })
         }
     };
-    InputControl {
+    let control = InputControl {
         node: Rc::new(Cell::new(NodeId::default())),
         locale,
         editor_height: None,
@@ -1055,7 +1069,8 @@ fn assemble<I: Widget + ?Sized>(
         top: 0.,
         bottom: 0.,
         decoration_changed: false,
-    }
+    };
+    place(tree, control, children)
 }
 
 /// Puts a wrapped editor in the tree and in the form being built.
