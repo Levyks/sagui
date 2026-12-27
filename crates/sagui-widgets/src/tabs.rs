@@ -261,7 +261,7 @@ pub fn keyed_tabs<T: 'static, K: Clone + Eq + std::hash::Hash + 'static, V: View
         },
         move |i| selected.set(items.with(|rows| rows.get(i).map(|r| write(r)))),
     );
-    let tabs = ReactiveProp::Dynamic(Rc::new(move || {
+    let tabs = ReactiveProp::Dynamic(sagui_core::held::Shared::new(Rc::new(move || {
         items.with(|rows| {
             let mut keys = sagui_core::map::Set::default();
             rows.iter()
@@ -274,7 +274,7 @@ pub fn keyed_tabs<T: 'static, K: Clone + Eq + std::hash::Hash + 'static, V: View
                 })
                 .collect()
         })
-    }));
+    })));
     let to_key = Rc::new(move |wanted: &str| {
         items.with(|rows| rows.iter().map(&*write_key).find(|k| hashed(k) == wanted))
     });

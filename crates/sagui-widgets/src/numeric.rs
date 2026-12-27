@@ -462,12 +462,14 @@ impl<T: NumberValue> View for NumericUpDown<T> {
         // Typed text that no value of the type can hold.
         let text_error = signal(None::<ValidationError>);
         let given = self.options.error.take();
-        self.options.error = Some(ReactiveProp::Dynamic(Rc::new(move || {
-            given
-                .as_ref()
-                .and_then(ReactiveProp::eval)
-                .or_else(|| text_error.get())
-        })));
+        self.options.error = Some(ReactiveProp::Dynamic(sagui_core::held::Shared::new(
+            Rc::new(move || {
+                given
+                    .as_ref()
+                    .and_then(ReactiveProp::eval)
+                    .or_else(|| text_error.get())
+            }),
+        )));
         let invalid = Rc::new(Cell::new(false));
         self.options.invalid = Some(invalid.clone());
 

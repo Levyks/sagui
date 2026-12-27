@@ -20,7 +20,7 @@ pub trait IntoTextSource {
 #[non_exhaustive]
 pub enum TextSource {
     Static(String),
-    Dynamic(std::rc::Rc<dyn Fn() -> String + 'static>),
+    Dynamic(sagui_core::held::Shared<dyn Fn() -> String>),
 }
 
 impl std::fmt::Debug for TextSource {
@@ -45,7 +45,11 @@ impl IntoReactive<String> for TextSource {
     fn into_reactive(self) -> ReactiveProp<String> {
         match self {
             Self::Static(text) => ReactiveProp::Static(text),
-            Self::Dynamic(read) => ReactiveProp::Dynamic(std::rc::Rc::new(move || read())),
+            Self::Dynamic(read) => {
+                ReactiveProp::Dynamic(sagui_core::held::Shared::new(std::rc::Rc::new(move || {
+                    read()
+                })))
+            }
         }
     }
 }
@@ -82,7 +86,7 @@ impl IntoTextSource for std::borrow::Cow<'_, str> {
 
 impl<F: Fn() -> String + 'static> IntoTextSource for F {
     fn into_text_source(self) -> TextSource {
-        TextSource::Dynamic(std::rc::Rc::new(self))
+        TextSource::Dynamic(sagui_core::held::Shared::new(std::rc::Rc::new(self)))
     }
 }
 
@@ -96,7 +100,11 @@ impl IntoTextSource for ReactiveProp<String> {
     fn into_text_source(self) -> TextSource {
         match self {
             ReactiveProp::Static(value) => TextSource::Static(value),
-            ReactiveProp::Dynamic(read) => TextSource::Dynamic(std::rc::Rc::new(move || read())),
+            ReactiveProp::Dynamic(read) => {
+                TextSource::Dynamic(sagui_core::held::Shared::new(std::rc::Rc::new(move || {
+                    read()
+                })))
+            }
         }
     }
 }

@@ -1093,7 +1093,7 @@ impl<T: Clone + 'static> ValidatedSignal<T> {
 /// Either a static value or a reactive closure producing `T`.
 pub enum ReactiveProp<T: 'static> {
     Static(T),
-    Dynamic(std::rc::Rc<dyn Fn() -> T>),
+    Dynamic(crate::held::Shared<dyn Fn() -> T>),
 }
 
 impl<T: Clone + 'static> Clone for ReactiveProp<T> {
@@ -1117,7 +1117,11 @@ impl<T: Clone + 'static> ReactiveProp<T> {
     pub fn map<U: 'static>(self, map: impl Fn(T) -> U + 'static) -> ReactiveProp<U> {
         match self {
             Self::Static(value) => ReactiveProp::Static(map(value)),
-            Self::Dynamic(read) => ReactiveProp::Dynamic(std::rc::Rc::new(move || map(read()))),
+            Self::Dynamic(read) => {
+                ReactiveProp::Dynamic(crate::held::Shared::new(std::rc::Rc::new(move || {
+                    map(read())
+                })))
+            }
         }
     }
 
@@ -1192,10 +1196,10 @@ macro_rules! impl_static_reactive {
 macro_rules! numeric_dimensions {
     ($($ty:ty),*)=>{$(
         impl IntoReactive<f64> for $ty{
-            fn into_reactive(self)->ReactiveProp<f64>{ReactiveProp::Dynamic(std::rc::Rc::new(move||self.get() as f64))}
+            fn into_reactive(self)->ReactiveProp<f64>{ReactiveProp::Dynamic(crate::held::Shared::new(std::rc::Rc::new(move||self.get() as f64)))}
         }
         impl IntoReactive<crate::geometry::Insets> for $ty{
-            fn into_reactive(self)->ReactiveProp<crate::geometry::Insets>{ReactiveProp::Dynamic(std::rc::Rc::new(move||crate::geometry::Insets::uniform(self.get() as f64)))}
+            fn into_reactive(self)->ReactiveProp<crate::geometry::Insets>{ReactiveProp::Dynamic(crate::held::Shared::new(std::rc::Rc::new(move||crate::geometry::Insets::uniform(self.get() as f64))))}
         }
     )*}
 }
@@ -1312,25 +1316,31 @@ impl IntoReactive<String> for std::borrow::Cow<'_, str> {
 
 impl<T: Clone + 'static> IntoReactive<T> for RwSignal<T> {
     fn into_reactive(self) -> ReactiveProp<T> {
-        ReactiveProp::Dynamic(std::rc::Rc::new(move || self.get()))
+        ReactiveProp::Dynamic(crate::held::Shared::new(std::rc::Rc::new(move || {
+            self.get()
+        })))
     }
 }
 
 impl<T: Clone + 'static> IntoReactive<T> for ReadSignal<T> {
     fn into_reactive(self) -> ReactiveProp<T> {
-        ReactiveProp::Dynamic(std::rc::Rc::new(move || self.get()))
+        ReactiveProp::Dynamic(crate::held::Shared::new(std::rc::Rc::new(move || {
+            self.get()
+        })))
     }
 }
 
 impl<T: Clone + 'static> IntoReactive<T> for Memo<T> {
     fn into_reactive(self) -> ReactiveProp<T> {
-        ReactiveProp::Dynamic(std::rc::Rc::new(move || self.get()))
+        ReactiveProp::Dynamic(crate::held::Shared::new(std::rc::Rc::new(move || {
+            self.get()
+        })))
     }
 }
 
 impl<T: 'static, F: Fn() -> T + 'static> IntoReactive<T> for F {
     fn into_reactive(self) -> ReactiveProp<T> {
-        ReactiveProp::Dynamic(std::rc::Rc::new(self))
+        ReactiveProp::Dynamic(crate::held::Shared::new(std::rc::Rc::new(self)))
     }
 }
 

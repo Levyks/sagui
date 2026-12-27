@@ -19,6 +19,8 @@ pub mod event;
 #[doc(hidden)]
 pub mod fonts;
 pub mod geometry;
+#[doc(hidden)]
+pub mod held;
 pub mod host;
 pub mod id;
 pub mod layout;

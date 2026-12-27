@@ -59,7 +59,7 @@ impl IntoGridTracks for Memo<Vec<GridLength>> {
 
 impl<F: Fn() -> Vec<GridLength> + 'static> IntoGridTracks for F {
     fn into_grid_tracks(self) -> ReactiveProp<Vec<GridLength>> {
-        ReactiveProp::Dynamic(std::rc::Rc::new(self))
+        ReactiveProp::Dynamic(sagui_core::held::Shared::new(std::rc::Rc::new(self)))
     }
 }
 

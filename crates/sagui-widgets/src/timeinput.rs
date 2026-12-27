@@ -149,12 +149,14 @@ impl View for TimeInput {
         let modifiers = std::mem::take(&mut self.modifiers);
         let text_error = signal(None::<ValidationError>);
         let given = self.options.error.take();
-        self.options.error = Some(ReactiveProp::Dynamic(Rc::new(move || {
-            given
-                .as_ref()
-                .and_then(ReactiveProp::eval)
-                .or_else(|| text_error.get())
-        })));
+        self.options.error = Some(ReactiveProp::Dynamic(sagui_core::held::Shared::new(
+            Rc::new(move || {
+                given
+                    .as_ref()
+                    .and_then(ReactiveProp::eval)
+                    .or_else(|| text_error.get())
+            }),
+        )));
         let invalid = Rc::new(Cell::new(false));
         self.options.invalid = Some(invalid.clone());
         if self.min.is_some() || self.max.is_some() {

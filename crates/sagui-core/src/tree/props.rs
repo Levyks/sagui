@@ -360,7 +360,10 @@ pub trait ViewExt: View + Sized {
         StyledView {
             inner: self,
             apply: Box::new(move |p| {
-                let inverted = ReactiveProp::Dynamic(std::rc::Rc::new(move || !prop.eval()));
+                let inverted =
+                    ReactiveProp::Dynamic(crate::held::Shared::new(std::rc::Rc::new(move || {
+                        !prop.eval()
+                    })));
                 p.enabled_prop = Some(inverted);
             }),
             node_ref: None,
@@ -922,7 +925,9 @@ impl<V: View, F: Fn(crate::style::Theme) -> crate::style::Theme + 'static> View
                 }
                 None => {
                     let value = move || Some(derive(outer.get()));
-                    bindings.theme = Some(ScopeTheme::boxed(ReactiveProp::Dynamic(Rc::new(value))));
+                    bindings.theme = Some(ScopeTheme::boxed(ReactiveProp::Dynamic(
+                        crate::held::Shared::new(Rc::new(value)),
+                    )));
                 }
             }
         });

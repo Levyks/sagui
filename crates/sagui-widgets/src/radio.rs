@@ -451,7 +451,7 @@ reactive_options!(RwSignal, ReadSignal, Memo);
 
 impl<T: 'static, F: Fn() -> Vec<T> + 'static> IntoOptions<T, FromReactive> for F {
     fn into_options(self) -> ReactiveProp<Vec<T>> {
-        ReactiveProp::Dynamic(Rc::new(self))
+        ReactiveProp::Dynamic(sagui_core::held::Shared::new(Rc::new(self)))
     }
 }
 

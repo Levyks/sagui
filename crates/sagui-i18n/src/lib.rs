@@ -205,9 +205,9 @@ impl From<Filled> for String {
 /// The locale is that of the tree the text is made for, which is known now.
 fn live(entry: &'static Entry, values: Rc<[(&'static str, Read)]>) -> ReactiveProp<String> {
     let locale = host::localization();
-    ReactiveProp::Dynamic(Rc::new(move || {
+    ReactiveProp::Dynamic(sagui_core::held::Shared::new(Rc::new(move || {
         entry.show(locale.or_else(host::localization), &values)
-    }))
+    })))
 }
 
 impl Entry {
