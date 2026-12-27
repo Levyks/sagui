@@ -598,6 +598,7 @@ impl<T, K, V, R> std::ops::DerefMut for Select<T, K, V, R> {
 
 impl Plain {
     #[inline(never)]
+    #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
     fn new(label: Read<String>, engine: MakeEngine) -> Box<Self> {
         Box::new(Self {
             modifiers: Default::default(),

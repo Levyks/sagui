@@ -359,6 +359,7 @@ pub fn tree<T: 'static, K: Clone + Eq + Hash + 'static>(
 
 impl<K: 'static> Plain<K> {
     #[inline(never)]
+    #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
     fn new(source: Kind, name: Rc<dyn KeyOf>, names: Names<K>, key: Read<K>) -> Box<Self> {
         Box::new(Self {
             modifiers: Default::default(),

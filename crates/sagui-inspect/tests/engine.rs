@@ -69,6 +69,9 @@ fn widgets_know_the_line_that_made_them() {
     check!(date_picker(signal(None::<SimpleDate>)));
     check!(show(true, text("a")));
     check!(select(signal(vec!["a", "b"]), |s| *s).selected(signal(None)));
+    check!(list(vec!["a", "b"], |s| *s).label(|s| s));
+    check!(table(vec!["a", "b"], |s| *s).columns([Column::text("a", |s: &&str| s)]));
+    check!(tree(signal(vec!["a", "b"]), |s| *s).label(|s| s));
     check!(segmented(vec!["a", "b"], signal("a")));
 }
 

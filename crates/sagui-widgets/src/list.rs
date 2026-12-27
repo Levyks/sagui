@@ -1871,6 +1871,7 @@ pub struct Plain {
 
 impl Plain {
     #[inline(never)]
+    #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
     fn new(engine: MakeEngine) -> Box<Self> {
         Box::new(Self {
             engine: Some(engine),
