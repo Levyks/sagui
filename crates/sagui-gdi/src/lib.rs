@@ -222,7 +222,8 @@ impl GdiRenderer {
 }
 
 /// Hands `brush` to `draw` as the canvas takes it.
-fn with_paint(brush: &Brush, draw: impl FnOnce(&Paint<'_>)) {
+#[inline(never)]
+fn with_paint(brush: &Brush, draw: &mut dyn FnMut(&Paint<'_>)) {
     let convert = |stops: &[GradientStop]| -> Vec<(f32, Rgba)> {
         stops.iter().map(|s| (s.offset, to_rgba(s.color))).collect()
     };
@@ -248,15 +249,17 @@ fn with_paint(brush: &Brush, draw: impl FnOnce(&Paint<'_>)) {
 }
 
 /// A rectangle which the canvas cannot take with a plain color.
+#[inline(never)]
 fn fill_rect(canvas: &mut GdiCanvas, rect: Rect, radius: f64, brush: &Brush) {
     let shape = Shape::Rect {
         rect: to_rect_f(rect),
         radius: radius as f32,
     };
-    with_paint(brush, |paint| canvas.fill_shape(&shape, paint));
+    with_paint(brush, &mut |paint| canvas.fill_shape(&shape, paint));
 }
 
 /// The same, for a border of `width` inside `rect`.
+#[inline(never)]
 fn stroke_rect(canvas: &mut GdiCanvas, rect: Rect, radius: f64, brush: &Brush, width: f64) {
     let shape = Shape::Rect {
         rect: to_rect_f(rect.inset(-width * 0.5)),
@@ -268,7 +271,9 @@ fn stroke_rect(canvas: &mut GdiCanvas, rect: Rect, radius: f64, brush: &Brush, w
         join: LineJoin::Miter,
         dashes: &[],
     };
-    with_paint(brush, |paint| canvas.stroke_shape(&shape, paint, &stroke));
+    with_paint(brush, &mut |paint| {
+        canvas.stroke_shape(&shape, paint, &stroke)
+    });
 }
 
 /// `path` with every contour begun by a `Move`, without points which are not
@@ -538,7 +543,7 @@ impl GdiRenderer {
                         segs: &segs,
                         even_odd: path.fill_rule == FillRule::EvenOdd,
                     };
-                    with_paint(brush, |paint| canvas.fill_shape(&shape, paint));
+                    with_paint(brush, &mut |paint| canvas.fill_shape(&shape, paint));
                 }
                 RenderCommand::StrokePath { path, brush, style } => {
                     let segs = segments(
@@ -565,7 +570,9 @@ impl GdiRenderer {
                         },
                         dashes: &dashes,
                     };
-                    with_paint(brush, |paint| canvas.stroke_shape(&shape, paint, &stroke));
+                    with_paint(brush, &mut |paint| {
+                        canvas.stroke_shape(&shape, paint, &stroke)
+                    });
                 }
                 RenderCommand::DrawLine {
                     p0,
