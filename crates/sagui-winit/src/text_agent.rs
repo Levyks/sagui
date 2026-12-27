@@ -519,9 +519,10 @@ impl TextAgent {
         let held = self.shared.field().cloned();
         let area = tree.ime_cursor_area();
         let Some(area) = area else {
-            self.node = None;
-            if held.is_some() {
+            if self.node.take().is_some() {
                 self.shared.show(None);
+            }
+            if held.is_some() {
                 focus(&self.shared.canvas);
             }
             return;

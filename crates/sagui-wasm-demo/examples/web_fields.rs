@@ -63,6 +63,7 @@ impl Widget for Picture {
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 fn extras() -> impl View {
     let name = signal(String::new());
+    let (level, loud) = (signal(3.0), signal(false));
     col![
         zoomable(Picture).width(300.0).height(120.0),
         row![
@@ -101,6 +102,12 @@ fn extras() -> impl View {
             #[cfg(not(target_arch = "wasm32"))]
             drop(values);
             String::new()
+        }),
+        // For `scripts/access-smoke.mjs`.
+        slider(level, 0.0, 10.0),
+        checkbox("Loud", loud),
+        button("Say").on_click_with(move |cx| {
+            cx.announce(format!("{} {}", level.get(), loud.get()));
         }),
     ]
     .gap(12)

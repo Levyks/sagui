@@ -626,7 +626,8 @@ struct Listener(Heard);
 impl Listener {
     fn hear(&self, sender: Ref<IUIAutomationElement>, what: &str) {
         // SAFETY: only COM calls on objects that live.
-        let id = unsafe { sender.unwrap().CachedAutomationId() }.map(|id| id.to_string());
+        let id =
+            unsafe { sender.unwrap().CachedAutomationId() }.map(|id| String::from_utf16_lossy(&id));
         if let Ok(id) = id {
             self.0.lock().unwrap().push(format!("{id} {what}"));
         }

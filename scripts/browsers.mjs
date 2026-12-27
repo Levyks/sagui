@@ -161,6 +161,8 @@ async function firefox({deviceScaleFactor, width, height, preload}) {
         hold: key => act({type: 'key', id: 'keyboard', actions: [{type: 'keyDown', value: KEYS[key] || key}]}),
         release: key => act({type: 'key', id: 'keyboard', actions: [{type: 'keyUp', value: KEYS[key] || key}]}),
         resize: (width, height) => send('browsingContext.setViewport', {context, viewport: {width, height}}),
+        // Chrome tells a page nothing of a scale that is changed from outside.
+        rescale: devicePixelRatio => send('browsingContext.setViewport', {context, devicePixelRatio}),
         close: async () => {
             await send('browser.close').catch(() => {});
             socket.close();

@@ -55,6 +55,11 @@ pub(crate) fn text(target: &JsValue, name: &str) -> String {
     value.as_string().unwrap_or_default()
 }
 
+#[cfg(feature = "a11y")]
+pub(crate) fn number(target: &JsValue, name: &str) -> Option<f64> {
+    Reflect::get(target, &name.into()).ok()?.as_f64()
+}
+
 /// Gives `element` the keyboard and leaves the page where it is.
 pub(crate) fn focus(element: &HtmlElement) {
     let options = FocusOptions::new();

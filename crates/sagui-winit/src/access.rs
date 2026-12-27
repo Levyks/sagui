@@ -1,5 +1,7 @@
 //! Screen readers and other assistive technology, by the names of `accesskit_winit`.
 
+#[cfg(any(target_arch = "wasm32", test))]
+mod aria;
 #[cfg(windows)]
 mod provider;
 #[cfg(all(test, windows))]

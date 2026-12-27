@@ -137,7 +137,7 @@ async function run(page, phone) {
         () => page.eval('window.focusLog.find(l => l.startsWith("TEXTAREA"))'));
     await check('its size keeps a phone from zooming in', true,
         () => page.eval('parseFloat(getComputedStyle(document.activeElement).fontSize) >= 16'));
-    await check('it is out of the tab order and hidden from readers', ['-1', 'true'],
+    await check('it is out of the tab order, and there for readers while it has the focus', ['-1', null],
         () => page.eval('[document.activeElement.getAttribute("tabindex"), document.activeElement.getAttribute("aria-hidden")]'));
 
     await page.type('Ada 1');

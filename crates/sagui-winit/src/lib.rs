@@ -2489,6 +2489,14 @@ impl WinitAppHandler {
         } else if !self.tree.has_open_popups() {
             web_clipboard::set_field(None);
         }
+        // A screen reader reads what gets the focus at once, so that has its name before.
+        #[cfg(feature = "a11y")]
+        if agent.moves(&self.tree)
+            && let Some(adapter) = &mut self.a11y_adapter
+        {
+            let (title, tree) = (&self.title, &self.tree);
+            adapter.update_if_active(|| tree.build_accessibility_update(title));
+        }
         agent.sync(&mut self.tree);
         if self.tree.needs_redraw()
             && let Some(window) = &self.window
