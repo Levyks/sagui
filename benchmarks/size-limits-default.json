@@ -1,7 +1,7 @@
 {
   "features": "winit,native,a11y,dialogs,locale-en,devtools",
   "examples": {
-    "counter": { "limit": 953856 },
+    "counter": { "limit": 861184 },
     "permissions": { "limit": 1845248 },
     "form": { "limit": 2071552 },
     "data_table": { "limit": 1902592 }

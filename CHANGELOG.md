@@ -6,9 +6,10 @@ What people write before reading the guides now does what they meant, and progra
 
 **Smaller**
 
-- sagui has its own windows and its own link to screen readers on Windows, and its own page in browsers, in place of `winit` and AccessKit. Linux and macOS keep both. A counter for Windows went from 1.04 to 0.73 MB, a client with ten tables from 6.24 to 4.98 MB, and a web application is about 200 KB smaller.
+- sagui has its own windows and its own link to screen readers on Windows, and its own page in browsers, in place of `winit` and AccessKit. Linux and macOS keep both. A counter for Windows went from 1.04 to 0.69 MB, a client with ten tables from 6.24 to 4.04 MB, and a web application is about 250 KB smaller.
+- Two lines in `main.rs`, with `sagui::Allocator`, make a program another tenth smaller, on Windows and in browsers, and no slower. It goes over the allocator of the system or another, such as mimalloc. See [binary size](crates/sagui/docs/binary-size.md#the-allocator).
 - One more table or list of a new item type costs about 9 KB and 6 KB where it took 49 and 32, one with keys of another type hardly more, and the modifiers of a view are no longer copied into every page.
-- Filtering and updating a table by a signal is about a fifth faster, measured with 200,000 rows.
+- Sorting a table of 200,000 rows by a number takes half the time. A change of one of them takes a millisecond more.
 - A small Windows program needs less memory and about half the processor time to start.
 
 **Screen readers**
@@ -34,6 +35,8 @@ What people write before reading the guides now does what they meant, and progra
 - The line and the dots under the pointer in a `line_chart` glide from one time to the next, the values follow the pointer, and all of them fade in and out. They jumped before.
 - `navigation_view(..).header_beside_button()` puts the header in the row of the pane button.
 - `LinearGradient` and `RadialGradient` turn into a `Brush`, so `cx.fill_rect(bounds, gradient)` works.
+- `ReactiveProp::Dynamic` holds an `RcFn` and not an `Rc`: make one with `ReactiveProp::dynamic(|| ..)`.
+- In a release build, a value that panics while a closure that sagui holds is dropped ends the program after its message. Debug builds unwind as before.
 - `PaintCx::faded` paints something at a part of its strength, for a widget of your own in which something comes or goes.
 - `router.set_current(route)` changes the address of the page on show, which stays: for a tab, a filter or a selected row.
 - `sagui::utc_offset(at)` says how far the user's clock is from UTC at a moment, on every platform. Calendars on Android mark the day of the user, not that of UTC.
