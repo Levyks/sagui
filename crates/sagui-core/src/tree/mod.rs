@@ -1698,6 +1698,7 @@ impl UiTree {
     /// Shows `theme`. A signal bound with `bind_theme` puts its own back on the
     /// next update, and a fixed theme or pair on its next change, such as the
     /// system switching between light and dark.
+    #[inline(never)]
     pub fn set_theme(&mut self, theme: Theme) {
         if self.theme != theme {
             self.theme = theme;
