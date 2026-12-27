@@ -223,6 +223,31 @@ struct Signals {
     view: Memo<u64>,
 }
 
+/// Filters local rows without duplicating the narrowing/cache logic per item type.
+#[inline(never)]
+fn filter_local(
+    view: &View,
+    has_filter: bool,
+    has_search: bool,
+    can_narrow: bool,
+    matched: &mut Option<(String, Vec<u32>)>,
+    keep: &dyn Fn(u32) -> bool,
+) -> Vec<u32> {
+    // A filter reads what it likes, so it always sees every item.
+    let narrows = can_narrow && !has_filter && has_search;
+    let rows = if !has_filter && !has_search {
+        view.sorted.rows.clone()
+    } else {
+        let from = match matched {
+            Some((text, rows)) if narrows && view.text.starts_with(text.as_str()) => rows,
+            _ => &view.sorted.rows,
+        };
+        from.iter().copied().filter(|&slot| keep(slot)).collect()
+    };
+    *matched = narrows.then(|| (view.text.clone(), rows.clone()));
+    rows
+}
+
 /// Makes the memos of an engine. Call inside the view that owns them.
 fn connect(model: Rc<RefCell<dyn Model>>) -> Signals {
     let sort_input = signal(0);
@@ -867,43 +892,42 @@ impl<T: 'static, K: Clone + Eq + Hash> Items<K> for Typed<T, K> {
 
     fn shown(&mut self, view: &View, keys: &Keys<K>) -> (Vec<u32>, Headings) {
         match &*self.backend {
-            Backend::Local(local) => local.with(|items| {
+            Backend::Local(local) => {
+                let mut out = (Vec::new(), Vec::new());
+                let filter = self.filter.as_ref();
                 let search = self.matcher.as_ref().filter(|_| !view.text.is_empty());
-                // A filter reads what it likes, so it always sees every item.
-                let narrows = self.narrows && self.filter.is_none() && search.is_some();
-                let rows = if self.filter.is_none() && search.is_none() {
-                    view.sorted.rows.clone()
-                } else {
-                    let keep = |&slot: &u32| {
+                let narrows = self.narrows;
+                let kept = &mut self.kept;
+                let matched = &mut self.matched;
+                let group = self.group.as_ref();
+                local.with_mut(&mut |items| {
+                    let keep = |slot: u32| {
                         let item = &items[slot as usize];
-                        self.filter.as_ref().is_none_or(|keep| keep(item))
+                        filter.is_none_or(|keep| keep(item))
                             && search.is_none_or(|matches| matches(item, &view.text))
                     };
-                    match &mut self.kept {
-                        Some(kept) => {
+                    let rows = match kept {
+                        Some(kept) if filter.is_some() || search.is_some() => {
                             let text = search.map_or("", |_| &view.text);
-                            let all = &view.sorted.rows;
-                            let keys = &keys.slots;
-                            kept.select(all, keys, text, self.narrows, &|slot| keep(&slot))
+                            *matched = None;
+                            kept.select(&view.sorted.rows, &keys.slots, text, narrows, &keep)
                         }
-                        None => {
-                            let from = match &self.matched {
-                                Some((text, rows)) if narrows && view.text.starts_with(text) => {
-                                    rows
-                                }
-                                _ => &view.sorted.rows,
-                            };
-                            from.iter().copied().filter(keep).collect()
-                        }
-                    }
-                };
-                let remember = narrows && self.kept.is_none();
-                self.matched = remember.then(|| (view.text.clone(), rows.clone()));
-                match &self.group {
-                    Some(group) => (group.local)(rows, &|slot| (group.label)(&items[slot])),
-                    None => (rows, Vec::new()),
-                }
-            }),
+                        _ => filter_local(
+                            view,
+                            filter.is_some(),
+                            search.is_some(),
+                            narrows && kept.is_none(),
+                            matched,
+                            &keep,
+                        ),
+                    };
+                    out = match group {
+                        Some(group) => (group.local)(rows, &|slot| (group.label)(&items[slot])),
+                        None => (rows, Vec::new()),
+                    };
+                });
+                out
+            }
             Backend::Remote(_) => {
                 let groups = self.group.as_ref().map_or_else(Vec::new, |group| {
                     let items = &self.rows;

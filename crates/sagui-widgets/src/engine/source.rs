@@ -56,8 +56,18 @@ impl<T> Local<T> {
     pub fn with<R>(&self, f: impl FnOnce(&[T]) -> R) -> R {
         let (mut f, mut result) = (Some(f), None);
         (self.read)(&mut |items| result = f.take().map(|f| f(items)));
-        result.expect("a source reads its items once")
+        result.unwrap_or_else(|| missing_read())
     }
+
+    pub fn with_mut(&self, f: &mut dyn FnMut(&[T])) {
+        (self.read)(f);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn missing_read() -> ! {
+    panic!("a source reads its items once")
 }
 
 macro_rules! local_source {
