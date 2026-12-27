@@ -644,6 +644,7 @@ mod win32 {
         /// emoji unseen, then a bitmap of each emoji. Colour fonts cannot be on
         /// for the whole string, as that colours text symbols too.
         #[allow(clippy::too_many_arguments)]
+        #[inline(never)]
         fn draw_with_emoji(
             &mut self,
             rt: &ID2D1RenderTarget,
@@ -739,7 +740,8 @@ mod win32 {
                         return None;
                     }
                     unsafe { solid.SetColor(&to_d2d_color(*color)) };
-                    return solid.cast().ok();
+                    let solid: &ID2D1Brush = solid;
+                    return Some(solid.clone());
                 }
                 Brush::LinearGradient(g) => &g.stops,
                 Brush::RadialGradient(g) => &g.stops,
@@ -1212,64 +1214,7 @@ mod win32 {
                         let width = style.width as f32;
                         unsafe { rt.DrawGeometry(&shape, &brush, width, pen.as_ref()) };
                     }
-                    RenderCommand::DrawImage { rect, image } => {
-                        if image.width == 0 || image.height == 0 {
-                            continue;
-                        }
-                        let Some(stride) = image.width.checked_mul(4) else {
-                            continue;
-                        };
-                        let Some(pixels) = image.pixels() else {
-                            continue;
-                        };
-                        let expected = pixels.len();
-                        let mut premul = vec![0u8; expected];
-                        for (dst, src) in premul
-                            .as_chunks_mut::<4>()
-                            .0
-                            .iter_mut()
-                            .zip(pixels.as_chunks::<4>().0)
-                        {
-                            let a = src[3] as u32;
-                            dst[0] = ((src[0] as u32 * a) / 255) as u8;
-                            dst[1] = ((src[1] as u32 * a) / 255) as u8;
-                            dst[2] = ((src[2] as u32 * a) / 255) as u8;
-                            dst[3] = src[3];
-                        }
-                        let props = D2D1_BITMAP_PROPERTIES {
-                            pixelFormat: D2D1_PIXEL_FORMAT {
-                                format: DXGI_FORMAT_R8G8B8A8_UNORM,
-                                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                            },
-                            dpiX: 96.0,
-                            dpiY: 96.0,
-                        };
-                        let bmp = unsafe {
-                            rt.CreateBitmap(
-                                D2D_SIZE_U {
-                                    width: image.width,
-                                    height: image.height,
-                                },
-                                Some(premul.as_ptr().cast()),
-                                stride,
-                                &props,
-                            )
-                        };
-                        if let Ok(bmp) = bmp {
-                            let dst = to_d2d_rect(*rect);
-                            unsafe {
-                                rt.DrawBitmap(
-                                    &bmp,
-                                    Some(&dst),
-                                    1.0,
-                                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-                                    None,
-                                );
-                            }
-                        } else {
-                            self.failure = Some(FrameError::Retry("Direct2D image creation"));
-                        }
-                    }
+                    RenderCommand::DrawImage { rect, image } => self.draw_image(&rt, *rect, image),
                     RenderCommand::DrawText {
                         text,
                         origin,
@@ -1277,88 +1222,140 @@ mod win32 {
                         font,
                         color,
                     } => {
-                        if text.is_empty() || color.a == 0 {
-                            continue;
-                        }
-                        let family = family_of(&font.family, &self.default_family).into_owned();
-                        let style = (font.weight, font.italic);
-                        let format = self.formats.get(
-                            &self.dwrite,
-                            &family,
-                            *font_size,
-                            style,
-                            &self.language_tag,
-                        );
-                        let Some(fmt) = format else {
-                            self.failure = Some(FrameError::Failed("DirectWrite text format"));
-                            continue;
-                        };
-                        let wide = sagui_core::utf16(text);
-                        let layout_rect = D2D_RECT_F {
-                            left: origin.x as f32,
-                            top: origin.y as f32,
-                            right: origin.x as f32 + 4096.0,
-                            bottom: origin.y as f32 + (*font_size as f32 * 2.0),
-                        };
-                        // A leaning letter reaches past the left edge of the
-                        // layout box.
-                        let options = if font.italic {
-                            D2D1_DRAW_TEXT_OPTIONS_NONE
-                        } else {
-                            D2D1_DRAW_TEXT_OPTIONS_CLIP
-                        };
-                        unsafe { brush.SetColor(&to_d2d_color(*color)) };
-                        let Some(emoji) = emoji_ranges(text) else {
-                            if needs_layout(&self.dwrite, &fmt, &family, font, text) {
-                                let size = *font_size as f32;
-                                let layout = unsafe {
-                                    self.dwrite
-                                        .CreateTextLayout(&wide, &fmt, 4096.0, size * 2.0)
-                                };
-                                let Ok(layout) = layout else {
-                                    self.failure =
-                                        Some(FrameError::Failed("DirectWrite text layout"));
-                                    continue;
-                                };
-                                style_layout(&self.dwrite, &layout, font, size, wide.len());
-                                let at = D2D_POINT_2F {
-                                    x: layout_rect.left,
-                                    y: layout_rect.top,
-                                };
-                                unsafe { rt.DrawTextLayout(at, &layout, &brush, options) };
-                                continue;
-                            }
-                            unsafe {
-                                rt.DrawText(
-                                    &wide,
-                                    &fmt,
-                                    &layout_rect,
-                                    &brush,
-                                    options,
-                                    DWRITE_MEASURING_MODE_NATURAL,
-                                );
-                            }
-                            continue;
-                        };
-                        let origin = D2D_POINT_2F {
-                            x: layout_rect.left,
-                            y: layout_rect.top,
-                        };
-                        let drawn = self.draw_with_emoji(
-                            &rt,
-                            &brush,
-                            (text, &emoji, &fmt),
-                            (&family, *font_size as f32, font),
-                            origin,
-                            *color,
-                            options,
-                        );
-                        if drawn.is_err() {
-                            self.failure = Some(FrameError::Failed("DirectWrite text layout"));
+                        let text = (&**text, *font_size, font);
+                        if let Err(failure) = self.draw_text(&rt, &brush, text, *origin, *color) {
+                            self.failure = Some(failure);
                         }
                     }
                     _ => debug_assert!(false, "a new RenderCommand is not handled here"),
                 }
+            }
+        }
+
+        #[inline(never)]
+        fn draw_text(
+            &mut self,
+            rt: &ID2D1RenderTarget,
+            brush: &ID2D1SolidColorBrush,
+            (text, font_size, font): (&str, f64, &FontSpec),
+            origin: Point,
+            color: Color,
+        ) -> Result<(), FrameError> {
+            if text.is_empty() || color.a == 0 {
+                return Ok(());
+            }
+            const NO_LAYOUT: FrameError = FrameError::Failed("DirectWrite text layout");
+            let family = family_of(&font.family, &self.default_family).into_owned();
+            let style = (font.weight, font.italic);
+            let language = &self.language_tag;
+            let format = self
+                .formats
+                .get(&self.dwrite, &family, font_size, style, language)
+                .ok_or(FrameError::Failed("DirectWrite text format"))?;
+            let size = font_size as f32;
+            let at = D2D_POINT_2F {
+                x: origin.x as f32,
+                y: origin.y as f32,
+            };
+            // A leaning letter reaches past the left edge of the
+            // layout box.
+            let options = if font.italic {
+                D2D1_DRAW_TEXT_OPTIONS_NONE
+            } else {
+                D2D1_DRAW_TEXT_OPTIONS_CLIP
+            };
+            unsafe { brush.SetColor(&to_d2d_color(color)) };
+            if let Some(emoji) = emoji_ranges(text) {
+                let (text, font) = ((text, &*emoji, &format), (&*family, size, font));
+                return self
+                    .draw_with_emoji(rt, brush, text, font, at, color, options)
+                    .map_err(|_| NO_LAYOUT);
+            }
+            let wide = sagui_core::utf16(text);
+            unsafe {
+                if needs_layout(&self.dwrite, &format, &family, font, text) {
+                    let layout = self
+                        .dwrite
+                        .CreateTextLayout(&wide, &format, 4096.0, size * 2.0)
+                        .map_err(|_| NO_LAYOUT)?;
+                    style_layout(&self.dwrite, &layout, font, size, wide.len());
+                    rt.DrawTextLayout(at, &layout, brush, options);
+                } else {
+                    let place = D2D_RECT_F {
+                        left: at.x,
+                        top: at.y,
+                        right: at.x + 4096.0,
+                        bottom: at.y + size * 2.0,
+                    };
+                    let mode = DWRITE_MEASURING_MODE_NATURAL;
+                    rt.DrawText(&wide, &format, &place, brush, options, mode);
+                }
+            }
+            Ok(())
+        }
+
+        #[inline(never)]
+        fn draw_image(
+            &mut self,
+            rt: &ID2D1RenderTarget,
+            rect: Rect,
+            image: &sagui_core::render::ImageData,
+        ) {
+            if image.width == 0 || image.height == 0 {
+                return;
+            }
+            let Some(stride) = image.width.checked_mul(4) else {
+                return;
+            };
+            let Some(pixels) = image.pixels() else {
+                return;
+            };
+            let expected = pixels.len();
+            let mut premul = vec![0u8; expected];
+            for (dst, src) in premul
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(pixels.as_chunks::<4>().0)
+            {
+                let a = src[3] as u32;
+                dst[0] = ((src[0] as u32 * a) / 255) as u8;
+                dst[1] = ((src[1] as u32 * a) / 255) as u8;
+                dst[2] = ((src[2] as u32 * a) / 255) as u8;
+                dst[3] = src[3];
+            }
+            let props = D2D1_BITMAP_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+            };
+            let bmp = unsafe {
+                rt.CreateBitmap(
+                    D2D_SIZE_U {
+                        width: image.width,
+                        height: image.height,
+                    },
+                    Some(premul.as_ptr().cast()),
+                    stride,
+                    &props,
+                )
+            };
+            if let Ok(bmp) = bmp {
+                let dst = to_d2d_rect(rect);
+                unsafe {
+                    rt.DrawBitmap(
+                        &bmp,
+                        Some(&dst),
+                        1.0,
+                        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                        None,
+                    );
+                }
+            } else {
+                self.failure = Some(FrameError::Retry("Direct2D image creation"));
             }
         }
     }
