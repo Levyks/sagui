@@ -1,9 +1,9 @@
 //! Where the pointer is, asked of the X server itself.
 
+use crate::sys::dpi::PhysicalPosition;
+use crate::sys::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use crate::sys::window::Window;
 use std::cell::OnceCell;
-use winit::dpi::PhysicalPosition;
-use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use winit::window::Window;
 use x11rb::protocol::xproto::ConnectionExt;
 use x11rb::rust_connection::RustConnection;
 

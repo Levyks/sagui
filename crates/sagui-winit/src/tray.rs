@@ -1,6 +1,7 @@
 //! Desktop system tray integration via `tray-icon` and `muda`, supporting both
 //! `TrayMenuMode::Native` (OS-native menu) and `TrayMenuMode::Rendered` (`sagui`'s own themed popup).
 
+use crate::sys::event_loop::EventLoopProxy;
 use muda::{Menu, MenuEvent, MenuId, MenuItem as MudaItem, PredefinedMenuItem, Submenu};
 use sagui_core::platform::{
     TrayClickDisambiguator, TrayIconConfig, TrayMenuBuilder, TrayMenuItem, TrayMenuMode,
@@ -8,14 +9,13 @@ use sagui_core::platform::{
 use std::collections::HashMap;
 use std::rc::Rc;
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-use winit::event_loop::EventLoopProxy;
 
 /// User event pushed into the `winit` event loop when a tray icon, native menu, AccessKit, dispatcher, or Ctrl+C event arrives.
 pub enum TrayUserEvent {
     Tray(TrayIconEvent),
     Menu(MenuEvent),
     #[cfg(feature = "a11y")]
-    AccessKit(accesskit_winit::Event),
+    AccessKit(crate::access::Event),
     Dispatch(Box<dyn FnOnce() + Send>),
     ReactiveWake,
     Shutdown,
@@ -36,8 +36,8 @@ impl std::fmt::Debug for TrayUserEvent {
 }
 
 #[cfg(feature = "a11y")]
-impl From<accesskit_winit::Event> for TrayUserEvent {
-    fn from(event: accesskit_winit::Event) -> Self {
+impl From<crate::access::Event> for TrayUserEvent {
+    fn from(event: crate::access::Event) -> Self {
         Self::AccessKit(event)
     }
 }

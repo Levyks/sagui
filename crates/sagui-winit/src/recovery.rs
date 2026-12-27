@@ -7,13 +7,13 @@
 //! few seconds.
 
 use crate::backend::{RenderBackend, WindowRenderer};
+use crate::sys::window::Window;
 use crate::{FrameSchedule, WinitAppHandler};
 use sagui_core::render::FrameError;
 use sagui_core::tree::UiTree;
 use std::sync::Arc;
 use std::time::Duration;
 use web_time::Instant;
-use winit::window::Window;
 
 /// A backend which was made anew and gives up again within this is given up on.
 const GIVES_UP_AGAIN: Duration = Duration::from_secs(30);

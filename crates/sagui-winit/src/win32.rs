@@ -1,8 +1,8 @@
 //! Windows-specific helpers (Win11 DWM rounded corners + clean Ctrl+C handler).
 
 use crate::TrayUserEvent;
-use winit::event_loop::EventLoopProxy;
-use winit::window::Window;
+use crate::sys::event_loop::EventLoopProxy;
+use crate::sys::window::Window;
 
 static CTRL_C_PROXY: std::sync::OnceLock<std::sync::Mutex<Option<EventLoopProxy<TrayUserEvent>>>> =
     std::sync::OnceLock::new();
@@ -59,7 +59,7 @@ pub(crate) fn apply_win11_rounded_corners(window: &Window) {
 }
 
 pub(crate) fn apply_win11_corner_preference(window: &Window, pref: u32) {
-    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use crate::sys::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     if let Ok(handle) = window.window_handle()
         && let RawWindowHandle::Win32(win32) = handle.as_raw()
     {
@@ -75,8 +75,8 @@ pub(crate) fn apply_win11_corner_preference(window: &Window, pref: u32) {
 }
 
 pub(crate) fn apply_win11_backdrop(window: &Window, backdrop: sagui_core::style::WindowBackdrop) {
+    use crate::sys::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use sagui_core::style::WindowBackdrop;
-    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     // handles every WindowBackdrop
     let backdrop_type: u32 = match backdrop {
@@ -116,8 +116,8 @@ unsafe extern "system" {
 
 /// The pointer relative to the window's content, in physical pixels. winit reports no
 /// pointer movement while another application drags over the window.
-pub(crate) fn cursor_position(window: &Window) -> Option<winit::dpi::PhysicalPosition<f64>> {
-    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+pub(crate) fn cursor_position(window: &Window) -> Option<crate::sys::dpi::PhysicalPosition<f64>> {
+    use crate::sys::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let handle = window.window_handle().ok()?;
     let RawWindowHandle::Win32(win32) = handle.as_raw() else {
         return None;
@@ -127,5 +127,5 @@ pub(crate) fn cursor_position(window: &Window) -> Option<winit::dpi::PhysicalPos
     let ok = unsafe {
         GetCursorPos(&mut point) != 0 && ScreenToClient(win32.hwnd.get() as _, &mut point) != 0
     };
-    ok.then(|| winit::dpi::PhysicalPosition::new(point.x.into(), point.y.into()))
+    ok.then(|| crate::sys::dpi::PhysicalPosition::new(point.x.into(), point.y.into()))
 }

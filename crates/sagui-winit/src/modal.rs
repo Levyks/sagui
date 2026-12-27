@@ -5,6 +5,7 @@
 //! a loop a timer of Windows wakes the event loop to do it.
 
 use crate::TrayUserEvent;
+use crate::sys::event_loop::EventLoopProxy;
 use std::cell::Cell;
 use web_time::Duration;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -13,7 +14,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CWPSTRUCT, CallNextHookEx, KillTimer, SetTimer, SetWindowsHookExW, WH_CALLWNDPROC,
     WM_ENTERMENULOOP, WM_ENTERSIZEMOVE, WM_EXITMENULOOP, WM_EXITSIZEMOVE,
 };
-use winit::event_loop::EventLoopProxy;
 
 /// The least time between two firings of the timer. Windows rounds it up to its
 /// own tick, which is about 60 a second.

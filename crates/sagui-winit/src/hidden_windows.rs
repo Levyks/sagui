@@ -1,6 +1,7 @@
 //! Real Win32 surfaces, routed through the production handler. Nothing is
 //! shown and all synthetic input is dispatched directly to this handler.
 use super::*;
+use crate::sys::event::{DeviceId, Ime, MouseButton as NativeMouseButton};
 use sagui_core::{
     command::{KeyChord, KeySequence, StandardCommands},
     event::{ImeEvent, Propagation},
@@ -10,10 +11,6 @@ use sagui_core::{
     render::PaintCx,
     style::{IntoThemeSource, Theme, ThemeMode},
     tree::{CursorType, Cx, NodeFlags, TreeLayoutCx, View, Widget},
-};
-use winit::{
-    event::{DeviceId, Ime, MouseButton as NativeMouseButton},
-    platform::{run_on_demand::EventLoopExtRunOnDemand, windows::EventLoopBuilderExtWindows},
 };
 
 #[derive(Clone, Copy)]
@@ -144,8 +141,8 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
         // `set_theme` holds until the system changes the theme, which a light
         // system does not.
         let expected = match os {
-            winit::window::Theme::Light => marked(),
-            winit::window::Theme::Dark => builtin(os),
+            crate::sys::window::Theme::Light => marked(),
+            crate::sys::window::Theme::Dark => builtin(os),
         };
         assert_eq!(app.tree.theme(), expected, "startup theme");
         assert_eq!(main.is_visible(), Some(false));
@@ -310,14 +307,14 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
         app.window_event(
             el,
             main,
-            WindowEvent::ThemeChanged(winit::window::Theme::Light),
+            WindowEvent::ThemeChanged(crate::sys::window::Theme::Light),
         );
         app.tree.set_theme(Theme::sagui().dark());
         app.request_reactive_redraws();
         app.window_event(el, child, WindowEvent::RedrawRequested);
         assert_eq!(app.secondary_windows[0].tree.theme(), Theme::sagui().dark());
         // An OS change reaches every window, whichever one reports it.
-        use winit::window::Theme::{Dark, Light};
+        use crate::sys::window::Theme::{Dark, Light};
         for os in [Dark, Light, Dark] {
             app.window_event(el, child, WindowEvent::ThemeChanged(os));
             assert_eq!(app.tree.theme(), builtin(os));
@@ -593,10 +590,10 @@ impl ApplicationHandler<TrayUserEvent> for ServicesCase {
     }
 }
 
-fn builtin(os: winit::window::Theme) -> Theme {
+fn builtin(os: crate::sys::window::Theme) -> Theme {
     match os {
-        winit::window::Theme::Dark => Theme::sagui().dark(),
-        winit::window::Theme::Light => Theme::sagui(),
+        crate::sys::window::Theme::Dark => Theme::sagui().dark(),
+        crate::sys::window::Theme::Light => Theme::sagui(),
     }
 }
 
@@ -645,14 +642,17 @@ impl ApplicationHandler<TrayUserEvent> for BoundThemeCase {
         let child = app.secondary_windows[0].window.id();
         let popup = app.tray_popups[0].window.id();
         check(app, self.theme.get_untracked());
-        for os in [winit::window::Theme::Light, winit::window::Theme::Dark] {
+        for os in [
+            crate::sys::window::Theme::Light,
+            crate::sys::window::Theme::Dark,
+        ] {
             for id in [main, child, popup] {
                 app.window_event(el, id, WindowEvent::ThemeChanged(os));
                 check(app, self.theme.get_untracked());
             }
         }
         // The title bar follows the theme's `dark` flag, not the OS.
-        use winit::window::Theme as Native;
+        use crate::sys::window::Theme as Native;
         let window = app.window.as_ref().unwrap();
         assert_eq!(window.theme(), Some(Native::Light));
         assert_eq!(app.title_theme, Some(Native::Light));
@@ -681,9 +681,12 @@ impl ApplicationHandler<TrayUserEvent> for ForcedModeCase {
         }
         app.resumed(el);
         let window = app.window.as_ref().unwrap();
-        assert_eq!(window.theme(), Some(winit::window::Theme::Dark));
+        assert_eq!(window.theme(), Some(crate::sys::window::Theme::Dark));
         let id = window.id();
-        for os in [winit::window::Theme::Light, winit::window::Theme::Dark] {
+        for os in [
+            crate::sys::window::Theme::Light,
+            crate::sys::window::Theme::Dark,
+        ] {
             app.window_event(el, id, WindowEvent::ThemeChanged(os));
             assert_eq!(app.tree.theme(), Theme::sagui().dark());
         }

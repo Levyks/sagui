@@ -1,11 +1,11 @@
 //! Multi-backend window renderer abstraction (`Software`, `Gdi`, `Direct2D`, `Wgpu`).
 
+use crate::sys::window::Window;
 use sagui_core::color::Color;
 use sagui_core::render::{Damage, RenderList, TextMeasurer};
 use std::sync::Arc;
 #[cfg(has_sw)]
 use web_time::Instant;
-use winit::window::Window;
 
 #[cfg(has_renderer)]
 use sagui_core::render::FrameRenderer;
@@ -236,7 +236,7 @@ impl WindowRenderer {
         match backend {
             #[cfg(has_canvas)]
             RenderBackend::Canvas => {
-                use winit::platform::web::WindowExtWebSys;
+                use crate::sys::platform::web::WindowExtWebSys;
                 let canvas = window.canvas()?;
                 let renderer = crate::renderers::canvas::CanvasRenderer::new(canvas, move || {
                     window.request_redraw()
@@ -267,7 +267,7 @@ impl WindowRenderer {
             }
             #[cfg(has_gdi)]
             RenderBackend::Gdi => {
-                use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                use crate::sys::raw_window_handle::{HasWindowHandle, RawWindowHandle};
                 let hwnd = match window.window_handle().ok()?.as_raw() {
                     RawWindowHandle::Win32(h) => h.hwnd.get(),
                     _ => return None,
@@ -279,7 +279,7 @@ impl WindowRenderer {
             }
             #[cfg(has_d2d)]
             RenderBackend::Direct2D => {
-                use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                use crate::sys::raw_window_handle::{HasWindowHandle, RawWindowHandle};
                 let hwnd = match window.window_handle().ok()?.as_raw() {
                     RawWindowHandle::Win32(h) => h.hwnd.get(),
                     _ => return None,

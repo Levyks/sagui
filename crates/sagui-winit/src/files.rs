@@ -2,10 +2,10 @@
 //! without a position, so the tree gathers them and they are delivered once per turn
 //! of the event loop, with the pointer position of that moment.
 
+use crate::sys::window::Window;
 use sagui_core::geometry::Point;
 use sagui_core::tree::UiTree;
 use std::time::Duration;
-use winit::window::Window;
 
 /// How often the pointer is asked for while files hover, where that is possible.
 const POLL: Duration = Duration::from_millis(30);
@@ -23,7 +23,7 @@ pub(crate) fn flush(tree: &mut UiTree, window: &Window, last: Point) -> Option<D
     #[cfg(x11)]
     let asked = crate::x11::cursor_position(window);
     #[cfg(not(any(windows, x11)))]
-    let asked: Option<winit::dpi::PhysicalPosition<f64>> = None;
+    let asked: Option<crate::sys::dpi::PhysicalPosition<f64>> = None;
     let polls = asked.is_some();
     let pos = asked.map_or(last, |p| {
         crate::input::logical_point(p, window.scale_factor())

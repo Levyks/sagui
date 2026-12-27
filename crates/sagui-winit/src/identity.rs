@@ -1,6 +1,6 @@
 //! `App::app_id`, told to the system.
 
-use winit::window::WindowAttributes;
+use crate::sys::window::WindowAttributes;
 
 /// Before the first window: Windows groups the taskbar by it, and shows notifications
 /// under it.
@@ -63,7 +63,7 @@ pub(crate) fn name_process(_: &str) {}
 /// desktop finds the `.desktop` file, and with it the icon.
 #[cfg(x11)]
 pub(crate) fn name_window(attrs: WindowAttributes, id: Option<&str>) -> WindowAttributes {
-    use winit::platform::{wayland, x11};
+    use crate::sys::platform::{wayland, x11};
     let Some(id) = id else {
         return attrs;
     };

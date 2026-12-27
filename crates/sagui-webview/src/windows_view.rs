@@ -112,7 +112,7 @@ struct Built {
 }
 
 struct Live {
-    window: Arc<winit::window::Window>,
+    window: Arc<sagui_winit::sys::window::Window>,
     events: NativeEvents,
     handlers: Rc<Handlers>,
     background: Color,
@@ -148,7 +148,7 @@ fn default_data_folder() -> Option<std::path::PathBuf> {
 pub(crate) fn start(start: Start<'_>) -> Result<Box<dyn Backend>, WebViewError> {
     let window = start
         .host
-        .downcast_ref::<Arc<winit::window::Window>>()
+        .downcast_ref::<Arc<sagui_winit::sys::window::Window>>()
         .ok_or(WebViewError::Unsupported)?
         .clone();
     super::runtime_version()?;

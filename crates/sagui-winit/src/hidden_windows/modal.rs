@@ -5,10 +5,10 @@
 
 use super::*;
 use crate::modal::{active, timer_runs};
+use crate::sys::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     SendMessageW, WM_ENTERMENULOOP, WM_ENTERSIZEMOVE, WM_EXITMENULOOP, WM_EXITSIZEMOVE,
 };
-use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 const FRAMES: u64 = 3;
 

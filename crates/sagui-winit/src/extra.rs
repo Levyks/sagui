@@ -2,13 +2,13 @@
 //! about, so that an application which asks for none links none of it and pays one
 //! test at each.
 
+use crate::sys::event_loop::ActiveEventLoop;
+use crate::sys::window::{Window, WindowAttributes, WindowId};
 use sagui_core::app::App;
 use sagui_core::geometry::Size;
 use sagui_core::platform::{Identity, UiDispatcher};
 use std::sync::{Arc, OnceLock};
 use web_time::Instant;
-use winit::event_loop::ActiveEventLoop;
-use winit::window::{Window, WindowAttributes, WindowId};
 
 pub(crate) enum Moment<'a> {
     /// Before there is any window.

@@ -10,6 +10,10 @@ use crate::input::{
     update_ime_area, wheel_lines,
 };
 use crate::recovery::Slot;
+use crate::sys::dpi::LogicalSize;
+use crate::sys::event::{ElementState, WindowEvent};
+use crate::sys::event_loop::ActiveEventLoop;
+use crate::sys::window::{Icon, Window};
 use crate::{FrameSchedule, WinitAppHandler, drain_window_commands};
 use sagui_core::event::{ClickTracker, Event};
 use sagui_core::geometry::{Point, Rect, Size};
@@ -18,10 +22,6 @@ use sagui_core::touch::TouchGesture;
 use sagui_core::tree::{NewWindowRequest, UiTree};
 use std::sync::Arc;
 use web_time::Instant;
-use winit::dpi::LogicalSize;
-use winit::event::{ElementState, WindowEvent};
-use winit::event_loop::ActiveEventLoop;
-use winit::window::{Icon, Window};
 
 /// Once, however often it is asked.
 #[cfg(target_arch = "wasm32")]
@@ -38,18 +38,18 @@ pub(crate) struct SecondaryWindow {
     pub(crate) renderer: WindowRenderer,
     pub(crate) tree: UiTree,
     /// What the title bar was last told, when not following the OS.
-    pub(crate) title_theme: Option<winit::window::Theme>,
+    pub(crate) title_theme: Option<crate::sys::window::Theme>,
     pub(crate) render_list: RenderList,
     pub(crate) cursor_pos: Point,
     /// What the pointer was last told to look like.
-    pub(crate) cursor_shown: winit::window::CursorIcon,
+    pub(crate) cursor_shown: crate::sys::window::CursorIcon,
     pub(crate) clicks: ClickTracker,
     pub(crate) ime_area: Option<Rect>,
     pub(crate) touch: TouchGesture,
     pub(crate) schedule: FrameSchedule,
     pub(crate) title: String,
     #[cfg(feature = "a11y")]
-    pub(crate) a11y_adapter: accesskit_winit::Adapter,
+    pub(crate) a11y_adapter: crate::access::Adapter,
 }
 
 impl WinitAppHandler {
@@ -109,11 +109,8 @@ impl WinitAppHandler {
         tree.set_theme(self.tree.theme());
         let window = Arc::new(window);
         #[cfg(feature = "a11y")]
-        let a11y_adapter = accesskit_winit::Adapter::with_event_loop_proxy(
-            event_loop,
-            &window,
-            self.proxy.clone(),
-        );
+        let a11y_adapter =
+            crate::access::Adapter::with_event_loop_proxy(event_loop, &window, self.proxy.clone());
         window.set_ime_allowed(true);
         let phys = window.inner_size();
         let Some(renderer) =

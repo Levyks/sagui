@@ -1,17 +1,17 @@
 //! Input translation (winit keys, mouse buttons, borderless resize edges, OS clipboard).
 
+use crate::sys::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
+use crate::sys::event::{
+    Ime, MouseButton as WinitMouseButton, MouseScrollDelta, TouchPhase as WinitTouchPhase,
+};
+use crate::sys::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
+use crate::sys::window::{CursorIcon, ResizeDirection, Window};
 use sagui_core::event::{ImeEvent, Key, Modifiers, MouseButton};
 use sagui_core::geometry::{Point, Rect};
 #[cfg(not(target_arch = "wasm32"))]
 use sagui_core::platform::Clipboard;
 use sagui_core::touch::TouchPhase;
 use sagui_core::tree::UiTree;
-use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
-use winit::event::{
-    Ime, MouseButton as WinitMouseButton, MouseScrollDelta, TouchPhase as WinitTouchPhase,
-};
-use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
-use winit::window::{CursorIcon, ResizeDirection, Window};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct OsClipboard(pub(crate) arboard::Clipboard);
@@ -45,7 +45,7 @@ pub fn set_files_on(
 
 pub(crate) fn resize_direction_at(
     logical_pos: Point,
-    phys_size: winit::dpi::PhysicalSize<u32>,
+    phys_size: crate::sys::dpi::PhysicalSize<u32>,
     scale: f64,
 ) -> Option<ResizeDirection> {
     let w = phys_size.width as f64 / scale;

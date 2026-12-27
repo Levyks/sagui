@@ -1,6 +1,10 @@
 //! Lets the inspector look at the windows of this application and use them. Only in
 //! builds with debug assertions.
 
+use crate::sys::dpi::LogicalSize;
+use crate::sys::event::{ElementState, MouseButton, WindowEvent};
+use crate::sys::event_loop::{ActiveEventLoop, EventLoopProxy};
+use crate::sys::window::{Window, WindowId};
 use crate::{RenderBackend, TrayUserEvent, WinitAppHandler, map_key};
 use sagui_core::color::Color;
 use sagui_core::event::Key;
@@ -17,10 +21,6 @@ use sagui_inspect::problems::Pixels;
 use sagui_inspect::protocol::WindowInfo;
 use sagui_inspect::server::{Connector, Window as Lent};
 use std::sync::Arc;
-use winit::dpi::LogicalSize;
-use winit::event::{ElementState, MouseButton, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
-use winit::window::{Window, WindowId};
 
 pub(crate) struct Inspector {
     connector: Connector,
@@ -195,7 +195,7 @@ impl Painter {
 fn restore(window: &Window) {
     #[cfg(windows)]
     {
-        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use crate::sys::raw_window_handle::{HasWindowHandle, RawWindowHandle};
         if let Ok(handle) = window.window_handle()
             && let RawWindowHandle::Win32(handle) = handle.as_raw()
         {
@@ -343,7 +343,7 @@ impl WinitAppHandler {
     /// Opens the inspector with Ctrl+Shift+I, unless the application used the keys itself.
     /// In a browser they are those of its own developer tools.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn inspector_opens(&self, event: &winit::event::KeyEvent, used: bool) {
+    pub(crate) fn inspector_opens(&self, event: &crate::sys::event::KeyEvent, used: bool) {
         use sagui_core::event::Modifiers;
         if !used
             && self.inspector.is_some()
@@ -410,7 +410,7 @@ impl WinitAppHandler {
             WindowEvent::Touch(touch) => {
                 let at = Point::new(touch.location.x / scale, touch.location.y / scale);
                 let mut changed = inspector.connector.point_at(key, tree, at);
-                if touch.phase == winit::event::TouchPhase::Ended {
+                if touch.phase == crate::sys::event::TouchPhase::Ended {
                     inspector.connector.take();
                     changed = true;
                 }

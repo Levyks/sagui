@@ -1,0 +1,254 @@
+//! Messages of Windows to windows that are never shown.
+
+use super::application::ApplicationHandler;
+use super::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use super::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use super::keyboard::{Key, NamedKey};
+use super::window::{Window, WindowId};
+use web_time::{Duration, Instant};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    SetKeyboardState, VK_CONTROL, VK_F5, VK_RETURN, VK_SHIFT,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    PostMessageW, SendMessageW, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_SETFOCUS,
+};
+
+struct Log {
+    window: Option<Window>,
+    events: Vec<WindowEvent>,
+    user: Vec<u32>,
+    script: fn(&mut Log, usize, HWND) -> bool,
+    step: usize,
+    until: Instant,
+}
+
+impl ApplicationHandler<u32> for Log {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        let attributes = Window::default_attributes().with_visible(false);
+        self.window = Some(event_loop.create_window(attributes).unwrap());
+    }
+
+    fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        self.events.push(event);
+    }
+
+    fn user_event(&mut self, _: &ActiveEventLoop, event: u32) {
+        self.user.push(event);
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        assert!(Instant::now() < self.until, "the script never ended");
+        let window = self.window.as_ref().unwrap().hwnd();
+        let (script, step) = (self.script, self.step);
+        self.step += 1;
+        if script(self, step, window) {
+            event_loop.exit();
+        }
+        event_loop.set_control_flow(ControlFlow::WaitUntil(
+            Instant::now() + Duration::from_millis(1),
+        ));
+    }
+}
+
+fn run(script: fn(&mut Log, usize, HWND) -> bool) -> Log {
+    let mut event_loop = EventLoop::<u32>::with_user_event().build().unwrap();
+    let mut log = Log {
+        window: None,
+        events: Vec::new(),
+        user: Vec::new(),
+        script,
+        step: 0,
+        until: Instant::now() + Duration::from_secs(10),
+    };
+    event_loop.run_app_on_demand(&mut log).unwrap();
+    log
+}
+
+fn post(window: HWND, message: u32, w: WPARAM, l: LPARAM) {
+    // SAFETY: messages without pointers.
+    unsafe { PostMessageW(window, message, w, l) };
+}
+
+/// Sets which keys this thread takes for held.
+fn hold(keys: &[u16]) {
+    let mut held = [0_u8; 256];
+    keys.iter().for_each(|key| held[usize::from(*key)] = 0x80);
+    // SAFETY: the call reads 256 bytes.
+    unsafe { SetKeyboardState(held.as_ptr()) };
+}
+
+/// The presses, as the key and the text.
+fn presses(log: &Log) -> Vec<(Key, Option<String>)> {
+    let pressed = |event: &WindowEvent| match event {
+        WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+            Some((event.logical_key.clone(), event.text.clone()))
+        }
+        _ => None,
+    };
+    log.events.iter().filter_map(pressed).collect()
+}
+
+#[test]
+fn keys_have_a_name_and_a_text() {
+    let log = run(|_, step, window| {
+        match step {
+            0 => hold(&[]),
+            1 => post(window, WM_KEYDOWN, usize::from(b'7'), 1),
+            // Bits 30 and 31 say that it was down and goes up.
+            2 => post(window, WM_KEYUP, usize::from(b'7'), 0xC000_0001),
+            3 => post(window, WM_KEYDOWN, VK_RETURN.into(), 1),
+            4 => post(window, WM_KEYDOWN, VK_F5.into(), 1),
+            // Alt with numbers, and programs that type: no key goes with it.
+            5 => post(window, WM_CHAR, 0xE9, 1),
+            // An emoji in its two halves.
+            6 => post(window, WM_CHAR, 0xD83D, 1),
+            7 => post(window, WM_CHAR, 0xDE00, 1),
+            _ => return step > 12,
+        }
+        false
+    });
+    let expected = [
+        (Key::Character("7".into()), Some("7")),
+        (Key::Named(NamedKey::Enter), Some("\r")),
+        (Key::Named(NamedKey::F5), None),
+        (Key::Unidentified, Some("é")),
+        (Key::Unidentified, Some("😀")),
+    ];
+    let expected: Vec<_> = expected
+        .into_iter()
+        .map(|(key, text)| (key, text.map(str::to_owned)))
+        .collect();
+    assert_eq!(presses(&log), expected);
+}
+
+#[test]
+fn a_shortcut_still_names_its_letter() {
+    let log = run(|_, step, window| {
+        match step {
+            0 => hold(&[VK_CONTROL]),
+            1 => post(window, WM_KEYDOWN, usize::from(b'C'), 1),
+            2 => hold(&[VK_CONTROL, VK_SHIFT]),
+            3 => post(window, WM_KEYDOWN, usize::from(b'C'), 1),
+            4 => hold(&[]),
+            _ => return step > 8,
+        }
+        false
+    });
+    let keys: Vec<Key> = presses(&log).into_iter().map(|(key, _)| key).collect();
+    assert_eq!(
+        keys,
+        [Key::Character("c".into()), Key::Character("C".into())]
+    );
+    let told = log.events.iter().any(|event| {
+        matches!(event, WindowEvent::ModifiersChanged(m)
+            if m.state().control_key() && m.state().shift_key() && !m.state().alt_key())
+    });
+    assert!(told, "{:?}", log.events);
+}
+
+#[test]
+fn keys_are_let_go_when_the_focus_leaves() {
+    let log = run(|_, step, window| {
+        // SAFETY: messages without pointers, as Windows sends them.
+        let send = |message, w| unsafe { SendMessageW(window, message, w, 0) };
+        match step {
+            0 => hold(&[]),
+            1 => {
+                send(WM_NCACTIVATE, 1);
+                send(WM_SETFOCUS, 0);
+            }
+            2 => post(window, WM_KEYDOWN, usize::from(b' '), 1),
+            4 => {
+                send(WM_KILLFOCUS, 0);
+            }
+            _ => return step > 7,
+        }
+        false
+    });
+    let space = |state, synthetic| {
+        move |event: &WindowEvent| {
+            matches!(event, WindowEvent::KeyboardInput { event, is_synthetic, .. }
+                if event.logical_key == Key::Named(NamedKey::Space)
+                    && event.state == state && *is_synthetic == synthetic)
+        }
+    };
+    let at = |f: &dyn Fn(&WindowEvent) -> bool| log.events.iter().position(f);
+    let focused = at(&|e| *e == WindowEvent::Focused(true)).unwrap();
+    let pressed = at(&space(ElementState::Pressed, false)).unwrap();
+    let released = at(&space(ElementState::Released, true)).unwrap();
+    let left = at(&|e| *e == WindowEvent::Focused(false)).unwrap();
+    assert!(focused < pressed && pressed < released && released < left);
+}
+
+#[test]
+fn the_mouse_is_told_in_pixels_of_the_window() {
+    let log = run(|_, step, window| {
+        let at = |x: i16, y: i16| (x as u16 as isize) | ((y as u16 as isize) << 16);
+        match step {
+            1 => post(window, WM_MOUSEMOVE, 0, at(12, 34)),
+            // It rests: Windows says so again.
+            2 => post(window, WM_MOUSEMOVE, 0, at(12, 34)),
+            3 => post(window, WM_LBUTTONDOWN, 1, at(12, 34)),
+            // Held, and out of the window at the left.
+            4 => post(window, WM_MOUSEMOVE, 1, at(-5, 34)),
+            5 => post(window, WM_LBUTTONUP, 0, at(-5, 34)),
+            6 => post(window, WM_MOUSEWHEEL, (-240_i16 as u16 as usize) << 16, 0),
+            7 => post(window, WM_CLOSE, 0, 0),
+            _ => return step > 11,
+        }
+        false
+    });
+    let places: Vec<_> = log
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            WindowEvent::CursorMoved { position, .. } => Some((position.x, position.y)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(places, [(12.0, 34.0), (-5.0, 34.0)]);
+    let buttons = |event: &&WindowEvent| {
+        matches!(
+            event,
+            WindowEvent::MouseInput {
+                button: MouseButton::Left,
+                ..
+            }
+        )
+    };
+    assert_eq!(log.events.iter().filter(buttons).count(), 2);
+    assert!(log.events.iter().any(|event| {
+        matches!(event, WindowEvent::MouseWheel { delta, .. }
+            if *delta == MouseScrollDelta::LineDelta(0.0, -2.0))
+    }));
+    assert!(log.events.contains(&WindowEvent::CloseRequested));
+}
+
+#[test]
+fn events_of_other_threads_arrive_in_order_until_the_loop_is_gone() {
+    let mut event_loop = EventLoop::<u32>::with_user_event().build().unwrap();
+    let proxy = event_loop.create_proxy();
+    let sender = proxy.clone();
+    let thread = std::thread::spawn(move || (0..500).for_each(|i| sender.send_event(i).unwrap()));
+    let mut log = Log {
+        window: None,
+        events: Vec::new(),
+        user: Vec::new(),
+        script: |log, _, _| log.user.len() == 500,
+        step: 0,
+        until: Instant::now() + Duration::from_secs(10),
+    };
+    event_loop.run_app_on_demand(&mut log).unwrap();
+    thread.join().unwrap();
+    assert!(log.user.iter().copied().eq(0..500));
+    drop(event_loop);
+    assert_eq!(proxy.send_event(7).unwrap_err().0, 7);
+}
+
+#[test]
+#[should_panic = "from the application"]
+fn a_panic_of_the_application_comes_out_of_the_loop() {
+    run(|_, _, _| panic!("from the application"));
+}

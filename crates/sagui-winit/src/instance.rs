@@ -5,6 +5,7 @@
 //! fault than an application that does not open.
 
 use crate::extra::{self, Moment};
+use crate::sys::window::Window;
 use sagui_core::app::App;
 use sagui_core::platform::{SecondStart, UiDispatcher};
 use std::cell::RefCell;
@@ -12,7 +13,6 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use winit::window::Window;
 
 #[cfg(unix)]
 mod unix;
@@ -171,7 +171,7 @@ fn receive(second: SecondStart) {
         window.focus_window();
         // Where the system lets no application take the focus, it asks for it.
         #[cfg(all(unix, not(target_os = "macos")))]
-        window.request_user_attention(Some(winit::window::UserAttentionType::Informational));
+        window.request_user_attention(Some(crate::sys::window::UserAttentionType::Informational));
     }
     // A path among the arguments, for `App::routes`.
     if let Some(routes) = sagui_core::host::routes() {

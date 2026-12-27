@@ -18,6 +18,8 @@ compile_error!(
      ones of the target, or name one of `sw`, `gdi`, `d2d`, `canvas` and `wgpu`"
 );
 
+#[cfg(feature = "a11y")]
+mod access;
 pub mod backend;
 /// The renderers to try for an app which named `backend`.
 ///
@@ -132,6 +134,8 @@ pub use web_history::link_routes;
 mod portal;
 mod recovery;
 mod secondary;
+#[doc(hidden)]
+pub mod sys;
 #[cfg(not(target_arch = "wasm32"))]
 mod system;
 #[cfg(target_arch = "wasm32")]
@@ -165,6 +169,15 @@ use win32::apply_win11_rounded_corners;
 #[cfg(windows)]
 use win32::{apply_win11_backdrop, apply_win11_corner_preference, install_win32_ctrl_c_handler};
 
+use crate::sys::application::ApplicationHandler;
+use crate::sys::dpi::LogicalSize;
+#[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
+use crate::sys::dpi::PhysicalPosition;
+use crate::sys::event::{ElementState, WindowEvent};
+use crate::sys::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+#[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
+use crate::sys::window::WindowLevel;
+use crate::sys::window::{CursorIcon, Icon, Window, WindowId};
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 use extra::Moment;
 use recovery::Slot;
@@ -189,15 +202,6 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use web_time::{Duration, Instant};
-use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
-#[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
-use winit::dpi::PhysicalPosition;
-use winit::event::{ElementState, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-#[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
-use winit::window::WindowLevel;
-use winit::window::{CursorIcon, Icon, Window, WindowId};
 
 #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
 use tray::{LiveTray, TrayHostAction, TrayUserEvent};
@@ -205,7 +209,7 @@ use tray::{LiveTray, TrayHostAction, TrayUserEvent};
 #[cfg(not(all(feature = "tray", not(target_arch = "wasm32"))))]
 pub enum TrayUserEvent {
     #[cfg(feature = "a11y")]
-    AccessKit(accesskit_winit::Event),
+    AccessKit(crate::access::Event),
     Dispatch(Box<dyn FnOnce() + Send>),
     ReactiveWake,
     Shutdown,
@@ -228,8 +232,8 @@ impl std::fmt::Debug for TrayUserEvent {
     feature = "a11y",
     not(all(feature = "tray", not(target_arch = "wasm32")))
 ))]
-impl From<accesskit_winit::Event> for TrayUserEvent {
-    fn from(event: accesskit_winit::Event) -> Self {
+impl From<crate::access::Event> for TrayUserEvent {
+    fn from(event: crate::access::Event) -> Self {
         Self::AccessKit(event)
     }
 }
@@ -363,7 +367,7 @@ impl PlatformHost for WinitPlatformHost {
 
         let event_loop = EventLoop::<TrayUserEvent>::with_user_event()
             .build()
-            .unwrap_or_else(|error| panic!("create winit EventLoop: {error}"));
+            .unwrap_or_else(|error| panic!("create the event loop: {error}"));
         event_loop.set_control_flow(ControlFlow::Wait);
         let proxy = event_loop.create_proxy();
         #[cfg(windows)]
@@ -386,7 +390,7 @@ impl PlatformHost for WinitPlatformHost {
 
         #[cfg(target_arch = "wasm32")]
         {
-            use winit::platform::web::EventLoopExtWebSys;
+            use crate::sys::platform::web::EventLoopExtWebSys;
             event_loop.spawn_app(handler);
         }
     }
@@ -405,7 +409,7 @@ struct TrayPopupWindow {
     touch: TouchGesture,
     focused: bool,
     #[cfg(feature = "a11y")]
-    a11y_adapter: accesskit_winit::Adapter,
+    a11y_adapter: crate::access::Adapter,
 }
 
 pub(crate) struct WinitAppHandler {
@@ -414,7 +418,7 @@ pub(crate) struct WinitAppHandler {
     #[cfg(test)]
     hidden: bool,
     /// What the main window's title bar was last told: `None` leaves it to the OS.
-    title_theme: Option<winit::window::Theme>,
+    title_theme: Option<crate::sys::window::Theme>,
     /// The theme went back to following the system, which may have changed.
     read_system_theme: bool,
     pub(crate) backend_chain: Vec<RenderBackend>,
@@ -469,7 +473,7 @@ pub(crate) struct WinitAppHandler {
     pub(crate) window: Option<Arc<Window>>,
     renderer: Option<WindowRenderer>,
     #[cfg(feature = "a11y")]
-    a11y_adapter: Option<accesskit_winit::Adapter>,
+    a11y_adapter: Option<crate::access::Adapter>,
     pub(crate) start_time: Instant,
     schedule: FrameSchedule,
     bench_out: Option<String>,
@@ -496,22 +500,22 @@ pub(crate) struct WinitAppHandler {
 
 #[cfg(feature = "a11y")]
 fn handle_auxiliary_a11y_event(
-    adapter: &mut accesskit_winit::Adapter,
+    adapter: &mut crate::access::Adapter,
     tree: &mut UiTree,
     title: &str,
-    event: accesskit_winit::WindowEvent,
+    event: crate::access::WindowEvent,
 ) -> bool {
     match event {
-        accesskit_winit::WindowEvent::InitialTreeRequested => {
+        crate::access::WindowEvent::InitialTreeRequested => {
             tree.process_reactive_updates();
             adapter.update_if_active(|| tree.build_accessibility_update(title));
             false
         }
-        accesskit_winit::WindowEvent::ActionRequested(request) => {
+        crate::access::WindowEvent::ActionRequested(request) => {
             tree.handle_accessibility_action(&request);
             true
         }
-        accesskit_winit::WindowEvent::AccessibilityDeactivated => false,
+        crate::access::WindowEvent::AccessibilityDeactivated => false,
     }
 }
 
@@ -802,7 +806,7 @@ impl WinitAppHandler {
         self.read_system_theme = false;
         if let Some(os) = event_loop.system_theme() {
             self.tree
-                .set_system_dark(Some(os == winit::window::Theme::Dark));
+                .set_system_dark(Some(os == crate::sys::window::Theme::Dark));
         }
         #[cfg(x11)]
         if self.tree.follows_system_theme() {
@@ -817,11 +821,11 @@ impl WinitAppHandler {
     /// The title bar a window of this theme asks for. `None` lets the OS choose,
     /// which is what a theme following the OS needs: an explicit value would
     /// stop winit reporting later changes on some platforms.
-    fn native_theme(&self, dark: bool) -> Option<winit::window::Theme> {
+    fn native_theme(&self, dark: bool) -> Option<crate::sys::window::Theme> {
         (!self.tree.follows_system_theme()).then_some(if dark {
-            winit::window::Theme::Dark
+            crate::sys::window::Theme::Dark
         } else {
-            winit::window::Theme::Light
+            crate::sys::window::Theme::Light
         })
     }
 
@@ -907,12 +911,12 @@ impl WinitAppHandler {
         // to the canvas's actual CSS box and the scale used by pointer input.
         #[cfg(target_arch = "wasm32")]
         let phys = {
-            use winit::platform::web::WindowExtWebSys;
+            use crate::sys::platform::web::WindowExtWebSys;
             window
                 .canvas()
                 .map(|canvas| {
                     let scale = window.scale_factor();
-                    winit::dpi::LogicalSize::new(
+                    crate::sys::dpi::LogicalSize::new(
                         canvas.client_width() as f64,
                         canvas.client_height() as f64,
                     )
@@ -1306,7 +1310,6 @@ impl WinitAppHandler {
             .with_inner_size(LogicalSize::new(popup_w, popup_h));
         #[cfg(windows)]
         {
-            use winit::platform::windows::WindowAttributesExtWindows;
             attrs = attrs.with_skip_taskbar(true);
         }
         let Ok(window) = event_loop.create_window(attrs) else {
@@ -1344,11 +1347,8 @@ impl WinitAppHandler {
         self.name_backend(&mut tree, assumed);
 
         #[cfg(feature = "a11y")]
-        let a11y_adapter = accesskit_winit::Adapter::with_event_loop_proxy(
-            event_loop,
-            &window,
-            self.proxy.clone(),
-        );
+        let a11y_adapter =
+            crate::access::Adapter::with_event_loop_proxy(event_loop, &window, self.proxy.clone());
         let idx = self.tray_popups.len();
         self.tray_popups.push(TrayPopupWindow {
             schedule: FrameSchedule::default(),
@@ -1562,13 +1562,13 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             attrs = attrs.with_max_inner_size(LogicalSize::new(max_sz.width, max_sz.height));
         }
         if self.always_on_top {
-            attrs = attrs.with_window_level(winit::window::WindowLevel::AlwaysOnTop);
+            attrs = attrs.with_window_level(crate::sys::window::WindowLevel::AlwaysOnTop);
         }
         if self.fullscreen {
-            attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+            attrs = attrs.with_fullscreen(Some(crate::sys::window::Fullscreen::Borderless(None)));
         }
         if let sagui_core::platform::WindowStartupLocation::Manual(pt) = self.startup_location {
-            attrs = attrs.with_position(winit::dpi::LogicalPosition::new(pt.x, pt.y));
+            attrs = attrs.with_position(crate::sys::dpi::LogicalPosition::new(pt.x, pt.y));
         }
         attrs = identity::name_window(attrs, self.app_id());
         #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
@@ -1608,11 +1608,11 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             let w_size = window.outer_size();
             let x = m_pos.x + (m_size.width as i32 - w_size.width as i32) / 2;
             let y = m_pos.y + (m_size.height as i32 - w_size.height as i32) / 2;
-            window.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
+            window.set_outer_position(crate::sys::dpi::PhysicalPosition::new(x, y));
         }
         #[cfg(target_arch = "wasm32")]
         {
-            use winit::platform::web::WindowExtWebSys;
+            use crate::sys::platform::web::WindowExtWebSys;
             if let Some(canvas) = window.canvas() {
                 // winit focuses the canvas when it is pressed, and `focus()` scrolls
                 // the page to what it focuses. This canvas is told not to.
@@ -1641,11 +1641,8 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             }
         }
         #[cfg(feature = "a11y")]
-        let a11y_adapter = accesskit_winit::Adapter::with_event_loop_proxy(
-            event_loop,
-            &window,
-            self.proxy.clone(),
-        );
+        let a11y_adapter =
+            crate::access::Adapter::with_event_loop_proxy(event_loop, &window, self.proxy.clone());
         window.set_ime_allowed(true);
         #[cfg(any(all(feature = "dialogs", not(target_arch = "wasm32")), x11))]
         system::set_parent(&window);
@@ -1875,14 +1872,14 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     return;
                 }
                 match a11y_event.window_event {
-                    accesskit_winit::WindowEvent::InitialTreeRequested => {
+                    crate::access::WindowEvent::InitialTreeRequested => {
                         if let Some(adapter) = &mut self.a11y_adapter {
                             let title = &self.title;
                             let tree = &self.tree;
                             adapter.update_if_active(|| tree.build_accessibility_update(title));
                         }
                     }
-                    accesskit_winit::WindowEvent::ActionRequested(req) => {
+                    crate::access::WindowEvent::ActionRequested(req) => {
                         self.tree.handle_accessibility_action(&req);
                         if self.process_window_commands(event_loop) {
                             return;
@@ -1893,7 +1890,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                             w.request_redraw();
                         }
                     }
-                    accesskit_winit::WindowEvent::AccessibilityDeactivated => {}
+                    crate::access::WindowEvent::AccessibilityDeactivated => {}
                 }
             }
             #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
@@ -1966,7 +1963,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             // A window that was told a theme may report that one back.
             if self.tree.follows_system_theme() {
                 self.tree
-                    .set_system_dark(Some(*os_theme == winit::window::Theme::Dark));
+                    .set_system_dark(Some(*os_theme == crate::sys::window::Theme::Dark));
             } else {
                 self.read_system_theme(event_loop);
             }
@@ -2271,12 +2268,13 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 #[cfg(target_arch = "wasm32")]
                 if let Some(agent) = &mut self.text_agent {
                     agent.touch(
-                        touch.phase == winit::event::TouchPhase::Started,
+                        touch.phase == crate::sys::event::TouchPhase::Started,
                         matches!(
                             touch.phase,
-                            winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled
+                            crate::sys::event::TouchPhase::Ended
+                                | crate::sys::event::TouchPhase::Cancelled
                         ),
-                        touch.phase == winit::event::TouchPhase::Cancelled,
+                        touch.phase == crate::sys::event::TouchPhase::Cancelled,
                         logical_point(touch.location, scale),
                     );
                 }
@@ -2298,7 +2296,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 #[cfg(target_arch = "wasm32")]
                 if let Some(page) = &self.page_share {
                     page.claimed(self.touch.claim());
-                    if touch.phase == winit::event::TouchPhase::Started {
+                    if touch.phase == crate::sys::event::TouchPhase::Started {
                         let pos = logical_point(touch.location, scale);
                         page.finger_down(self.tree.finger_directions(pos));
                     }
@@ -2534,7 +2532,7 @@ impl WinitAppHandler {
 /// The connection to the X server, unless the window is on something else.
 #[cfg(all(x11, feature = "gtk-loop"))]
 fn x11_display(event_loop: &ActiveEventLoop) -> Option<*mut std::ffi::c_void> {
-    use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+    use crate::sys::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
     match event_loop.display_handle().ok()?.as_raw() {
         RawDisplayHandle::Xlib(handle) => handle.display.map(std::ptr::NonNull::as_ptr),
         _ => None,

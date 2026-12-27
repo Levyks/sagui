@@ -7,6 +7,7 @@
 //! nothing here takes processor time while GTK has nothing to do.
 
 use crate::TrayUserEvent;
+use crate::sys::event_loop::EventLoopProxy;
 use gtk::{gdk, glib};
 use std::cell::RefCell;
 use std::io::{Read, Write};
@@ -15,7 +16,6 @@ use std::os::unix::net::UnixStream;
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::mpsc;
-use winit::event_loop::EventLoopProxy;
 use x11_dl::xlib;
 
 /// What the window's event loop gave to run GTK beside it.

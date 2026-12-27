@@ -1,6 +1,9 @@
 //! `App::remember_window`: where the main window was, kept in a small file.
 
 use crate::extra::{self, Moment};
+use crate::sys::dpi::{LogicalSize, PhysicalPosition};
+use crate::sys::event_loop::ActiveEventLoop;
+use crate::sys::window::{Window, WindowAttributes, WindowId};
 use sagui_core::app::App;
 use sagui_core::geometry::Size;
 use std::io::Read;
@@ -8,9 +11,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::thread::JoinHandle;
 use web_time::{Duration, Instant};
-use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::event_loop::ActiveEventLoop;
-use winit::window::{Window, WindowAttributes, WindowId};
 
 /// How long a window is left alone before its place is written.
 const SETTLE: Duration = Duration::from_millis(500);

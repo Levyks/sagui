@@ -2,6 +2,8 @@
 //! applications, files and folders are chosen in the native dialogs, and Windows
 //! and Linux show notifications. What there is not, the calls say.
 
+#[cfg(any(feature = "dialogs", x11))]
+use crate::sys::window::Window as WinitWindow;
 use sagui_core::platform::UiDispatcher;
 use sagui_core::system::{self, SystemError, SystemHost};
 #[cfg(any(windows, x11))]
@@ -15,8 +17,6 @@ use std::path::PathBuf;
 use std::rc::Rc;
 #[cfg(any(feature = "dialogs", x11))]
 use std::sync::{Arc, Weak};
-#[cfg(any(feature = "dialogs", x11))]
-use winit::window::Window as WinitWindow;
 
 #[cfg(x11)]
 mod linux;
