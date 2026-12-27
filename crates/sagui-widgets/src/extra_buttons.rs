@@ -438,7 +438,10 @@ impl Widget for ButtonGroupWidget {
             .iter()
             .zip(&sizes)
             .map(|(&c, size)| match self.slot(c) {
-                Some(slot) if slot.floor.get() > 0.0 => (slot.spare.get(), slot.floor.get()),
+                // One that is hidden still has the limits it had before.
+                Some(slot) if slot.floor.get() > 0.0 && cx.participates(c) => {
+                    (slot.spare.get(), slot.floor.get())
+                }
                 _ => (0.0, size.width),
             })
             .collect();
@@ -535,8 +538,10 @@ impl Widget for ButtonGroupWidget {
         }
         // Dividers run between the two sides of the outline, not over them.
         let inner = bounds.inset(-1.0);
-        let between = self.arranged.len().saturating_sub(1);
-        for rect in self.arranged.iter().take(between) {
+        // None after the last button, nor for a hidden one.
+        let shown = |rect: &&Rect| rect.area() > 0.0;
+        let between = self.arranged.iter().filter(shown).count().saturating_sub(1);
+        for rect in self.arranged.iter().filter(shown).take(between) {
             let (from, to) = if self.vertical {
                 (Point::new(inner.x0, rect.y1), Point::new(inner.x1, rect.y1))
             } else if rect.x1 < bounds.x1 {

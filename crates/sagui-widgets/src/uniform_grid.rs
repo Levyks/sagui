@@ -149,20 +149,14 @@ impl UniformGridWidget {
 
 /// The columns for one width, and how tall each row of them is.
 struct Plan {
-    shown: Vec<NodeId>,
     columns: usize,
     cell: f64,
     rows: Vec<f64>,
 }
 
 impl UniformGridWidget {
-    fn plan(&self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], width: f64) -> Plan {
+    fn plan(&self, cx: &mut TreeLayoutCx<'_>, shown: &[NodeId], width: f64) -> Plan {
         let min = self.fit.as_ref().map_or(0.0, |fit| fit.min);
-        let shown: Vec<NodeId> = children
-            .iter()
-            .copied()
-            .filter(|&child| cx.participates(child))
-            .collect();
         let most = match self.columns {
             0 => shown.len(),
             limit => limit.min(shown.len()),
@@ -192,7 +186,6 @@ impl UniformGridWidget {
             })
             .collect();
         Plan {
-            shown,
             columns,
             cell,
             rows,
@@ -205,15 +198,10 @@ impl UniformGridWidget {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        for &child in children {
-            if !cx.participates(child) {
-                cx.measure_child(child, constraints);
-            }
-        }
-        let plan = self.plan(cx, children, constraints.max.width);
-        if plan.shown.is_empty() {
+        if children.is_empty() {
             return constraints.constrain(Size::ZERO);
         }
+        let plan = self.plan(cx, children, constraints.max.width);
         let between = |count: usize| self.spacing * count.saturating_sub(1) as f64;
         let width = if constraints.max.width.is_finite() {
             constraints.max.width
@@ -225,14 +213,9 @@ impl UniformGridWidget {
     }
 
     fn arrange_fit(&self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
-        for &child in children {
-            if !cx.participates(child) {
-                cx.arrange_child(child, Rect::ZERO);
-            }
-        }
         let plan = self.plan(cx, children, bounds.width());
         let mut y = bounds.y0;
-        for (row, &height) in plan.shown.chunks(plan.columns).zip(&plan.rows) {
+        for (row, &height) in children.chunks(plan.columns).zip(&plan.rows) {
             for (column, &child) in row.iter().enumerate() {
                 let x = bounds.x0 + column as f64 * (plan.cell + self.spacing);
                 let size = Size::new(plan.cell, height);
@@ -268,6 +251,7 @@ impl Widget for UniformGridWidget {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
+        let children = &crate::stack::measure_present(cx, children, constraints)[..];
         if let Some(fit) = &self.fit {
             return (fit.measure)(self, cx, children, constraints);
         }
@@ -301,6 +285,7 @@ impl Widget for UniformGridWidget {
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        let children = &crate::stack::arrange_present(cx, children)[..];
         if let Some(fit) = &self.fit {
             return (fit.arrange)(self, cx, children, bounds);
         }

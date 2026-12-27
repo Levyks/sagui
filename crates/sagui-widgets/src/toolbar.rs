@@ -98,11 +98,10 @@ impl Widget for ToolBarWidget {
         let mut max_h = f64::from(theme.metrics.control_height);
         self.child_sizes.clear();
         let mut total_w = self.inset.x_value();
-        for (i, &c) in children.iter().enumerate() {
-            let sz = cx.measure_child(
-                c,
-                BoxConstraints::loose(Size::new(f64::INFINITY, constraints.max.height)),
-            );
+        let room = BoxConstraints::loose(Size::new(f64::INFINITY, constraints.max.height));
+        let present = crate::stack::measure_present(cx, children, room);
+        for (i, &c) in present.iter().enumerate() {
+            let sz = cx.measure_child(c, room);
             if i > 0 {
                 total_w += self.gap;
             }
@@ -125,7 +124,8 @@ impl Widget for ToolBarWidget {
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
         let mut x = bounds.x0 + self.inset.x0;
         let inner_h = (bounds.height() - self.inset.y_value()).max(0.0);
-        for (&c, &sz) in children.iter().zip(self.child_sizes.iter()) {
+        let present = crate::stack::arrange_present(cx, children);
+        for (&c, &sz) in present.iter().zip(self.child_sizes.iter()) {
             let y = bounds.y0 + self.inset.y0 + (inner_h - sz.height).max(0.0) * 0.5;
             cx.arrange_child(c, Rect::new(x, y, x + sz.width, y + sz.height));
             x += sz.width + self.gap;

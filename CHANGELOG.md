@@ -37,6 +37,7 @@ What people write before reading the guides now does what they meant, and progra
 
 - Text that wraps keeps the spaces at the start of a line and those between words, in `text_block`, wrapped table cells, `details` and messages of fields, so JSON and code stay indented. Only the spaces where a line was wrapped go. Text written with spaces that did not show before shows them now. A tab is four spaces.
 - A multi-line field no longer splits a word that fits when several spaces follow it at the edge.
+- A hidden view takes no gap and no cell in `wrap_panel`, `uniform_grid`, `tool_bar`, `dock!` and `for_each`, as in a row or column, and leaves no line in a `button_group`.
 
 ## 0.5.2
 

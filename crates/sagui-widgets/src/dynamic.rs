@@ -827,6 +827,7 @@ impl<T: Clone + 'static, V: View + 'static> Widget for ItemsControlWidget<T, V> 
         constraints: BoxConstraints,
     ) -> Size {
         self.child_sizes.clear();
+        let children = &crate::stack::measure_present(cx, children, constraints)[..];
         match self.presenter {
             ItemsPresenterMode::Stack {
                 orientation: Orientation::Vertical,
@@ -907,6 +908,7 @@ impl<T: Clone + 'static, V: View + 'static> Widget for ItemsControlWidget<T, V> 
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        let children = &crate::stack::arrange_present(cx, children)[..];
         match self.presenter {
             ItemsPresenterMode::Stack {
                 orientation: Orientation::Vertical,

@@ -9,7 +9,7 @@ use sagui_core::style::Alignment;
 use sagui_core::tree::{
     NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, ViewTuple, Widget,
 };
-
+use smallvec::SmallVec;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Orientation {
     Vertical,
@@ -527,6 +527,42 @@ impl StackPanelWidget {
             cx.set_caption(true);
         }
     }
+}
+
+/// The children that take a place, for a container that counts them or puts gaps
+/// between them. The hidden ones are only measured, so that they are up to date.
+#[inline(never)]
+pub(crate) fn measure_present(
+    cx: &mut TreeLayoutCx<'_>,
+    children: &[NodeId],
+    constraints: BoxConstraints,
+) -> SmallVec<[NodeId; 16]> {
+    let mut present = SmallVec::new();
+    for &child in children {
+        if cx.participates(child) {
+            present.push(child);
+        } else {
+            cx.measure_child(child, constraints);
+        }
+    }
+    present
+}
+
+/// [`measure_present`] for arranging: the hidden ones get no area.
+#[inline(never)]
+pub(crate) fn arrange_present(
+    cx: &mut TreeLayoutCx<'_>,
+    children: &[NodeId],
+) -> SmallVec<[NodeId; 16]> {
+    let mut present = SmallVec::new();
+    for &child in children {
+        if cx.participates(child) {
+            present.push(child);
+        } else {
+            cx.arrange_child(child, Rect::ZERO);
+        }
+    }
+    present
 }
 
 /// Where something `own` long goes between `start` and `end`. Longer than that, it

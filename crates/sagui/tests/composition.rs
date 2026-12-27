@@ -444,3 +444,94 @@ fn containers_nest_deeply() {
     let ui = TestHarness::new(page).with_size(4000., 9000.);
     assert_eq!(ui.drawn_texts().len(), 67);
 }
+
+/// Where each text is drawn.
+fn places(size: (u32, u32), view: impl View + 'static) -> Vec<(String, f64, f64)> {
+    let ui = TestApp::builder().size(size.0, size.1).mount(move || view);
+    let runs = ui.text_runs().into_iter();
+    runs.map(|run| (run.text, run.bounds.x0, run.bounds.y0))
+        .collect()
+}
+
+#[test]
+fn a_hidden_child_takes_no_gap_and_no_cell() {
+    let hidden = || show(false, badge("no"));
+    macro_rules! same {
+        ($make:expr) => {{
+            let make = $make;
+            let with = make(vec![
+                hidden().boxed(),
+                badge("A").boxed(),
+                hidden().boxed(),
+                badge("B").visible(false).boxed(),
+                badge("C").boxed(),
+                hidden().boxed(),
+            ]);
+            let without = make(vec![badge("A").boxed(), badge("C").boxed()]);
+            assert_eq!(places((300, 200), with), places((300, 200), without));
+        }};
+    }
+    type Views = Vec<AnyView>;
+    same!(|views: Views| wrap_panel(views).gap(8).boxed());
+    same!(|views: Views| wrap_panel(views).gap(8).align_controls().boxed());
+    same!(|views: Views| uniform_grid(views).columns(2).spacing(8.0).boxed());
+    same!(|views: Views| uniform_grid(views).spacing(8.0).boxed());
+    same!(|views: Views| uniform_grid(views)
+        .min_column_width(100.0)
+        .spacing(8.0)
+        .boxed());
+    same!(|views: Views| tool_bar(views).gap(8.0).boxed());
+    same!(|views: Views| button_group(views).boxed());
+
+    // The items of a `for_each`, by whether they show.
+    let items = |all: bool| {
+        let items = if all { vec![0, 1, 0, 2, 0] } else { vec![1, 2] };
+        for_each(items, |_, n: &i32| show(*n > 0, badge(format!("{n}"))))
+    };
+    let at = |view: AnyView| places((300, 200), view);
+    assert_eq!(at(items(true).boxed()), at(items(false).boxed()));
+    let row = |all| items(all).horizontal(8.0).boxed();
+    assert_eq!(at(row(true)), at(row(false)));
+    let wrapped = |all| items(all).wrap(8.0, 8.0).boxed();
+    assert_eq!(at(wrapped(true)), at(wrapped(false)));
+
+    let with = dock_panel((
+        text("side").dock_left(),
+        hidden().dock_left(),
+        text("top").dock_top(),
+        show(false, text("no")).dock_bottom(),
+        text("rest"),
+    ));
+    let without = dock_panel((
+        text("side").dock_left(),
+        text("top").dock_top(),
+        text("rest"),
+    ));
+    assert_eq!(
+        places((300, 200), with.spacing(8.0)),
+        places((300, 200), without.spacing(8.0))
+    );
+}
+
+#[test]
+fn a_hidden_button_of_a_group_leaves_no_line_and_no_room() {
+    let shown = signal(true);
+    let mut ui = TestApp::builder().size(300, 100).mount(move || {
+        col![button_group((
+            button("Day").on_click(|| {}),
+            button("Week").on_click(|| {}).visible(shown),
+            button("Month").on_click(|| {}),
+        ))]
+    });
+    let lines = |ui: &TestApp| {
+        let commands = ui.commands().iter();
+        commands
+            .filter(|c| matches!(c, sagui::core::render::RenderCommand::DrawLine { .. }))
+            .count()
+    };
+    let before = (lines(&ui), ui.button("Month").bounds().x0);
+    shown.set(false);
+    ui.pump_frame();
+    assert_eq!(lines(&ui) + 1, before.0);
+    assert!(ui.button("Month").bounds().x0 < before.1 - 20.0);
+}
