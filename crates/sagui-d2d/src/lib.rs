@@ -62,7 +62,7 @@ mod win32 {
     };
     use windows::core::{HSTRING, Interface};
 
-    #[inline]
+    #[inline(never)]
     fn to_d2d_color(c: Color) -> D2D1_COLOR_F {
         D2D1_COLOR_F {
             r: c.r as f32 / 255.0,
@@ -130,6 +130,37 @@ mod win32 {
 
     /// Family, size in tenths, weight and italic.
     type FormatKey = (String, u32, (FontWeight, bool));
+
+    /// The text formats made so far.
+    #[derive(Default)]
+    struct Formats(sagui_core::map::Map<FormatKey, IDWriteTextFormat>);
+
+    impl Formats {
+        #[inline(never)]
+        fn get(
+            &mut self,
+            dwrite: &IDWriteFactory,
+            family: &str,
+            font_size: f64,
+            style: (FontWeight, bool),
+            language_tag: &str,
+        ) -> Option<IDWriteTextFormat> {
+            let key = (
+                family.to_owned(),
+                (font_size * 10.0).round().max(10.0) as u32,
+                style,
+            );
+            if let Some(format) = self.0.get(&key) {
+                return Some(format.clone());
+            }
+            let made = create_text_format(dwrite, family, font_size as f32, style, language_tag)?;
+            if self.0.len() >= 128 {
+                self.0.clear();
+            }
+            self.0.insert(key, made.clone());
+            Some(made)
+        }
+    }
 
     fn text_range(start: u32, len: u32) -> DWRITE_TEXT_RANGE {
         DWRITE_TEXT_RANGE {
@@ -315,7 +346,7 @@ mod win32 {
         dwrite: Option<IDWriteFactory>,
         default_family: String,
         language_tag: String,
-        formats: RefCell<sagui_core::map::Map<FormatKey, IDWriteTextFormat>>,
+        formats: RefCell<Formats>,
     }
 
     impl Default for D2dTextMeasurer {
@@ -340,7 +371,7 @@ mod win32 {
                 dwrite,
                 default_family: family.unwrap_or("Segoe UI").to_owned(),
                 language_tag: language_tag.to_owned(),
-                formats: RefCell::new(sagui_core::map::Map::default()),
+                formats: RefCell::default(),
             }
         }
     }
@@ -350,7 +381,7 @@ mod win32 {
             let language_tag = language_tag.unwrap_or("en-US");
             if language_tag != self.language_tag {
                 self.language_tag = language_tag.to_owned();
-                self.formats.get_mut().clear();
+                self.formats.get_mut().0.clear();
             }
         }
 
@@ -374,74 +405,57 @@ mod win32 {
                 &self.language_tag,
             )?;
             let wide = sagui_core::utf16("Ag");
-            let mut lines = [Default::default()];
-            let mut count = 0;
-            unsafe {
-                let layout = dwrite
+            let layout = unsafe {
+                dwrite
                     .CreateTextLayout(&wide, &format, 100_000.0, 100_000.0)
-                    .ok()?;
-                layout.GetLineMetrics(Some(&mut lines), &mut count).ok()?;
-            }
-            let line: windows::Win32::Graphics::DirectWrite::DWRITE_LINE_METRICS = lines[0];
-            Some(f64::from(line.baseline))
+                    .ok()?
+            };
+            baseline_of(&layout).ok().map(f64::from)
         }
     }
 
     impl D2dTextMeasurer {
         fn measure_with(&self, text: &str, font_size: f64, family: &str, font: &FontSpec) -> Size {
-            let style = (font.weight, font.italic);
             if text.is_empty() {
                 return Size::new(0.0, font_size * 1.3);
             }
-            let Some(dwrite) = &self.dwrite else {
-                return Size::new(
-                    text.chars().count() as f64 * font_size * 0.56,
-                    font_size * 1.25,
-                );
-            };
-            let key = (
-                family.to_owned(),
-                (font_size * 10.0).round().max(10.0) as u32,
-                style,
-            );
-            let fmt = {
-                let mut cache = self.formats.borrow_mut();
-                if let Some(existing) = cache.get(&key) {
-                    existing.clone()
-                } else if let Some(created) =
-                    create_text_format(dwrite, family, font_size as f32, style, &self.language_tag)
-                {
-                    if cache.len() >= 128 {
-                        cache.clear();
-                    }
-                    cache.insert(key, created.clone());
-                    created
-                } else {
-                    return Size::new(
+            self.measured(text, font_size, family, font)
+                .unwrap_or_else(|| {
+                    Size::new(
                         text.chars().count() as f64 * font_size * 0.56,
                         font_size * 1.25,
-                    );
-                }
-            };
+                    )
+                })
+        }
+
+        fn measured(
+            &self,
+            text: &str,
+            font_size: f64,
+            family: &str,
+            font: &FontSpec,
+        ) -> Option<Size> {
+            let dwrite = self.dwrite.as_ref()?;
+            let style = (font.weight, font.italic);
+            let language = &self.language_tag;
+            let mut formats = self.formats.borrow_mut();
+            let format = formats.get(dwrite, family, font_size, style, language)?;
             let wide = sagui_core::utf16(text);
-            let layout = unsafe { dwrite.CreateTextLayout(&wide, &fmt, 100_000.0, 100_000.0) };
-            if let Ok(layout) = layout {
+            let mut metrics = Default::default();
+            unsafe {
+                let layout = dwrite
+                    .CreateTextLayout(&wide, &format, 100_000.0, 100_000.0)
+                    .ok()?;
                 style_layout(dwrite, &layout, font, font_size as f32, wide.len());
                 if let Some(emoji) = emoji_ranges(text) {
                     set_emoji_fonts(&layout, &emoji);
                 }
-                let mut metrics = Default::default();
-                if unsafe { layout.GetMetrics(&mut metrics) }.is_ok() {
-                    return Size::new(
-                        metrics.widthIncludingTrailingWhitespace as f64,
-                        (metrics.height as f64).max(font_size * 1.2),
-                    );
-                }
+                layout.GetMetrics(&mut metrics).ok()?;
             }
-            Size::new(
-                text.chars().count() as f64 * font_size * 0.56,
-                font_size * 1.25,
-            )
+            Some(Size::new(
+                metrics.widthIncludingTrailingWhitespace as f64,
+                (metrics.height as f64).max(font_size * 1.2),
+            ))
         }
     }
 
@@ -457,7 +471,7 @@ mod win32 {
         brush: Option<ID2D1SolidColorBrush>,
         default_family: String,
         language_tag: String,
-        formats: sagui_core::map::Map<FormatKey, IDWriteTextFormat>,
+        formats: Formats,
         /// Belong to the target, so they go when it does.
         emoji: Vec<(EmojiKey, EmojiBitmap)>,
         width: u32,
@@ -504,7 +518,7 @@ mod win32 {
                 brush: None,
                 default_family: family.unwrap_or_else(|| "Segoe UI".to_owned()),
                 language_tag: language_tag.to_owned(),
-                formats: sagui_core::map::Map::default(),
+                formats: Formats::default(),
                 emoji: Vec::new(),
                 width: width.max(1),
                 height: height.max(1),
@@ -545,7 +559,7 @@ mod win32 {
         pub fn set_language_tag(&mut self, language_tag: &str) {
             if language_tag != self.language_tag {
                 self.language_tag = language_tag.to_owned();
-                self.formats.clear();
+                self.formats.0.clear();
                 self.kept = Kept::default();
             }
         }
@@ -708,29 +722,6 @@ mod win32 {
                 }
             }
             Ok(())
-        }
-
-        fn get_text_format(
-            &mut self,
-            family: &str,
-            font_size: f32,
-            style: (FontWeight, bool),
-        ) -> Option<IDWriteTextFormat> {
-            let key = (
-                family.to_owned(),
-                (font_size * 10.0).round().max(10.0) as u32,
-                style,
-            );
-            if let Some(fmt) = self.formats.get(&key) {
-                return Some(fmt.clone());
-            }
-            let created =
-                create_text_format(&self.dwrite, family, font_size, style, &self.language_tag)?;
-            if self.formats.len() >= 128 {
-                self.formats.clear();
-            }
-            self.formats.insert(key, created.clone());
-            Some(created)
         }
 
         /// The brush to draw `paint` with, or `None` when there is nothing to
@@ -1291,8 +1282,14 @@ mod win32 {
                         }
                         let family = family_of(&font.family, &self.default_family).into_owned();
                         let style = (font.weight, font.italic);
-                        let Some(fmt) = self.get_text_format(&family, *font_size as f32, style)
-                        else {
+                        let format = self.formats.get(
+                            &self.dwrite,
+                            &family,
+                            *font_size,
+                            style,
+                            &self.language_tag,
+                        );
+                        let Some(fmt) = format else {
                             self.failure = Some(FrameError::Failed("DirectWrite text format"));
                             continue;
                         };
