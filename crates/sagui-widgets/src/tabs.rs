@@ -9,6 +9,7 @@ use sagui_core::event::{
     DragDropEffects, DragEvent, Event, Key, Modifiers, MouseButton, Propagation,
 };
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
+use sagui_core::held::{BoxFn, RcFn};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp, RwSignal};
@@ -186,7 +187,7 @@ pub struct TabControl<K = String> {
     restyle: Restyle<Custom>,
     placement: TabPlacement,
     closable: bool,
-    on_close: Option<Box<dyn FnMut(usize)>>,
+    on_close: Option<BoxFn<dyn FnMut(usize)>>,
     /// Set with [`closable`](TabControl::closable), for the menu of the tabs that do
     /// not fit.
     from_menu: Option<FromMenu>,
@@ -261,7 +262,7 @@ pub fn keyed_tabs<T: 'static, K: Clone + Eq + std::hash::Hash + 'static, V: View
         },
         move |i| selected.set(items.with(|rows| rows.get(i).map(|r| write(r)))),
     );
-    let tabs = ReactiveProp::Dynamic(sagui_core::held::Shared::new(Rc::new(move || {
+    let tabs = ReactiveProp::Dynamic(RcFn::new(Rc::new(move || {
         items.with(|rows| {
             let mut keys = sagui_core::map::Set::default();
             rows.iter()
@@ -315,7 +316,7 @@ impl<K: 'static> TabControl<K> {
     #[inline(never)]
     pub fn on_reorder(mut self, mut f: impl FnMut(Reorder<K>) + 'static) -> Self {
         let to_key = self.to_key.clone();
-        self.report = Some(Box::new(move |moved, target, edge| {
+        self.report = Some(BoxFn::new(Box::new(move |moved, target, edge| {
             if let (Some(moved), Some(target)) = (to_key(moved), to_key(target)) {
                 f(Reorder {
                     moved: vec![moved],
@@ -323,7 +324,7 @@ impl<K: 'static> TabControl<K> {
                     edge,
                 });
             }
-        }));
+        })));
         // `linked` has a mode of its own, which takes the report too.
         self.mode.get_or_insert_with(|| {
             Box::new(|report| Box::new(TabReorder::new(report)) as Box<dyn Reordering>)
@@ -376,7 +377,7 @@ impl<K: 'static> TabControl<K> {
     pub fn on_close(mut self, f: impl FnMut(usize) + 'static) -> Self {
         self.closable = true;
         self.from_menu = Some(FromMenu::new());
-        self.on_close = Some(Box::new(f));
+        self.on_close = Some(BoxFn::new(Box::new(f)));
         self
     }
 }
@@ -441,7 +442,7 @@ struct TabControlWidget {
     menu_keys: Rc<RefCell<Vec<String>>>,
 }
 
-type Close = Rc<RefCell<Box<dyn FnMut(usize)>>>;
+type Close = Rc<RefCell<BoxFn<dyn FnMut(usize)>>>;
 
 /// What closing from the menu of the tabs that do not fit needs, so that strips whose
 /// tabs cannot be closed link none of it.
@@ -676,19 +677,19 @@ impl TabControlWidget {
 
     /// What closes the tab at `index` from the menu. It finds the tab by its key
     /// then, as the application may have moved it while the menu was open.
-    fn closer(&self, index: usize) -> Option<Rc<dyn Fn()>> {
+    fn closer(&self, index: usize) -> Option<RcFn<dyn Fn()>> {
         let close = self.on_close.clone()?;
         if !self.closable || !self.enabled[index] {
             return None;
         }
         let key = self.items[index].key.clone();
         let keys = self.menu_keys.clone();
-        Some(Rc::new(move || {
+        Some(RcFn::new(Rc::new(move || {
             let at = keys.borrow().iter().position(|k| *k == key);
             if let Some(at) = at {
                 (close.borrow_mut())(at);
             }
-        }))
+        })))
     }
 
     /// The style of the theme, then what `strip_style` makes of it.
@@ -1511,7 +1512,7 @@ struct HeaderDrag {
 }
 
 /// Tells the application: the moved tab's key, the target's and the side.
-type Report = Box<dyn FnMut(&str, &str, DropEdge)>;
+type Report = BoxFn<dyn FnMut(&str, &str, DropEdge)>;
 
 struct TabReorder {
     owner: std::rc::Rc<()>,

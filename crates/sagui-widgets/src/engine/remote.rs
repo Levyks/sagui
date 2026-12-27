@@ -5,6 +5,7 @@ use super::{
     diff::Keys,
     source::{IntoSource, Kind, Source},
 };
+use sagui_core::held::RcFn;
 use sagui_core::{
     host::ui_dispatcher,
     platform::UiDispatcher,
@@ -212,8 +213,8 @@ impl<T> Drop for Reply<T> {
     }
 }
 
-type Receiver = Rc<dyn Fn()>;
-type Loader<T> = Rc<dyn Fn(Query, Reply<T>)>;
+type Receiver = RcFn<dyn Fn()>;
+type Loader<T> = RcFn<dyn Fn(Query, Reply<T>)>;
 
 /// A single request outside a [`remote`] source, for one branch of a tree.
 /// `done` runs on the UI thread with the items, or with the failure message.
@@ -236,7 +237,7 @@ pub(crate) fn request<T: 'static>(
             });
         }
     };
-    RECEIVERS.with(|r| r.borrow_mut().insert(receiver, Rc::new(accept)));
+    RECEIVERS.with(|r| r.borrow_mut().insert(receiver, RcFn::new(Rc::new(accept))));
     Reply {
         mailbox,
         request: 0,
@@ -301,7 +302,7 @@ impl<T> Clone for Remote<T> {
 pub fn remote<T>(load: impl Fn(Query, Reply<T>) + 'static) -> Remote<T> {
     crate::status::install_default_failed();
     Remote {
-        load: Rc::new(load),
+        load: RcFn::new(Rc::new(load)),
         page_size: PAGE_SIZE,
         debounce: Duration::from_millis(250),
         min_chars: 0,
@@ -789,11 +790,11 @@ impl Controller {
         RECEIVERS.with(|r| {
             r.borrow_mut().insert(
                 receiver,
-                Rc::new(move || {
+                RcFn::new(Rc::new(move || {
                     if let Some(shared) = weak.upgrade() {
                         shared.accept();
                     }
-                }),
+                })),
             )
         });
         on_cleanup(move || {

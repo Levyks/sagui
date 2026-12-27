@@ -3,14 +3,14 @@
 use super::{BUILDING, History, Router};
 use rustc_hash::FxHashSet;
 use sagui_core::geometry::{BoxConstraints, Rect, Size};
+use sagui_core::held::RcFn;
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive;
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{ChildClip, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::{SmallVec, smallvec};
-use std::rc::Rc;
 
-type Build<R> = Rc<dyn Fn(&mut UiTree, R) -> NodeId>;
+type Build<R> = RcFn<dyn Fn(&mut UiTree, R) -> NodeId>;
 
 /// The view made by [`Router::view`].
 pub struct RouterView<R: 'static> {

@@ -22,6 +22,7 @@ use crate::{
     repeated::Made,
     status::StatusViews,
 };
+use sagui_core::held::{BoxFn, RcFn};
 use sagui_core::{
     id::{NodeId, SignalId},
     platform::UiDispatcher,
@@ -164,13 +165,13 @@ impl<K> TreeRow<K> {
 }
 
 /// Gives the children of an item to a function.
-type Children = Box<dyn Fn(&AnyItem, &mut dyn FnMut(&dyn Items))>;
-type RowBuilder<K> = Box<dyn Fn(TreeRow<K>) -> AnyView>;
+type Children = BoxFn<dyn Fn(&AnyItem, &mut dyn FnMut(&dyn Items))>;
+type RowBuilder<K> = BoxFn<dyn Fn(TreeRow<K>) -> AnyView>;
 /// Gets the dispatcher of the tree, for [`Tree::load_children`].
-type Loader<K> = Box<dyn FnMut(&K, Loading<K>, Option<&UiDispatcher>)>;
-type KeyHandler<K> = Box<dyn FnMut(&K)>;
-type CheckHandler<K> = Box<dyn FnMut(&K, bool)>;
-type StateOf<K> = Box<dyn Fn(&K) -> CheckState>;
+type Loader<K> = BoxFn<dyn FnMut(&K, Loading<K>, Option<&UiDispatcher>)>;
+type KeyHandler<K> = BoxFn<dyn FnMut(&K)>;
+type CheckHandler<K> = BoxFn<dyn FnMut(&K, bool)>;
+type StateOf<K> = BoxFn<dyn Fn(&K) -> CheckState>;
 
 enum Load {
     Pending(u64),
@@ -431,7 +432,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
 
     #[inline(never)]
     pub fn children(mut self, get: impl Fn(&T) -> &[T] + 'static) -> Self {
-        self.children = Some(Box::new(move |item, f| f(&get(typed(item)))));
+        self.children = Some(BoxFn::new(Box::new(move |item, f| f(&get(typed(item))))));
         self
     }
     #[inline(never)]
@@ -493,7 +494,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
         mut load: impl FnMut(&K, TreeLoad<T, K>) + 'static,
     ) -> Self {
         self.lazy = Some(reader(has));
-        self.loader = Some(Box::new(move |key, request, _| load(key, request.typed())));
+        self.loader = Some(BoxFn::new(Box::new(move |key, request, _| {
+            load(key, request.typed())
+        })));
         self
     }
     /// Like [`lazy`](Self::lazy), answered with a [`Reply`], which can move to a
@@ -592,11 +595,11 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     ) -> Self {
         self.lazy = Some(reader(has));
         self.memory = Some(memory::new);
-        self.loader = Some(Box::new(move |key, request, dispatcher| {
+        self.loader = Some(BoxFn::new(Box::new(move |key, request, dispatcher| {
             let dispatcher = dispatcher
                 .expect("children that are loaded need a tree whose host set a dispatcher");
             load(key, dispatcher, request);
-        }));
+        })));
         self
     }
 
@@ -613,7 +616,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     /// [`Tree::reorder_in_any_view`].
     #[inline(never)]
     pub fn on_reorder(mut self, report: impl Fn(crate::Reorder<K>) + 'static) -> Self {
-        self.reorder = Some(reorder::plugin(Rc::new(report)));
+        self.reorder = Some(reorder::plugin(RcFn::new(Rc::new(report))));
         self
     }
     /// Which moves `on_reorder` takes. Asked while dragging, so keep it quick.
@@ -669,7 +672,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     /// tracked. It replaces the marks of [`checked`](Self::checked).
     #[inline(never)]
     pub fn check_state(mut self, state: impl Fn(&K) -> CheckState + 'static) -> Self {
-        self.check_state = Some(Box::new(state));
+        self.check_state = Some(BoxFn::new(Box::new(state)));
         self
     }
     /// While a filter hides rows, a parent's check box changes only the leaves
@@ -690,13 +693,13 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     }
     #[inline(never)]
     pub fn on_check(mut self, f: impl FnMut(&K, bool) + 'static) -> Self {
-        self.on_check = Some(Box::new(f));
+        self.on_check = Some(BoxFn::new(Box::new(f)));
         self
     }
     /// Runs for Enter and for a double click on a row's label.
     #[inline(never)]
     pub fn on_activate(mut self, f: impl FnMut(&K) + 'static) -> Self {
-        self.on_activate = Some(Box::new(f));
+        self.on_activate = Some(BoxFn::new(Box::new(f)));
         self
     }
     /// A single click on the label activates, instead of a double click.
@@ -721,14 +724,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     /// Shown when there are no rows. Default: a row saying "No items".
     #[inline(never)]
     pub fn empty<V: View + 'static>(mut self, f: impl Fn() -> V + 'static) -> Self {
-        self.status.empty = Some(Rc::new(move || f().boxed()));
+        self.status.empty = Some(RcFn::new(Rc::new(move || f().boxed())));
         self
     }
     /// Shown while a [`remote`](crate::remote) source loads its first rows.
     /// Branches that load keep their own row.
     #[inline(never)]
     pub fn loading<V: View + 'static>(mut self, f: impl Fn() -> V + 'static) -> Self {
-        self.status.loading = Some(Rc::new(move || f().boxed()));
+        self.status.loading = Some(RcFn::new(Rc::new(move || f().boxed())));
         self
     }
     /// Shown when a remote source failed before giving rows. Gets the message
@@ -736,9 +739,11 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     #[inline(never)]
     pub fn failed<V: View + 'static>(
         mut self,
-        f: impl Fn(String, Rc<dyn Fn()>) -> V + 'static,
+        f: impl Fn(String, RcFn<dyn Fn()>) -> V + 'static,
     ) -> Self {
-        self.status.failed = Some(Rc::new(move |message, retry| f(message, retry).boxed()));
+        self.status.failed = Some(RcFn::new(Rc::new(move |message, retry| {
+            f(message, retry).boxed()
+        })));
         self
     }
     /// What the scroll position does when the source's items change (default
@@ -776,7 +781,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     /// Replaces the label with a view. Disclosure, check box and icon remain.
     #[inline(never)]
     pub fn row<V: View + 'static>(mut self, render: impl Fn(TreeRow<K>) -> V + 'static) -> Self {
-        self.render = Some(Box::new(move |r| render(r).boxed()));
+        self.render = Some(BoxFn::new(Box::new(move |r| render(r).boxed())));
         self
     }
     /// A view at the end of each row, such as a count. Return an empty view for
@@ -786,7 +791,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
         mut self,
         render: impl Fn(TreeRow<K>) -> V + 'static,
     ) -> Self {
-        self.trailing = Some(Box::new(move |r| render(r).boxed()));
+        self.trailing = Some(BoxFn::new(Box::new(move |r| render(r).boxed())));
         self
     }
 }

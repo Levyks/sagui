@@ -7,6 +7,7 @@ use rustc_hash::FxHashSet;
 use sagui_core::animation::Transition;
 use sagui_core::event::{Event, Key, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
+use sagui_core::held::RcFn;
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, Bind, Binding, RwSignal, signal};
 use sagui_core::render::PaintCx;
@@ -49,7 +50,7 @@ pub struct Dialog<V> {
     open: Binding<bool>,
     /// Lives as long as the scope that declared the dialog, and so `open`.
     alive: RwSignal<()>,
-    content: Rc<dyn Fn() -> V>,
+    content: RcFn<dyn Fn() -> V>,
     title: Option<TextSource>,
     width: Option<f64>,
     sheet: Option<bool>,
@@ -83,7 +84,7 @@ pub fn dialog<V: View + 'static>(
     Dialog {
         open: open.bind(),
         alive: signal(()),
-        content: Rc::new(content),
+        content: RcFn::new(Rc::new(content)),
         title: None,
         width: None,
         sheet: None,
@@ -163,7 +164,7 @@ impl<V: View + 'static> View for Dialog<V> {
             Host {
                 open: self.open,
                 alive: self.alive,
-                content: Rc::new(move |tree| (self.content)().build(tree)),
+                content: RcFn::new(Rc::new(move |tree| (self.content)().build(tree))),
                 title: self.title,
                 width: self.width,
                 sheet: self.sheet,
@@ -192,7 +193,7 @@ struct Host {
 }
 
 /// Builds the content of a dialog, whose type only this knows.
-type Build = Rc<dyn Fn(&mut UiTree) -> NodeId>;
+type Build = RcFn<dyn Fn(&mut UiTree) -> NodeId>;
 
 impl Widget for Host {
     fn is_collapsed(&self) -> bool {

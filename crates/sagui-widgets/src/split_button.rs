@@ -7,6 +7,7 @@ use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::held::BoxFn;
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive;
 use sagui_core::render::PaintCx;
@@ -206,7 +207,7 @@ pub fn split_button(
     SplitButton {
         modifiers: Default::default(),
         label: label.into_text_source(),
-        on_click: Some(Box::new(on_click)),
+        on_click: Some(BoxFn::new(Box::new(on_click))),
         items,
     }
 }

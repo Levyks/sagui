@@ -12,6 +12,7 @@ use crate::text_boundary::{self as boundary, char_to_byte};
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, ImeEvent, MouseButton, Propagation};
 use sagui_core::geometry::{Insets, Point, Rect, Size};
+use sagui_core::held::{BoxFn, RcFn};
 use sagui_core::id::NodeId;
 use sagui_core::id::SignalId;
 use sagui_core::localization::Message;
@@ -212,7 +213,7 @@ struct Drag {
 /// What may be typed or pasted.
 #[derive(Default)]
 pub(crate) struct Rules {
-    pub accept: Option<Rc<dyn Fn(char) -> bool>>,
+    pub accept: Option<RcFn<dyn Fn(char) -> bool>>,
     /// In grapheme clusters.
     pub max_length: Option<usize>,
     /// The text is the raw value of this format.
@@ -1196,27 +1197,27 @@ impl TextBuffer {
                 let (text, menu) = (selected.clone(), self.menu.clone());
                 tools.push((
                     Message::Cut,
-                    Box::new(move |cx| {
+                    BoxFn::new(Box::new(move |cx| {
                         cx.clipboard_set(&text);
                         menu.push(MenuEdit::DeleteSelection);
-                    }),
+                    })),
                 ));
             }
             tools.push((
                 Message::Copy,
-                Box::new(move |cx| cx.clipboard_set(&selected)),
+                BoxFn::new(Box::new(move |cx| cx.clipboard_set(&selected))),
             ));
         }
         if policy.editable {
             let menu = self.menu.clone();
             tools.push((
                 Message::Paste,
-                Box::new(move |cx| {
+                BoxFn::new(Box::new(move |cx| {
                     let text = policy.filter(&cx.clipboard_paste().unwrap_or_default());
                     if !text.is_empty() {
                         menu.push(MenuEdit::Paste(text));
                     }
-                }),
+                })),
             ));
         }
         let all = (0, self.char_len());
@@ -1224,7 +1225,7 @@ impl TextBuffer {
             let menu = self.menu.clone();
             tools.push((
                 Message::SelectAll,
-                Box::new(move |_| menu.push(MenuEdit::SelectAll)),
+                BoxFn::new(Box::new(move |_| menu.push(MenuEdit::SelectAll))),
             ));
         }
         crate::text_tools::open(cx, area, tools);
@@ -1246,16 +1247,16 @@ impl TextBuffer {
     }
 
     pub fn open_context_menu(&self, cx: &mut Cx<'_>, pos: Point, policy: EditPolicy) {
-        let action = |enabled: bool, run: Box<dyn Fn(&mut Cx<'_>)>| {
+        let action = |enabled: bool, run: BoxFn<dyn Fn(&mut Cx<'_>)>| {
             if enabled {
-                MenuItem::action("", run)
+                MenuItem::action("", move |cx| run(cx))
             } else {
                 MenuItem::disabled("")
             }
         };
-        let edit = |edit: MenuEdit| -> Box<dyn Fn(&mut Cx<'_>)> {
+        let edit = |edit: MenuEdit| -> BoxFn<dyn Fn(&mut Cx<'_>)> {
             let menu = self.menu.clone();
-            Box::new(move |_| menu.push(edit.clone()))
+            BoxFn::new(Box::new(move |_| menu.push(edit.clone())))
         };
         let selected = self.selected_text();
         let has_selection = selected.is_some();
@@ -1281,9 +1282,12 @@ impl TextBuffer {
             (Some(Message::Undo), action(can_undo, edit(MenuEdit::Undo))),
             (Some(Message::Redo), action(can_redo, edit(MenuEdit::Redo))),
             (None, MenuItem::separator()),
-            (Some(Message::Cut), action(editable && copyable, cut)),
-            (Some(Message::Copy), action(copyable, copy)),
-            (Some(Message::Paste), action(editable, paste)),
+            (
+                Some(Message::Cut),
+                action(editable && copyable, BoxFn::new(cut)),
+            ),
+            (Some(Message::Copy), action(copyable, BoxFn::new(copy))),
+            (Some(Message::Paste), action(editable, BoxFn::new(paste))),
             (
                 Some(Message::Delete),
                 action(editable && has_selection, edit(MenuEdit::DeleteSelection)),

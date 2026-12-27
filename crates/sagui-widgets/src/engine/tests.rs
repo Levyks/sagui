@@ -1,4 +1,5 @@
 use super::*;
+use sagui_core::held::RcFn;
 use sagui_core::{
     geometry::{BoxConstraints, Point, Rect, Size},
     id::{NodeId, SignalId},
@@ -129,7 +130,7 @@ impl Look for Engine {
 }
 
 fn matcher(f: impl Fn(&Item, &str) -> bool + 'static) -> Matcher {
-    Rc::new(move |item, text| f(typed(item), text))
+    RcFn::new(Rc::new(move |item, text| f(typed(item), text)))
 }
 
 fn name_of(item: Option<&AnyItem>) -> &str {
@@ -1432,7 +1433,7 @@ fn a_key_is_forgotten_once_it_is_gone_and_nothing_holds_it() {
     assert_eq!(names.get(a).as_deref(), Some("a"));
     let held = Rc::new(Cell::new(true));
     let hold = held.clone();
-    engine.hold_keys(Rc::new(move |key| key == b && hold.get()));
+    engine.hold_keys(RcFn::new(Rc::new(move |key| key == b && hold.get())));
 
     source.set(Vec::new());
     host.run();

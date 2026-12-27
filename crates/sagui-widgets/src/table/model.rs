@@ -7,13 +7,14 @@ use super::picks::Picks;
 use crate::engine::{AnyKey, Engine, Sort, Sorter, Status, mount_row};
 use crate::scroll::RowKey;
 use crate::{BadgeTone, CheckState, MenuItem};
+use sagui_core::held::{BoxFn, RcFn};
 use sagui_core::{id::NodeId, tree::TreeLayoutCx};
 use std::rc::Rc;
 
 /// A mounted cell or detail view and how to tell it that its item changed.
 pub(crate) struct Mounted {
     pub node: NodeId,
-    pub touch: Box<dyn Fn()>,
+    pub touch: BoxFn<dyn Fn()>,
 }
 
 /// What [`Model::sync`] found.
@@ -114,7 +115,7 @@ pub(crate) struct Items {
     engine: Engine,
     picks: Box<dyn Picks>,
     readers: Rc<Readers>,
-    on_activate: Option<Rc<dyn Fn(AnyKey)>>,
+    on_activate: Option<RcFn<dyn Fn(AnyKey)>>,
     /// The column that names a row when there is no label.
     name_column: Option<usize>,
     /// The separators of the language, shared with the widget.
@@ -126,7 +127,7 @@ impl Items {
         engine: Engine,
         picks: Box<dyn Picks>,
         readers: Rc<Readers>,
-        on_activate: Option<Rc<dyn Fn(AnyKey)>>,
+        on_activate: Option<RcFn<dyn Fn(AnyKey)>>,
         name_column: Option<usize>,
         marks: Rc<std::cell::Cell<Marks>>,
     ) -> Self {

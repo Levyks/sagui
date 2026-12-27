@@ -1,6 +1,7 @@
 //! [`load`]: one thing fetched and shown, and [`task`]: something done when asked.
 
 use crate::label::localized_label;
+use sagui_core::held::{BoxFn, RcFn};
 use sagui_core::{
     geometry::{BoxConstraints, Point, Rect, Size},
     host::{ui_dispatcher, window_hidden},
@@ -51,11 +52,11 @@ struct Flight {
     quiet: bool,
 }
 
-type FailedView = Rc<dyn Fn(String, Rc<dyn Fn()>) -> AnyView>;
+type FailedView = RcFn<dyn Fn(String, RcFn<dyn Fn()>) -> AnyView>;
 
 #[derive(Default, Clone)]
 struct Looks {
-    loading: Option<Rc<dyn Fn() -> AnyView>>,
+    loading: Option<RcFn<dyn Fn() -> AnyView>>,
     failed: Option<FailedView>,
 }
 
@@ -361,7 +362,7 @@ impl<T: 'static> Load<T> {
     #[inline(never)]
     pub fn loading_view<V: View + 'static>(self, make: impl Fn() -> V + 'static) -> Self {
         self.looks
-            .update(|looks| looks.loading = Some(Rc::new(move || make().boxed())));
+            .update(|looks| looks.loading = Some(RcFn::new(Rc::new(move || make().boxed()))));
         self
     }
 
@@ -371,10 +372,12 @@ impl<T: 'static> Load<T> {
     #[inline(never)]
     pub fn error_view<V: View + 'static>(
         self,
-        make: impl Fn(String, Rc<dyn Fn()>) -> V + 'static,
+        make: impl Fn(String, RcFn<dyn Fn()>) -> V + 'static,
     ) -> Self {
         self.looks.update(|looks| {
-            looks.failed = Some(Rc::new(move |message, retry| make(message, retry).boxed()));
+            looks.failed = Some(RcFn::new(Rc::new(move |message, retry| {
+                make(message, retry).boxed()
+            })));
         });
         self
     }
@@ -394,7 +397,7 @@ impl<T: 'static> Load<T> {
         let error = self.error;
         LoadView {
             modifiers: Default::default(),
-            key: Box::new(move || {
+            key: BoxFn::new(Box::new(move || {
                 let value = seen.with(Option::is_some);
                 let error = error.get();
                 let flight = flight.get();
@@ -412,14 +415,14 @@ impl<T: 'static> Load<T> {
                     marked: value && flight.marked,
                     due: due.get(),
                 }
-            }),
-            content: Box::new(move || {
+            })),
+            content: BoxFn::new(Box::new(move || {
                 let value = self.value.get_untracked().expect("there is a value");
                 show(value).boxed()
-            }),
+            })),
             looks: self.looks,
-            retry: Rc::new(move || self.retry()),
-            take_due: Box::new(move || self.take_due()),
+            retry: RcFn::new(Rc::new(move || self.retry())),
+            take_due: BoxFn::new(Box::new(move || self.take_due())),
             shared,
         }
     }
@@ -445,11 +448,11 @@ struct Key {
 /// The view made by [`Load::view`].
 pub struct LoadView {
     modifiers: sagui_core::tree::Modifiers,
-    key: Box<dyn Fn() -> Key>,
-    content: Box<dyn Fn() -> AnyView>,
+    key: BoxFn<dyn Fn() -> Key>,
+    content: BoxFn<dyn Fn() -> AnyView>,
     looks: RwSignal<Looks>,
-    retry: Rc<dyn Fn()>,
-    take_due: Box<dyn Fn()>,
+    retry: RcFn<dyn Fn()>,
+    take_due: BoxFn<dyn Fn()>,
     shared: Rc<Shared>,
 }
 
@@ -689,10 +692,10 @@ fn default_loading(gap: f64) -> impl View {
 type Done<T> = Box<dyn FnOnce(Option<Result<T, String>>)>;
 
 /// What is told of an answer, kept to be called once it is there.
-type Then<T> = RefCell<Option<Rc<dyn Fn(T)>>>;
+type Then<T> = RefCell<Option<RcFn<dyn Fn(T)>>>;
 
 struct Acting<A, T: 'static> {
-    start: Box<dyn Fn(A, Done<T>) -> Option<Task>>,
+    start: BoxFn<dyn Fn(A, Done<T>) -> Option<Task>>,
     succeeded: Then<T>,
     failed: Then<String>,
     task: RefCell<Option<Task>>,
@@ -748,11 +751,11 @@ where
     let dispatcher = ui_dispatcher()
         .expect("task() needs a mounted view in a tree with a dispatcher (UiTree::set_dispatcher)");
     let acting = Rc::new(Acting {
-        start: Box::new(move |argument, done: Done<T>| {
+        start: BoxFn::new(Box::new(move |argument, done: Done<T>| {
             start(&dispatcher, work(argument), move |answer| {
                 done(answer.map(|answer| answer.map_err(|error| error.to_string())));
             })
-        }),
+        })),
         succeeded: RefCell::new(None),
         failed: RefCell::new(None),
         task: RefCell::new(None),
@@ -839,14 +842,14 @@ impl<A: 'static, T: 'static> Action<A, T> {
     /// dialog or refresh a list.
     #[inline(never)]
     pub fn on_success(self, then: impl Fn(T) + 'static) -> Self {
-        *self.acting.get_untracked().succeeded.borrow_mut() = Some(Rc::new(then));
+        *self.acting.get_untracked().succeeded.borrow_mut() = Some(RcFn::new(Rc::new(then)));
         self
     }
 
     /// Runs on the UI thread with the message of a failed run, to show a toast.
     #[inline(never)]
     pub fn on_error(self, then: impl Fn(String) + 'static) -> Self {
-        *self.acting.get_untracked().failed.borrow_mut() = Some(Rc::new(then));
+        *self.acting.get_untracked().failed.borrow_mut() = Some(RcFn::new(Rc::new(then)));
         self
     }
 }

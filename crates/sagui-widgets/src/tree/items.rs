@@ -12,6 +12,7 @@ use crate::{
     repeated::Told,
     scroll::RowKey,
 };
+use sagui_core::held::RcFn;
 use sagui_core::{
     id::NodeId,
     platform::UiDispatcher,
@@ -335,7 +336,7 @@ impl<K: Clone + Eq + Hash + 'static> TreeItems for Keyed<K> {
     }
     fn retrier(&self) -> crate::status::Retry {
         let engine = self.engine.clone();
-        std::rc::Rc::new(move || engine.retry())
+        RcFn::new(std::rc::Rc::new(move || engine.retry()))
     }
     fn search(&self, text: &str) {
         self.engine.set_text(text);

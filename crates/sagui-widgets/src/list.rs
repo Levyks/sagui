@@ -23,6 +23,7 @@ use crate::{
     virtual_rows::{Built, RowViews, VirtualRows},
 };
 use rustc_hash::FxHashSet;
+use sagui_core::held::{BoxFn, RcFn};
 use sagui_core::{
     color::Color,
     event::{Event, Key, Modifiers, MouseButton, Propagation},
@@ -39,10 +40,10 @@ use sagui_core::{
 use std::{cell::Cell, hash::Hash, marker::PhantomData, ops::Range, rc::Rc};
 
 /// Builds a row's own view. The key is for state that follows it.
-pub(crate) type ItemView = Rc<dyn Fn(AnyRow, AnyKey) -> AnyView>;
+pub(crate) type ItemView = RcFn<dyn Fn(AnyRow, AnyKey) -> AnyView>;
 /// Finds search text in a label.
 pub(crate) type Mark = fn(&str, &str) -> Option<Range<usize>>;
-type Activate = Rc<dyn Fn(AnyKey)>;
+type Activate = RcFn<dyn Fn(AnyKey)>;
 /// Also gets the search text, if the list has one.
 type MakeFold = fn(Keyed, Option<RwSignal<String>>) -> Box<dyn PaneFold>;
 type MakeEngine = Box<dyn FnOnce(Rules) -> Engine>;
@@ -1479,7 +1480,7 @@ impl Widget for ListPane {
 }
 
 type MountRow =
-    fn(&Engine, &Rows, &mut TreeLayoutCx<'_>, AnyKey, &ItemView) -> (NodeId, Box<dyn Fn()>);
+    fn(&Engine, &Rows, &mut TreeLayoutCx<'_>, AnyKey, &ItemView) -> (NodeId, BoxFn<dyn Fn()>);
 
 /// The views of rows and what mounts them. Only [`RowView::new`] names that, so
 /// that a list of texts links none of it.
@@ -1816,7 +1817,7 @@ impl ListModel for ListData {
 
     fn retry(&self) -> Retry {
         let engine = self.engine.clone();
-        Rc::new(move || engine.retry())
+        RcFn::new(Rc::new(move || engine.retry()))
     }
 }
 
@@ -1978,7 +1979,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// Rows take the height of their view, at least the theme's row height.
     #[inline(never)]
     pub fn item<V: View + 'static>(mut self, f: impl Fn(Row<T>) -> V + 'static) -> Self {
-        self.plain.rows.view = Some(RowView::new(Rc::new(move |row, _| f(row.of()).boxed())));
+        self.plain.rows.view = Some(RowView::new(RcFn::new(Rc::new(move |row, _| {
+            f(row.of()).boxed()
+        }))));
         self
     }
 
@@ -2160,9 +2163,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     #[inline(never)]
     pub fn on_activate(mut self, f: impl Fn(&K) + 'static) -> Self {
         let names = self.names.clone();
-        self.plain.on_activate = Some(Rc::new(move |key| {
+        self.plain.on_activate = Some(RcFn::new(Rc::new(move |key| {
             names.get(key).as_ref().into_iter().for_each(&f);
-        }));
+        })));
         self
     }
 
@@ -2202,7 +2205,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// Shown when there are no rows. Default: a localized "No items".
     #[inline(never)]
     pub fn empty<V: View + 'static>(mut self, f: impl Fn() -> V + 'static) -> Self {
-        self.plain.status.empty = Some(Rc::new(move || f().boxed()));
+        self.plain.status.empty = Some(RcFn::new(Rc::new(move || f().boxed())));
         self
     }
 
@@ -2210,7 +2213,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// rows or after them. Default: a localized "Loading".
     #[inline(never)]
     pub fn loading<V: View + 'static>(mut self, f: impl Fn() -> V + 'static) -> Self {
-        self.plain.status.loading = Some(Rc::new(move || f().boxed()));
+        self.plain.status.loading = Some(RcFn::new(Rc::new(move || f().boxed())));
         self
     }
 
@@ -2220,9 +2223,11 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     #[inline(never)]
     pub fn failed<V: View + 'static>(
         mut self,
-        f: impl Fn(String, Rc<dyn Fn()>) -> V + 'static,
+        f: impl Fn(String, RcFn<dyn Fn()>) -> V + 'static,
     ) -> Self {
-        self.plain.status.failed = Some(Rc::new(move |message, retry| f(message, retry).boxed()));
+        self.plain.status.failed = Some(RcFn::new(Rc::new(move |message, retry| {
+            f(message, retry).boxed()
+        })));
         self
     }
 
@@ -2288,10 +2293,10 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
 /// Whether a row has the text searched for.
 fn matcher(label: Option<Read<String>>) -> Matcher {
     let finder = std::cell::RefCell::new(crate::fold::Finder::default());
-    Rc::new(move |item, text| {
+    RcFn::new(Rc::new(move |item, text| {
         let label = label.as_ref().map(|label| label(item));
         finder.borrow_mut().matches(text, label)
-    })
+    }))
 }
 
 /// The rest of the search. Call once the matcher is set.
@@ -2391,7 +2396,9 @@ mod tests {
             };
             let selection = Selection::Single(single(selected.bind(), &Names::new()));
             let mut data = ListData::new(engine, rows, Some(selection));
-            data.on_activate = Some(Rc::new(move |n| log.borrow_mut().push(n.0 as u32)));
+            data.on_activate = Some(RcFn::new(Rc::new(move |n| {
+                log.borrow_mut().push(n.0 as u32)
+            })));
             let style = PaneStyle {
                 picker: Some(Picker::new(8)),
                 separators: false,

@@ -10,6 +10,7 @@ use crate::engine::Status;
 use crate::rich_text::{Cutter, TextTrimming};
 use crate::scroll::{Reveal, ScrollLink, Scrollbar, ScrollbarOutcome, reveal_offset};
 use rustc_hash::FxHashSet;
+use sagui_core::held::RcFn;
 use sagui_core::{
     color::Color,
     event::{Event, Propagation},
@@ -150,10 +151,10 @@ impl Words {
 /// What to show instead of rows.
 #[derive(Default)]
 pub(crate) struct Slots {
-    pub empty: Option<Rc<dyn Fn() -> AnyView>>,
-    pub loading: Option<Rc<dyn Fn() -> AnyView>>,
+    pub empty: Option<RcFn<dyn Fn() -> AnyView>>,
+    pub loading: Option<RcFn<dyn Fn() -> AnyView>>,
     #[allow(clippy::type_complexity)]
-    pub failed: Option<Rc<dyn Fn(String, Rc<dyn Fn()>) -> AnyView>>,
+    pub failed: Option<RcFn<dyn Fn(String, RcFn<dyn Fn()>) -> AnyView>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -199,7 +200,7 @@ pub(crate) const DETAIL: usize = usize::MAX;
 
 /// Draws a line of a cell in its own way. `false` to draw it as usual.
 pub(crate) type Highlight =
-    Rc<dyn Fn(&mut PaintCx<'_>, &str, Point, f64, &FontSpec, Color) -> bool>;
+    RcFn<dyn Fn(&mut PaintCx<'_>, &str, Point, f64, &FontSpec, Color) -> bool>;
 
 /// Everything but the model, the plugins and the realized cells.
 pub(crate) struct Core {
@@ -1339,7 +1340,7 @@ impl Inner {
                     let view = self.slots.failed.clone();
                     let message = self.core.failure().unwrap_or_default();
                     let table = self.core.state;
-                    let retry: Rc<dyn Fn()> = Rc::new(move || table.retry());
+                    let retry: RcFn<dyn Fn()> = RcFn::new(Rc::new(move || table.retry()));
                     Some(match view {
                         Some(view) => cx.mount_child(|| view(message, retry)),
                         None => crate::status::mount_default_failed(cx, message, retry),

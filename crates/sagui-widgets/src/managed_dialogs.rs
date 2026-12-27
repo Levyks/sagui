@@ -11,6 +11,7 @@ use crate::label::{IntoTextSource, TextSource, label, localized_label};
 use crate::list::list;
 use crate::stack::{hstack, vstack};
 use crate::textbox::text_box;
+use sagui_core::held::BoxFn;
 use sagui_core::id::NodeId;
 use sagui_core::localization::Message;
 use sagui_core::reactive::{Bind, Binding, Effect, Memo, RwSignal};
@@ -40,7 +41,7 @@ impl MessageButton {
         Self {
             label: label.into_text_source(),
             role,
-            on_click: Box::new(on_click),
+            on_click: BoxFn::new(Box::new(on_click)),
         }
     }
 }

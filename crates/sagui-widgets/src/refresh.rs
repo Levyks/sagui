@@ -4,6 +4,7 @@ use rustc_hash::FxHashSet;
 use sagui_core::animation::Transition;
 use sagui_core::event::{Event, Key, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::held::BoxFn;
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
@@ -41,7 +42,7 @@ pub fn pull_to_refresh<V: View>(
         modifiers: Default::default(),
         view: view.into_child(),
         busy: busy.into_reactive(),
-        refresh: Box::new(refresh),
+        refresh: BoxFn::new(Box::new(refresh)),
     }
 }
 
@@ -50,7 +51,7 @@ pub struct PullToRefresh {
     modifiers: sagui_core::tree::Modifiers,
     view: sagui_core::tree::AnyView,
     busy: ReactiveProp<bool>,
-    refresh: Box<dyn FnMut()>,
+    refresh: BoxFn<dyn FnMut()>,
 }
 
 impl PullToRefresh {
@@ -83,7 +84,7 @@ impl View for PullToRefresh {
 struct Refresh {
     source: ReactiveProp<bool>,
     busy: bool,
-    refresh: Box<dyn FnMut()>,
+    refresh: BoxFn<dyn FnMut()>,
     /// How far the mark has come down under the finger.
     pull: f64,
     held: bool,

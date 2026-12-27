@@ -6,6 +6,7 @@ use crate::table::tip::Tip;
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::held::BoxFn;
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, RwSignal, signal};
 use sagui_core::render::PaintCx;
@@ -51,7 +52,7 @@ impl RepeatButton {
 
     #[inline(never)]
     pub fn on_click_with(mut self, f: impl FnMut(&mut Cx<'_>) + 'static) -> Self {
-        self.on_click = Some(Box::new(f));
+        self.on_click = Some(BoxFn::new(Box::new(f)));
         self
     }
 

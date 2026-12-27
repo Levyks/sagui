@@ -6,6 +6,7 @@ use crate::label::TextSource;
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::held::{BoxFn, RcFn};
 use sagui_core::host::{TodaySource, today_source};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::Localization;
@@ -30,7 +31,7 @@ pub enum CalendarMode {
     Decade,
 }
 
-type Disabled = Rc<dyn Fn(SimpleDate) -> bool>;
+type Disabled = RcFn<dyn Fn(SimpleDate) -> bool>;
 pub(crate) type Span = Option<(SimpleDate, SimpleDate)>;
 
 /// The dates that can be chosen.
@@ -101,21 +102,21 @@ macro_rules! limit_methods {
             mut self,
             disabled: impl Fn(crate::date::SimpleDate) -> bool + 'static,
         ) -> Self {
-            self.$($limits).+.disabled = Some(std::rc::Rc::new(disabled));
+            self.$($limits).+.disabled = Some(sagui_core::held::RcFn::new(std::rc::Rc::new(disabled)));
             self
         }
     };
 }
 pub(crate) use limit_methods;
 
-pub(crate) type Choose = Rc<dyn Fn(SimpleDate, SimpleDate, &mut Cx<'_>)>;
+pub(crate) type Choose = RcFn<dyn Fn(SimpleDate, SimpleDate, &mut Cx<'_>)>;
 
-type Change = Box<dyn FnMut(SimpleDate, &mut Cx<'_>)>;
+type Change = BoxFn<dyn FnMut(SimpleDate, &mut Cx<'_>)>;
 
 /// Where a grid reads its selection and sends the choice. A single date is a
 /// range that starts and ends on it.
 pub(crate) struct Source {
-    pub value: Rc<dyn Fn() -> Span>,
+    pub value: RcFn<dyn Fn() -> Span>,
     pub choose: Choose,
     pub limits: Rc<Limits>,
 }
@@ -165,7 +166,7 @@ impl Calendar {
         mut self,
         handler: impl FnMut(SimpleDate, &mut Cx<'_>) + 'static,
     ) -> Self {
-        self.change = Some(Box::new(handler));
+        self.change = Some(BoxFn::new(Box::new(handler)));
         self
     }
 
@@ -181,13 +182,13 @@ impl View for Calendar {
         let modifiers = std::mem::take(&mut self.modifiers);
         let (read, write) = (self.selected.clone(), self.selected);
         let source = Source {
-            value: Rc::new(move || {
+            value: RcFn::new(Rc::new(move || {
                 let date = read.get();
                 Some((date, date))
-            }),
+            })),
             choose: {
                 let change = self.change.map(std::cell::RefCell::new);
-                Rc::new(move |date, _, cx| {
+                RcFn::new(Rc::new(move |date, _, cx| {
                     let chosen = write.with(|old| *old == date);
                     write.set(date);
                     // A handler which chooses again from within is not told of it.
@@ -197,7 +198,7 @@ impl View for Calendar {
                     {
                         change(date, cx);
                     }
-                })
+                }))
             },
             limits: Rc::new(self.limits),
         };
@@ -332,21 +333,21 @@ impl View for Panel {
                 });
             }
         };
-        add(tree, Face::Previous, Box::new(step(-1)));
+        add(tree, Face::Previous, BoxFn::new(Box::new(step(-1))));
         for index in 0..2u8 {
-            add(tree, Face::Title(index), Box::new(title(index)));
+            add(tree, Face::Title(index), BoxFn::new(Box::new(title(index))));
         }
-        add(tree, Face::Next, Box::new(step(1)));
+        add(tree, Face::Next, BoxFn::new(Box::new(step(1))));
         let has_presets = !self.presets.is_empty();
         for (label, (from, to)) in self.presets {
             let choose = self.source.choose.clone();
             add(
                 tree,
                 Face::Preset(label),
-                Box::new(move |cx| {
+                BoxFn::new(Box::new(move |cx| {
                     choose(from.min(to), from.max(to), cx);
                     cx.choose_popup();
-                }),
+                })),
             );
         }
         let tree_theme = &tree.theme();
@@ -1156,7 +1157,7 @@ fn preset_places(
         .collect()
 }
 
-type Press = Box<dyn FnMut(&mut Cx<'_>)>;
+type Press = BoxFn<dyn FnMut(&mut Cx<'_>)>;
 
 enum Face {
     Previous,
@@ -1365,7 +1366,7 @@ fn chevron(
 }
 
 /// The width of a popup from the theme and the room there is.
-pub(crate) type SurfaceWidth = Box<dyn Fn(&Theme, f64) -> f64>;
+pub(crate) type SurfaceWidth = BoxFn<dyn Fn(&Theme, f64) -> f64>;
 
 /// A popup surface around content that scrolls in a window too short for it.
 pub(crate) struct Floating<V> {

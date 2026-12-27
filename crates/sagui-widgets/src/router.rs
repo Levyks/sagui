@@ -15,6 +15,7 @@ pub use path::{PathParts, RoutePath};
 pub use routes::link_routes;
 pub use view::RouterView;
 
+use sagui_core::held::{BoxFn, RcFn};
 use sagui_core::host::RouteStep;
 use sagui_core::reactive::{RwSignal, on_cleanup, signal, untracked};
 use sagui_core::tree::View;
@@ -63,7 +64,7 @@ fn entry<R>(route: R) -> Rc<Entry<R>> {
 /// How many pages a history holds. Older ones are forgotten.
 const LIMIT: usize = 100;
 
-type Allow<R> = Rc<dyn Fn(Leaving<R>) -> bool>;
+type Allow<R> = RcFn<dyn Fn(Leaving<R>) -> bool>;
 
 struct Guard<R: 'static> {
     id: u64,
@@ -76,11 +77,11 @@ struct Guard<R: 'static> {
 struct Paths<R: 'static> {
     write: fn(&R) -> String,
     read: fn(&str) -> Option<R>,
-    unknown: Box<dyn Fn(&str) -> R>,
+    unknown: BoxFn<dyn Fn(&str) -> R>,
 }
 
 /// How a host hears of the changes of page.
-type Told = Rc<dyn Fn(RouteStep)>;
+type Told = RcFn<dyn Fn(RouteStep)>;
 
 /// What a router keeps that nothing on screen follows.
 struct Side<R: 'static> {
@@ -325,7 +326,10 @@ impl<R: Clone + PartialEq + 'static> Router<R> {
     /// Alt+Right and the back and forward buttons of a mouse move through them.
     #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
     pub fn view<V: View>(self, page: impl Fn(R) -> V + 'static) -> RouterView<R> {
-        RouterView::new(self, Rc::new(move |tree, route| page(route).build(tree)))
+        RouterView::new(
+            self,
+            RcFn::new(Rc::new(move |tree, route| page(route).build(tree))),
+        )
     }
 
     /// Asks `allow` before a page is left. `true` lets it happen. On `false` the
@@ -353,7 +357,7 @@ impl<R: Clone + PartialEq + 'static> Router<R> {
             self.state
                 .with_untracked(|history| history.entries.iter().any(|entry| entry.key == *key))
         });
-        let allow: Allow<R> = Rc::new(allow);
+        let allow: Allow<R> = RcFn::new(Rc::new(allow));
         side.guards.borrow_mut().push(Guard { id, page, allow });
         on_cleanup(move || side.guards.borrow_mut().retain(|guard| guard.id != id));
     }

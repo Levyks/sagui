@@ -3,6 +3,7 @@
 use crate::button::{Button, localized_button};
 use crate::chrome;
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
+use sagui_core::held::BoxFn;
 use sagui_core::id::NodeId;
 use sagui_core::localization::Message;
 use sagui_core::render::PaintCx;
@@ -11,7 +12,7 @@ use sagui_core::tree::{
 };
 use smallvec::SmallVec;
 
-pub(crate) type Tool = (Message, Box<dyn Fn(&mut Cx<'_>)>);
+pub(crate) type Tool = (Message, BoxFn<dyn Fn(&mut Cx<'_>)>);
 
 /// Below the text the handles need this much.
 const HANDLES: f64 = 26.0;

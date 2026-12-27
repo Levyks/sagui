@@ -27,6 +27,7 @@ use crate::{
 };
 use actions::{Action, WithActions};
 use field::{Chosen, Link, Model, Open, SelectField};
+use sagui_core::held::{BoxFn, RcFn};
 use sagui_core::{
     id::NodeId,
     localization::Message,
@@ -44,13 +45,13 @@ use std::{
 /// Rows a dropdown shows before it scrolls.
 const MAX_ROWS: usize = 8;
 
-type Slot = Rc<dyn Fn() -> AnyView>;
-type FailedSlot = Rc<dyn Fn(String, Rc<dyn Fn()>) -> AnyView>;
-type ValueView = Rc<dyn Fn(AnyRow) -> AnyView>;
-type Missing = Rc<dyn Fn(AnyKey) -> Option<String>>;
+type Slot = RcFn<dyn Fn() -> AnyView>;
+type FailedSlot = RcFn<dyn Fn(String, RcFn<dyn Fn()>) -> AnyView>;
+type ValueView = RcFn<dyn Fn(AnyRow) -> AnyView>;
+type Missing = RcFn<dyn Fn(AnyKey) -> Option<String>>;
 /// Makes the key for a text. Without `true` it only tells what stands for one
 /// that was made before.
-type Custom = Rc<dyn Fn(&str, bool) -> Option<AnyKey>>;
+type Custom = RcFn<dyn Fn(&str, bool) -> Option<AnyKey>>;
 type MakeMatcher = Box<dyn FnOnce(Read<String>) -> Matcher>;
 type MakeEngine = Box<dyn FnOnce(Rules) -> Engine>;
 type MakeCommand = fn(&Rc<Shared>, &UiTree) -> Action;
@@ -93,7 +94,7 @@ impl<K: Clone + PartialEq + 'static> SelectValue<K> for Vec<K> {
 /// are tracked.
 #[derive(Clone)]
 pub struct OptionState {
-    selected: Rc<dyn Fn() -> bool>,
+    selected: RcFn<dyn Fn() -> bool>,
     query: RwSignal<String>,
 }
 
@@ -109,7 +110,7 @@ impl OptionState {
     }
 }
 
-type OptionView = Rc<dyn Fn(AnyRow, OptionState) -> AnyView>;
+type OptionView = RcFn<dyn Fn(AnyRow, OptionState) -> AnyView>;
 /// Makes the view of [`Select::option`] for the rows of a pane. Only the builder
 /// method names it, so a select without one does not link it.
 type MakeOption = fn(OptionView, RwSignal<Vec<AnyKey>>, RwSignal<String>) -> RowView;
@@ -147,7 +148,7 @@ struct Shared {
 }
 
 /// A mounted value view and how to tell it that its item changed.
-type Mounted = (NodeId, Box<dyn Fn()>);
+type Mounted = (NodeId, BoxFn<dyn Fn()>);
 
 impl Shared {
     /// The text of the item with this key, shown or not.
@@ -179,20 +180,20 @@ fn make_option(
     mirror: RwSignal<Vec<AnyKey>>,
     query: RwSignal<String>,
 ) -> RowView {
-    RowView::new(Rc::new(move |row, key: AnyKey| {
+    RowView::new(RcFn::new(Rc::new(move |row, key: AnyKey| {
         let state = OptionState {
-            selected: Rc::new(move || mirror.with(|keys| keys.contains(&key))),
+            selected: RcFn::new(Rc::new(move || mirror.with(|keys| keys.contains(&key)))),
             query,
         };
         option(row, state)
-    }))
+    })))
 }
 
 /// The values behind the field.
 struct Values {
     shared: Rc<Shared>,
-    read: Box<dyn Fn() -> Vec<AnyKey>>,
-    write: Box<dyn Fn(Vec<AnyKey>)>,
+    read: BoxFn<dyn Fn() -> Vec<AnyKey>>,
+    write: BoxFn<dyn Fn(Vec<AnyKey>)>,
     /// The application's keys when last seen.
     seen: Vec<AnyKey>,
     chosen: Vec<Chosen>,
@@ -441,9 +442,11 @@ fn select_all_command(shared: &Rc<Shared>, tree: &UiTree) -> Action {
     let text = localized(tree, Message::SelectAll);
     let (state, run) = (shared.clone(), shared.clone());
     Action {
-        text: Box::new(move || Some(text.clone())),
-        check: Some(Box::new(move || all_of(&state, &offered(&state)))),
-        run: Box::new(move || {
+        text: BoxFn::new(Box::new(move || Some(text.clone()))),
+        check: Some(BoxFn::new(Box::new(move || {
+            all_of(&state, &offered(&state))
+        }))),
+        run: BoxFn::new(Box::new(move || {
             let keys = offered(&run);
             let clear = reactive::untracked(|| all_of(&run, &keys)) == CheckState::Checked;
             let max = run.config.max;
@@ -460,7 +463,7 @@ fn select_all_command(shared: &Rc<Shared>, tree: &UiTree) -> Action {
                     }
                 }
             });
-        }),
+        })),
     }
 }
 
@@ -486,13 +489,13 @@ fn create_command(shared: &Rc<Shared>, tree: &UiTree) -> Action {
     let template = localized(tree, Message::Create);
     let (shown, run) = (shared.clone(), shared.clone());
     Action {
-        text: Box::new(move || {
+        text: BoxFn::new(Box::new(move || {
             let text = shown.query.get();
             let text = text.trim();
             creatable(&shown, text, false).map(|_| template.replace("{}", text))
-        }),
+        })),
         check: None,
-        run: Box::new(move || {
+        run: BoxFn::new(Box::new(move || {
             let text = reactive::untracked(|| run.query.get());
             let text = text.trim();
             let Some(key) = reactive::untracked(|| creatable(&run, text, true)) else {
@@ -509,7 +512,7 @@ fn create_command(shared: &Rc<Shared>, tree: &UiTree) -> Action {
             } else {
                 run.mirror.set(vec![key]);
             }
-        }),
+        })),
     }
 }
 
@@ -522,7 +525,9 @@ struct Search {
 
 fn matcher(label: Read<String>) -> Matcher {
     let finder = std::cell::RefCell::new(crate::fold::Finder::default());
-    Rc::new(move |item, text| finder.borrow_mut().matches(text, [label(item)]))
+    RcFn::new(Rc::new(move |item, text| {
+        finder.borrow_mut().matches(text, [label(item)])
+    }))
 }
 
 /// The state of a [`Select`] that has no rules yet, so
@@ -813,7 +818,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
         mut self,
         f: impl Fn(Row<T>, OptionState) -> W + 'static,
     ) -> Self {
-        let view: OptionView = Rc::new(move |row, state| f(row.of(), state).boxed());
+        let view: OptionView = RcFn::new(Rc::new(move |row, state| f(row.of(), state).boxed()));
         self.config.option = Some((view, make_option));
         self
     }
@@ -822,7 +827,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
     /// for one item, and only while the item is among the items.
     #[inline(never)]
     pub fn value_view<W: View + 'static>(mut self, f: impl Fn(Row<T>) -> W + 'static) -> Self {
-        self.config.value_view = Some(Rc::new(move |row| f(row.of()).boxed()));
+        self.config.value_view = Some(RcFn::new(Rc::new(move |row| f(row.of()).boxed())));
         self
     }
 
@@ -830,14 +835,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
     /// items".
     #[inline(never)]
     pub fn empty<W: View + 'static>(mut self, f: impl Fn() -> W + 'static) -> Self {
-        self.config.empty = Some(Rc::new(move || f().boxed()));
+        self.config.empty = Some(RcFn::new(Rc::new(move || f().boxed())));
         self
     }
 
     /// Shown in the dropdown while items load, instead of "Loading…".
     #[inline(never)]
     pub fn loading<W: View + 'static>(mut self, f: impl Fn() -> W + 'static) -> Self {
-        self.config.loading = Some(Rc::new(move || f().boxed()));
+        self.config.loading = Some(RcFn::new(Rc::new(move || f().boxed())));
         self
     }
 
@@ -848,9 +853,11 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
     #[inline(never)]
     pub fn failed<W: View + 'static>(
         mut self,
-        f: impl Fn(String, Rc<dyn Fn()>) -> W + 'static,
+        f: impl Fn(String, RcFn<dyn Fn()>) -> W + 'static,
     ) -> Self {
-        self.config.failed = Some(Rc::new(move |message, retry| f(message, retry).boxed()));
+        self.config.failed = Some(RcFn::new(Rc::new(move |message, retry| {
+            f(message, retry).boxed()
+        })));
         self
     }
 
@@ -859,7 +866,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
     #[inline(never)]
     pub fn missing_label(mut self, f: impl Fn(&K) -> String + 'static) -> Self {
         let names = self.names.clone();
-        self.config.missing = Some(Rc::new(move |key| names.get(key).as_ref().map(&f)));
+        self.config.missing = Some(RcFn::new(Rc::new(move |key| {
+            names.get(key).as_ref().map(&f)
+        })));
         self
     }
 
@@ -884,7 +893,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
     pub fn search_by(mut self, f: impl Fn(&T, &str) -> bool + 'static) -> Self {
         self = self.search();
         if let Some(search) = &mut self.search {
-            search.matcher = Box::new(move |_| Rc::new(move |item, text| f(typed(item), text)));
+            search.matcher =
+                Box::new(move |_| RcFn::new(Rc::new(move |item, text| f(typed(item), text))));
             search.narrows = false;
         }
         self
@@ -905,14 +915,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
     pub fn allow_custom(mut self, f: impl Fn(&str) -> Option<K> + 'static) -> Self {
         self = self.search();
         let names = self.names.clone();
-        self.config.custom = Some(Rc::new(move |text, make| {
+        self.config.custom = Some(RcFn::new(Rc::new(move |text, make| {
             let key = f(text)?;
             Some(if make {
                 names.keep(&key)
             } else {
                 names.find(&key)
             })
-        }));
+        })));
         self.config.create = Some(create_command);
         self.config.wrap = Some(wrap);
         self
@@ -984,7 +994,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
         self.value
             .options
             .validator
-            .push(Box::new(move |value| f(value).map_err(Into::into)));
+            .push(BoxFn::new(Box::new(move |value| {
+                f(value).map_err(Into::into)
+            })));
         self.ruled()
     }
 
@@ -1008,7 +1020,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
         mut self,
         f: impl FnMut(V, &mut Cx<'_>) + 'static,
     ) -> Select<T, K, V, HasRules> {
-        self.value.options.change = Some(Box::new(f));
+        self.value.options.change = Some(BoxFn::new(Box::new(f)));
         self.ruled()
     }
 
@@ -1097,12 +1109,12 @@ fn connect(
     });
     // What is chosen may have no item, and still has to be written.
     let holder = Rc::downgrade(&shared);
-    shared.engine.hold_keys(Rc::new(move |key| {
+    shared.engine.hold_keys(RcFn::new(Rc::new(move |key| {
         holder.upgrade().is_some_and(|shared| {
             shared.known.borrow().contains_key(&key)
                 || shared.mirror.with_untracked(|keys| keys.contains(&key))
         })
-    }));
+    })));
     let face = Face {
         placeholder: plain.placeholder,
         style: plain.style,
@@ -1131,12 +1143,12 @@ fn build<K: Clone + Eq + Hash + 'static, V: SelectValue<K>>(
     let write = binding.clone();
     let values = Box::new(Values {
         shared,
-        read: Box::new(read),
-        write: Box::new(move |keys| {
+        read: BoxFn::new(Box::new(read)),
+        write: BoxFn::new(Box::new(move |keys| {
             write.set(V::from_keys(
                 keys.iter().filter_map(|&key| names.get(key)).collect(),
             ))
-        }),
+        })),
         seen: keys,
         chosen: Vec::new(),
         revision: 0,

@@ -8,6 +8,7 @@ use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
+use sagui_core::held::{BoxFn, RcFn};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::line_break::{self, LineBreaks, is_break_space, largest_fit};
 use sagui_core::localization::{Localization, Message};
@@ -1051,14 +1052,16 @@ impl Run {
     #[inline(never)]
     pub fn link(mut self, on_click: impl FnMut(&mut Cx<'_>) + 'static) -> Self {
         self.underline = true;
-        self.link = Some(crate::markup_link::Link::new(Box::new(on_click)));
+        self.link = Some(crate::markup_link::Link::new(BoxFn::new(Box::new(
+            on_click,
+        ))));
         self
     }
 }
 
 pub enum MarkupSource {
     Static(Vec<Run>),
-    Dynamic(std::rc::Rc<dyn Fn() -> Vec<Run> + 'static>),
+    Dynamic(RcFn<dyn Fn() -> Vec<Run> + 'static>),
 }
 
 pub trait IntoMarkupSource {
@@ -1073,7 +1076,7 @@ impl IntoMarkupSource for Vec<Run> {
 
 impl<F: Fn() -> Vec<Run> + 'static> IntoMarkupSource for F {
     fn into_markup_source(self) -> MarkupSource {
-        MarkupSource::Dynamic(std::rc::Rc::new(self))
+        MarkupSource::Dynamic(RcFn::new(std::rc::Rc::new(self)))
     }
 }
 
@@ -1110,7 +1113,7 @@ impl MarkupTextBlock {
 }
 
 struct MarkupTextBlockWidget {
-    source_runs: Option<std::rc::Rc<dyn Fn() -> Vec<Run> + 'static>>,
+    source_runs: Option<RcFn<dyn Fn() -> Vec<Run> + 'static>>,
     source_font_size: Option<ReactiveProp<f64>>,
     source_padding: ReactiveProp<Insets>,
     padding: Insets,

@@ -3,6 +3,7 @@
 use super::column::{Marks, Readers};
 use super::grid::{Highlight, Inner, Plugin};
 use crate::engine::{Keyed, Matcher};
+use sagui_core::held::{BoxFn, RcFn};
 use sagui_core::{
     color::Color,
     geometry::Point,
@@ -24,18 +25,18 @@ struct Search {
     weight: Rc<Cell<FontWeight>>,
     paint: Highlight,
     /// Asks about every row again when numbers are written another way.
-    remark: Box<dyn FnMut()>,
+    remark: BoxFn<dyn FnMut()>,
 }
 
 /// Whether a row has the text searched for.
 pub(super) fn matcher(readers: Rc<Readers>, marks: Rc<Cell<Marks>>) -> Matcher {
     let finder = RefCell::new(crate::fold::Finder::default());
-    Rc::new(move |item, text| {
+    RcFn::new(Rc::new(move |item, text| {
         let marks = marks.get();
         let columns = readers.columns.iter().filter(|column| column.has_text());
         let row = columns.map(|column| column.text(item, marks));
         finder.borrow_mut().matches(text, row)
-    })
+    }))
 }
 
 /// The rest of the search. Call once the matcher is set.
@@ -50,8 +51,8 @@ pub(super) fn plugin(
     let plugin = build_plugin(
         marks,
         source,
-        Rc::new(move |text| searched.set_text(text)),
-        Box::new(move || engine.forget_matches()),
+        RcFn::new(Rc::new(move |text| searched.set_text(text))),
+        BoxFn::new(Box::new(move || engine.forget_matches())),
     );
     // Text there from the start is asked for at once, not after a pause. It is known
     // only now: asking before would load every row first.
@@ -64,8 +65,8 @@ pub(super) fn plugin(
 fn build_plugin(
     marks: Rc<Cell<Marks>>,
     source: ReactiveProp<String>,
-    set_text: Rc<dyn Fn(&str)>,
-    mut forget_matches: Box<dyn FnMut()>,
+    set_text: RcFn<dyn Fn(&str)>,
+    mut forget_matches: BoxFn<dyn FnMut()>,
 ) -> Box<dyn Plugin> {
     let asked = signal(String::new());
     let mut text = String::new();
@@ -82,7 +83,7 @@ fn build_plugin(
     let found: Rc<RefCell<FoundByFont>> = Rc::new(RefCell::new(Vec::new()));
     let weight = Rc::new(Cell::new(FontWeight::default()));
     let (read, bold) = (found.clone(), weight.clone());
-    let paint: Highlight = Rc::new(
+    let paint: Highlight = RcFn::new(Rc::new(
         move |cx: &mut PaintCx<'_>,
               line: &str,
               at: Point,
@@ -114,7 +115,7 @@ fn build_plugin(
             cx.draw_text_styled(part, rest, size, font.clone(), color);
             true
         },
-    );
+    ));
     Box::new(Search {
         asked,
         found,
@@ -122,11 +123,11 @@ fn build_plugin(
         paint,
         remark: {
             let mut was = marks.get();
-            Box::new(move || {
+            BoxFn::new(Box::new(move || {
                 if std::mem::replace(&mut was, marks.get()) != marks.get() {
                     forget_matches();
                 }
-            })
+            }))
         },
     })
 }

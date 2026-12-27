@@ -4,6 +4,7 @@ use crate::text_role::{TextRole, Tone, text_color};
 use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::held::RcFn;
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, Memo, ReactiveProp, ReadSignal, RwSignal};
 use sagui_core::render::PaintCx;
@@ -20,7 +21,7 @@ pub trait IntoTextSource {
 #[non_exhaustive]
 pub enum TextSource {
     Static(String),
-    Dynamic(sagui_core::held::Shared<dyn Fn() -> String>),
+    Dynamic(RcFn<dyn Fn() -> String>),
 }
 
 impl std::fmt::Debug for TextSource {
@@ -46,9 +47,7 @@ impl IntoReactive<String> for TextSource {
         match self {
             Self::Static(text) => ReactiveProp::Static(text),
             Self::Dynamic(read) => {
-                ReactiveProp::Dynamic(sagui_core::held::Shared::new(std::rc::Rc::new(move || {
-                    read()
-                })))
+                ReactiveProp::Dynamic(RcFn::new(std::rc::Rc::new(move || read())))
             }
         }
     }
@@ -86,7 +85,7 @@ impl IntoTextSource for std::borrow::Cow<'_, str> {
 
 impl<F: Fn() -> String + 'static> IntoTextSource for F {
     fn into_text_source(self) -> TextSource {
-        TextSource::Dynamic(sagui_core::held::Shared::new(std::rc::Rc::new(self)))
+        TextSource::Dynamic(RcFn::new(std::rc::Rc::new(self)))
     }
 }
 
@@ -101,9 +100,7 @@ impl IntoTextSource for ReactiveProp<String> {
         match self {
             ReactiveProp::Static(value) => TextSource::Static(value),
             ReactiveProp::Dynamic(read) => {
-                TextSource::Dynamic(sagui_core::held::Shared::new(std::rc::Rc::new(move || {
-                    read()
-                })))
+                TextSource::Dynamic(RcFn::new(std::rc::Rc::new(move || read())))
             }
         }
     }

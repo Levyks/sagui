@@ -4,6 +4,7 @@ use sagui_core::animation::Transition;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
+use sagui_core::held::BoxFn;
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
@@ -16,7 +17,7 @@ use smallvec::SmallVec;
 use std::rc::Rc;
 use std::time::Duration;
 
-pub(crate) type ClickHandler = Box<dyn FnMut(&mut Cx<'_>)>;
+pub(crate) type ClickHandler = BoxFn<dyn FnMut(&mut Cx<'_>)>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[non_exhaustive]
@@ -37,7 +38,8 @@ pub struct ButtonStyle {
     pub border: Option<Color>,
     pub radius: f64,
 }
-type ButtonPainter = Box<dyn Fn(ButtonStyle, &sagui_core::style::Theme, NodeFlags) -> ButtonStyle>;
+type ButtonPainter =
+    BoxFn<dyn Fn(ButtonStyle, &sagui_core::style::Theme, NodeFlags) -> ButtonStyle>;
 type DrawIcon = fn(&mut PaintCx<'_>, Icon, Rect, Color);
 fn paint_icon(cx: &mut PaintCx<'_>, icon: Icon, rect: Rect, color: Color) {
     cx.draw_icon(icon, rect, color);
@@ -212,7 +214,7 @@ impl Button {
         mut self,
         f: impl Fn(ButtonStyle, &sagui_core::style::Theme, NodeFlags) -> ButtonStyle + 'static,
     ) -> Self {
-        self.style = Some(Box::new(f));
+        self.style = Some(BoxFn::new(Box::new(f)));
         self
     }
     /// The button label remains its accessible name. Content is decorative.
@@ -310,7 +312,7 @@ impl Button {
 
     #[inline(never)]
     pub fn on_click_with(mut self, handler: impl FnMut(&mut Cx<'_>) + 'static) -> Self {
-        self.on_click = Some(Box::new(handler));
+        self.on_click = Some(BoxFn::new(Box::new(handler)));
         self
     }
 }

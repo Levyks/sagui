@@ -2,6 +2,7 @@
 //! this, so an application without it carries none of it.
 
 use super::{Change, Entry, History, KEY, LIMIT, Paths, RoutePath, Router};
+use sagui_core::held::{BoxFn, RcFn};
 use sagui_core::host::{RouteService, RouteStep};
 use std::ffi::OsString;
 use std::rc::Rc;
@@ -15,7 +16,7 @@ pub fn link_routes<R: RoutePath + Clone + PartialEq + 'static>(
     *router.side().paths.borrow_mut() = Some(Rc::new(Paths {
         write: R::to_path,
         read: R::from_path,
-        unknown: Box::new(unknown),
+        unknown: BoxFn::new(Box::new(unknown)),
     }));
     sagui_core::host::install_routes(Rc::new(Service(router)));
 }
@@ -141,7 +142,7 @@ impl<R: Clone + PartialEq + 'static> RouteService for Service<R> {
 
     fn listen(&self, told: Box<dyn Fn(RouteStep)>) {
         if self.0.state.is_alive() {
-            *self.0.side().host.borrow_mut() = Some(told.into());
+            *self.0.side().host.borrow_mut() = Some(RcFn::new(told.into()));
         }
     }
 }

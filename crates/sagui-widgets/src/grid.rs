@@ -1,6 +1,7 @@
 use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
+use sagui_core::held::RcFn;
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, Memo, ReactiveProp, ReadSignal, RwSignal};
 use sagui_core::render::PaintCx;
@@ -59,7 +60,7 @@ impl IntoGridTracks for Memo<Vec<GridLength>> {
 
 impl<F: Fn() -> Vec<GridLength> + 'static> IntoGridTracks for F {
     fn into_grid_tracks(self) -> ReactiveProp<Vec<GridLength>> {
-        ReactiveProp::Dynamic(sagui_core::held::Shared::new(std::rc::Rc::new(self)))
+        ReactiveProp::Dynamic(RcFn::new(std::rc::Rc::new(self)))
     }
 }
 

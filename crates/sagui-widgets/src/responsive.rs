@@ -1,6 +1,7 @@
 //! Layout chosen from the space the parent offers: [`responsive`] and [`breakpoints`].
 
 use sagui_core::geometry::{BoxConstraints, Rect, Size};
+use sagui_core::held::BoxFn;
 use sagui_core::id::NodeId;
 use sagui_core::reactive::{Memo, RwSignal, signal, track_reads};
 use sagui_core::render::PaintCx;
@@ -184,7 +185,7 @@ impl Widget for ResponsiveWidget {
 /// Views chosen by width. Created by [`breakpoints`].
 pub struct Breakpoints {
     modifiers: sagui_core::tree::Modifiers,
-    bands: Vec<(f64, Box<dyn Fn() -> AnyView>)>,
+    bands: Vec<(f64, BoxFn<dyn Fn() -> AnyView>)>,
 }
 
 /// Picks a view by the width the parent offers. This is the easy way to adapt a layout.
@@ -210,7 +211,10 @@ pub struct Breakpoints {
 pub fn breakpoints<V: View + 'static>(base: impl Fn() -> V + 'static) -> Breakpoints {
     Breakpoints {
         modifiers: Default::default(),
-        bands: vec![(f64::NEG_INFINITY, Box::new(move || base().boxed()))],
+        bands: vec![(
+            f64::NEG_INFINITY,
+            BoxFn::new(Box::new(move || base().boxed())),
+        )],
     }
 }
 
@@ -220,8 +224,10 @@ impl Breakpoints {
     #[inline(never)]
     pub fn at<V: View + 'static>(mut self, min_width: f64, view: impl Fn() -> V + 'static) -> Self {
         let index = self.bands.partition_point(|band| band.0 <= min_width);
-        self.bands
-            .insert(index, (min_width, Box::new(move || view().boxed())));
+        self.bands.insert(
+            index,
+            (min_width, BoxFn::new(Box::new(move || view().boxed()))),
+        );
         self
     }
 
@@ -247,7 +253,7 @@ impl View for Breakpoints {
 }
 
 struct BreakpointsWidget {
-    bands: Vec<(f64, Box<dyn Fn() -> AnyView>)>,
+    bands: Vec<(f64, BoxFn<dyn Fn() -> AnyView>)>,
     shown: Option<usize>,
     offer: Offer,
 }

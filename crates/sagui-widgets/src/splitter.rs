@@ -4,6 +4,7 @@ use crate::stack::Orientation;
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::held::BoxFn;
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, Bind, Binding};
@@ -195,7 +196,7 @@ impl Splitter {
     }
 }
 
-type Change = Box<dyn FnMut(f64, &mut Cx<'_>)>;
+type Change = BoxFn<dyn FnMut(f64, &mut Cx<'_>)>;
 
 struct SplitterWidget {
     orientation: Orientation,
@@ -241,7 +242,7 @@ impl Splitter {
     /// Like [`on_change`](Self::on_change), with the event context.
     #[inline(never)]
     pub fn on_change_with(mut self, handler: impl FnMut(f64, &mut Cx<'_>) + 'static) -> Self {
-        self.change = Some(Box::new(handler));
+        self.change = Some(BoxFn::new(Box::new(handler)));
         self
     }
 

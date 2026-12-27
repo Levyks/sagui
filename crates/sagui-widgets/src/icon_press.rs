@@ -7,6 +7,7 @@ use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::held::BoxFn;
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, RwSignal};
@@ -28,7 +29,7 @@ pub(crate) struct IconPress {
     done: Option<(Message, String)>,
     /// The mark shows only while this is true, or the button is in use.
     reveal: Option<RwSignal<bool>>,
-    press: Box<dyn FnMut(&mut Cx<'_>)>,
+    press: BoxFn<dyn FnMut(&mut Cx<'_>)>,
 }
 
 impl IconPress {
@@ -45,7 +46,7 @@ impl IconPress {
             word: String::new(),
             done: None,
             reveal: None,
-            press: Box::new(press),
+            press: BoxFn::new(Box::new(press)),
         }
     }
 

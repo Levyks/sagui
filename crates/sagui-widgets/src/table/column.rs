@@ -7,6 +7,7 @@ use crate::engine::{Several, reader, typed, unbound};
 use crate::label::{IntoTextSource, TextSource};
 use crate::rich_text::{Cutter, TextTrimming};
 use crate::{BadgeTone, MenuItem};
+use sagui_core::held::RcFn;
 use sagui_core::localization::{DateOrder, Localization};
 use sagui_core::style::FontSpec;
 use sagui_core::{
@@ -17,12 +18,12 @@ use sagui_core::{
 };
 use std::{cmp::Ordering, marker::PhantomData, rc::Rc};
 
-pub(crate) type CellView = Rc<dyn Fn(AnyRow) -> AnyView>;
+pub(crate) type CellView = RcFn<dyn Fn(AnyRow) -> AnyView>;
 /// Gets the items and the slots of the rows it is about.
-pub(crate) type Footer = Rc<dyn Fn(&dyn Items, &[u32]) -> String>;
-pub(crate) type Format = Rc<dyn Fn(f64) -> String>;
+pub(crate) type Footer = RcFn<dyn Fn(&dyn Items, &[u32]) -> String>;
+pub(crate) type Format = RcFn<dyn Fn(f64) -> String>;
 /// Text that follows the language.
-pub(crate) type MarkedText = Rc<dyn Fn(&AnyItem, Marks) -> String>;
+pub(crate) type MarkedText = RcFn<dyn Fn(&AnyItem, Marks) -> String>;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Width {
@@ -351,7 +352,7 @@ impl<T: 'static> Column<T> {
     ) -> Self {
         let date: Read<Option<SimpleDate>> = reader(move |item| value(item).into());
         let read = date.clone();
-        let text: MarkedText = Rc::new(move |item, marks| {
+        let text: MarkedText = RcFn::new(Rc::new(move |item, marks| {
             let Some(d) = read(item) else {
                 return String::new();
             };
@@ -361,7 +362,7 @@ impl<T: 'static> Column<T> {
                 DateOrder::DayMonthYear => format!("{d:02}{s}{m:02}{s}{y:04}"),
                 DateOrder::YearMonthDay => format!("{y:04}{s}{m:02}{s}{d:02}"),
             }
-        });
+        }));
         Self::new(title, Value::Date(date, text), Alignment::Start)
     }
 
@@ -400,7 +401,9 @@ impl<T: 'static> Column<T> {
     pub fn format_date(mut self, format: impl Fn(SimpleDate) -> String + 'static) -> Self {
         if let Value::Date(date, text) = &mut self.data.value {
             let date = date.clone();
-            *text = Rc::new(move |item, _| date(item).map(&format).unwrap_or_default());
+            *text = RcFn::new(Rc::new(move |item, _| {
+                date(item).map(&format).unwrap_or_default()
+            }));
         }
         self
     }
@@ -422,7 +425,7 @@ impl<T: 'static> Column<T> {
     ) -> Self {
         let mut column = Self::new(
             title,
-            Value::View(Rc::new(move |row| build(row.of()).boxed()), None),
+            Value::View(RcFn::new(Rc::new(move |row| build(row.of()).boxed())), None),
             Alignment::Start,
         );
         column.spec.squeeze = Some(squeeze);
@@ -558,7 +561,7 @@ impl<T: 'static> Column<T> {
     #[inline(never)]
     pub fn format(mut self, format: impl Fn(f64) -> String + 'static) -> Self {
         if let Value::Number(_, slot) = &mut self.data.value {
-            *slot = Some(Rc::new(format));
+            *slot = Some(RcFn::new(Rc::new(format)));
         }
         self
     }
@@ -622,10 +625,10 @@ impl<T: 'static> Column<T> {
         mut self,
         footer: impl Fn(&mut dyn Iterator<Item = &T>) -> String + 'static,
     ) -> Self {
-        self.data.footer = Some(Rc::new(move |items, slots| {
+        self.data.footer = Some(RcFn::new(Rc::new(move |items, slots| {
             let items = slots.iter().filter_map(|&slot| items.at(slot as usize));
             footer(&mut items.map(typed))
-        }));
+        })));
         self.spec.footer = true;
         self
     }

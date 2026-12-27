@@ -2,6 +2,7 @@
 
 use sagui_core::event::{DragDropEffects, DropInfo, Event, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::held::BoxFn;
 use sagui_core::id::NodeId;
 use sagui_core::render::PaintCx;
 use sagui_core::system::PickedFile;
@@ -11,7 +12,7 @@ use smallvec::smallvec;
 #[cfg(target_arch = "wasm32")]
 mod page;
 
-type OnFiles = Box<dyn FnMut(Vec<PickedFile>, DropInfo)>;
+type OnFiles = BoxFn<dyn FnMut(Vec<PickedFile>, DropInfo)>;
 
 /// An area that files can be dropped on. Made by [`drop_zone`].
 ///
@@ -59,7 +60,7 @@ impl DropZone {
     /// browser gives no path, and reads the files into memory before this runs.
     #[inline(never)]
     pub fn on_files(mut self, f: impl FnMut(Vec<PickedFile>, DropInfo) + 'static) -> Self {
-        self.on_files = Some(Box::new(f));
+        self.on_files = Some(BoxFn::new(Box::new(f)));
         self
     }
 

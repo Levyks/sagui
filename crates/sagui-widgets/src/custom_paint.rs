@@ -2,13 +2,14 @@
 
 use rustc_hash::FxHashSet;
 use sagui_core::geometry::{BoxConstraints, Rect, Size};
+use sagui_core::held::BoxFn;
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 
-pub(crate) type PaintFn = Box<dyn Fn(&mut PaintCx<'_>, Rect)>;
+pub(crate) type PaintFn = BoxFn<dyn Fn(&mut PaintCx<'_>, Rect)>;
 
 pub struct CustomPaint {
     modifiers: sagui_core::tree::Modifiers,
@@ -28,7 +29,7 @@ pub fn custom_paint(
         modifiers: Default::default(),
         width: width.into_reactive(),
         height: height.into_reactive(),
-        paint_fn: Box::new(paint_fn),
+        paint_fn: BoxFn::new(Box::new(paint_fn)),
     }
 }
 

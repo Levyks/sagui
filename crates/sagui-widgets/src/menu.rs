@@ -5,6 +5,7 @@ use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::held::RcFn;
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{
@@ -24,7 +25,7 @@ use std::time::Duration;
 #[derive(Clone)]
 pub enum BoolSource {
     Static(bool),
-    Dynamic(Rc<dyn Fn() -> bool + 'static>),
+    Dynamic(RcFn<dyn Fn() -> bool + 'static>),
 }
 
 impl BoolSource {
@@ -48,25 +49,25 @@ impl IntoBoolSource for bool {
 
 impl IntoBoolSource for RwSignal<bool> {
     fn into_bool_source(self) -> BoolSource {
-        BoolSource::Dynamic(Rc::new(move || self.get()))
+        BoolSource::Dynamic(RcFn::new(Rc::new(move || self.get())))
     }
 }
 
 impl IntoBoolSource for ReadSignal<bool> {
     fn into_bool_source(self) -> BoolSource {
-        BoolSource::Dynamic(Rc::new(move || self.get()))
+        BoolSource::Dynamic(RcFn::new(Rc::new(move || self.get())))
     }
 }
 
 impl IntoBoolSource for Memo<bool> {
     fn into_bool_source(self) -> BoolSource {
-        BoolSource::Dynamic(Rc::new(move || self.get()))
+        BoolSource::Dynamic(RcFn::new(Rc::new(move || self.get())))
     }
 }
 
 impl<F: Fn() -> bool + 'static> IntoBoolSource for F {
     fn into_bool_source(self) -> BoolSource {
-        BoolSource::Dynamic(Rc::new(self))
+        BoolSource::Dynamic(RcFn::new(Rc::new(self)))
     }
 }
 
@@ -202,7 +203,7 @@ pub enum MenuItem {
         enabled: BoolSource,
         /// Drawn in the danger colour: the item destroys something.
         danger: bool,
-        on_click: Rc<dyn Fn(&mut Cx<'_>)>,
+        on_click: RcFn<dyn Fn(&mut Cx<'_>)>,
     },
     #[non_exhaustive]
     Submenu {
@@ -262,7 +263,7 @@ impl MenuItem {
             checked: None,
             enabled: BoolSource::Static(true),
             danger: false,
-            on_click: Rc::new(on_click),
+            on_click: RcFn::new(Rc::new(on_click)),
         }
     }
 
@@ -277,7 +278,7 @@ impl MenuItem {
             checked: Some(checked),
             enabled: BoolSource::Static(true),
             danger: false,
-            on_click: Rc::new(move |_| toggled.update(|v| *v = !*v)),
+            on_click: RcFn::new(Rc::new(move |_| toggled.update(|v| *v = !*v))),
         }
     }
 
@@ -346,7 +347,7 @@ impl MenuItem {
             checked: None,
             enabled: BoolSource::Static(false),
             danger: false,
-            on_click: Rc::new(|_| {}),
+            on_click: RcFn::new(Rc::new(|_| {})),
         }
     }
 
@@ -422,7 +423,7 @@ pub(crate) struct Entries {
 /// does it, so that menus of applications without closable tabs link none of it.
 pub(crate) struct Closing {
     /// By item: what closes the tab, for one that can be closed.
-    by_item: Vec<Option<Rc<dyn Fn()>>>,
+    by_item: Vec<Option<RcFn<dyn Fn()>>>,
     /// What screen readers call closing.
     #[cfg(feature = "a11y")]
     name: String,
@@ -433,7 +434,7 @@ pub(crate) struct Closing {
 }
 
 impl Closing {
-    pub fn new(by_item: Vec<Option<Rc<dyn Fn()>>>, name: &str) -> Self {
+    pub fn new(by_item: Vec<Option<RcFn<dyn Fn()>>>, name: &str) -> Self {
         #[cfg(not(feature = "a11y"))]
         let _ = name;
         Self {
@@ -858,7 +859,7 @@ impl PopupMenuWidget {
         self.entries.as_ref()?.closing.as_ref()
     }
 
-    fn closer(&self, idx: usize) -> Option<&Rc<dyn Fn()>> {
+    fn closer(&self, idx: usize) -> Option<&RcFn<dyn Fn()>> {
         self.closing()?.by_item.get(idx)?.as_ref()
     }
 

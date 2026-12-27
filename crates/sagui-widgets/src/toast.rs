@@ -6,6 +6,7 @@ use sagui_core::animation::Transition;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
+use sagui_core::held::BoxFn;
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, FxHashSet, RwSignal, signal};
@@ -604,10 +605,10 @@ fn card(tree: &mut UiTree, toasts: Toasts, entry: Entry) -> NodeId {
                 label: Some(label),
                 name: String::new(),
                 focused,
-                press: Box::new(move || {
+                press: BoxFn::new(Box::new(move || {
                     (action.borrow_mut())();
                     toasts.dismiss(id);
-                }),
+                })),
             },
             SmallVec::new(),
         ));
@@ -617,7 +618,7 @@ fn card(tree: &mut UiTree, toasts: Toasts, entry: Entry) -> NodeId {
             label: None,
             name: String::new(),
             focused,
-            press: Box::new(move || toasts.dismiss(id)),
+            press: BoxFn::new(Box::new(move || toasts.dismiss(id))),
         },
         SmallVec::new(),
     ));
@@ -860,7 +861,7 @@ struct CardButton {
     /// Accessible name of the close button, from the locale.
     name: String,
     focused: RwSignal<bool>,
-    press: Box<dyn FnMut()>,
+    press: BoxFn<dyn FnMut()>,
 }
 
 impl Widget for CardButton {

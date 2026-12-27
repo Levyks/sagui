@@ -7,6 +7,7 @@ use sagui_core::animation::Transition;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::held::RcFn;
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp, RwSignal, signal};
@@ -42,7 +43,7 @@ type Custom = dyn Fn(SliderStyle, &Theme, NodeFlags) -> SliderStyle;
 /// Length of a slider that was given no width.
 const DEFAULT_LENGTH: f64 = 200.0;
 
-type ValueText = Rc<dyn Fn(f64) -> String>;
+type ValueText = RcFn<dyn Fn(f64) -> String>;
 
 // ---------------------------------------------------------------------------
 // Geometry and colours both sliders share
@@ -434,7 +435,7 @@ impl Slider {
     /// pointer. Assistive technology reads the same text.
     #[inline(never)]
     pub fn show_value(mut self, text: impl Fn(f64) -> String + 'static) -> Self {
-        self.value_text = Some(Rc::new(text));
+        self.value_text = Some(RcFn::new(Rc::new(text)));
         self
     }
 }
@@ -817,7 +818,7 @@ impl RangeSlider {
     /// that text to assistive technology.
     #[inline(never)]
     pub fn show_value(mut self, text: impl Fn(f64) -> String + 'static) -> Self {
-        self.value_text = Some(Rc::new(text));
+        self.value_text = Some(RcFn::new(Rc::new(text)));
         self
     }
 }

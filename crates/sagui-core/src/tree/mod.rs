@@ -1854,7 +1854,7 @@ impl UiTree {
                 None => theme,
             }
         };
-        self.apply_theme_source(ReactiveProp::Dynamic(crate::held::Shared::new(
+        self.apply_theme_source(ReactiveProp::Dynamic(crate::held::RcFn::new(
             std::rc::Rc::new(compose),
         )));
     }

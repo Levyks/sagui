@@ -7,6 +7,7 @@ use crate::text_edit::SingleLineEditor;
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, Modifiers as Keys, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
+use sagui_core::held::{BoxFn, RcFn};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{
@@ -213,7 +214,7 @@ impl FieldSpec {
             let limits = limits.clone();
             options.validator.insert(
                 0,
-                Box::new(move |value: &T| {
+                BoxFn::new(Box::new(move |value: &T| {
                     let Some((start, end)) = span(value) else {
                         return Ok(());
                     };
@@ -221,20 +222,18 @@ impl FieldSpec {
                         Some(error) => Err(error),
                         None => Ok(()),
                     }
-                }),
+                })),
             );
         }
         // Typed text that is not a date.
         let text_error = signal(None::<ValidationError>);
         let given = options.error.take();
-        options.error = Some(ReactiveProp::Dynamic(sagui_core::held::Shared::new(
-            Rc::new(move || {
-                given
-                    .as_ref()
-                    .and_then(ReactiveProp::eval)
-                    .or_else(|| text_error.get())
-            }),
-        )));
+        options.error = Some(ReactiveProp::Dynamic(RcFn::new(Rc::new(move || {
+            given
+                .as_ref()
+                .and_then(ReactiveProp::eval)
+                .or_else(|| text_error.get())
+        }))));
         let invalid = Rc::new(Cell::new(false));
         options.invalid = Some(invalid.clone());
         // A form reset drops what was typed, even if the value stays the same.
@@ -246,9 +245,9 @@ impl FieldSpec {
         editor.plain = true;
         editor.restyle = setup.style;
         let separator = tree.localization().formats().date_separator;
-        editor.buf.rules.accept = Some(Rc::new(move |c: char| {
+        editor.buf.rules.accept = Some(RcFn::new(Rc::new(move |c: char| {
             c.is_ascii_digit() || matches!(c, '/' | '-' | '.' | ' ') || c == separator
-        }));
+        })));
         let widget = DateWidget {
             locale: tree.localization().clone(),
             editor,
@@ -418,8 +417,8 @@ impl DateWidget {
         let (value, pick) = (self.value.clone(), self.pick);
         let panel = Panel {
             source: Source {
-                value: Rc::new(move || value.get()),
-                choose: Rc::new(move |from, to, _| pick.set(Some((from, to)))),
+                value: RcFn::new(Rc::new(move || value.get())),
+                choose: RcFn::new(Rc::new(move |from, to, _| pick.set(Some((from, to))))),
                 limits: self.limits.clone(),
             },
             range: self.range,
@@ -431,7 +430,9 @@ impl DateWidget {
         let months = panel.months;
         let surface = Floating {
             content: panel,
-            width: Box::new(move |theme, max| Geometry::new(theme, max, months).width()),
+            width: BoxFn::new(Box::new(move |theme, max| {
+                Geometry::new(theme, max, months).width()
+            })),
         };
         cx.popup(surface)
             .focus(PopupFocus::MoveInside)

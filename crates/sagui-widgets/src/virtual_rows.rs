@@ -9,6 +9,7 @@ use crate::scroll::{
     Arrivals, Reveal, RowKey, ScrollHandle, ScrollLink, Scrollbar, ScrollbarOutcome, reveal_offset,
 };
 use rustc_hash::FxHashSet;
+use sagui_core::held::BoxFn;
 use sagui_core::{
     event::{Event, Propagation},
     geometry::{BoxConstraints, Point, Rect, Size},
@@ -24,7 +25,7 @@ const OVERSCAN: usize = 2;
 /// A built item view, and how to tell it that its item may have changed.
 pub(crate) struct Built {
     pub node: NodeId,
-    pub touch: Option<Box<dyn Fn()>>,
+    pub touch: Option<BoxFn<dyn Fn()>>,
 }
 
 /// What the viewport needs to know about the items.
@@ -119,7 +120,7 @@ impl Extents {
 
 struct Slot {
     node: NodeId,
-    touch: Option<Box<dyn Fn()>>,
+    touch: Option<BoxFn<dyn Fn()>>,
 }
 
 pub(crate) struct VirtualRows {

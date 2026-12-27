@@ -3,6 +3,7 @@
 use crate::radio::{ChoiceState, Choices, IntoOptions, Look, choice_methods, insert_choices};
 use sagui_core::color::Color;
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::held::BoxFn;
 use sagui_core::id::NodeId;
 use sagui_core::reactive::Bind;
 use sagui_core::render::{Icon, PaintCx};
@@ -48,7 +49,7 @@ impl<T: Clone + PartialEq + 'static> Segmented<T> {
     /// An icon before the text of each segment.
     #[inline(never)]
     pub fn icon(mut self, f: impl Fn(&T) -> Option<Icon> + 'static) -> Self {
-        self.choices.icon = Some(Box::new(f));
+        self.choices.icon = Some(BoxFn::new(Box::new(f)));
         self
     }
 }

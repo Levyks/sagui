@@ -8,6 +8,7 @@ use crate::text_edit::Refocus;
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::held::BoxFn;
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
@@ -314,7 +315,7 @@ pub(crate) enum ButtonFace {
 pub(crate) struct FieldButton {
     face: ButtonFace,
     visible: ReactiveProp<bool>,
-    press: Box<dyn Fn()>,
+    press: BoxFn<dyn Fn()>,
     /// Makes the button a tab stop.
     pub refocus: Option<Rc<Refocus>>,
 }
@@ -324,7 +325,7 @@ impl FieldButton {
         Self {
             face,
             visible: ReactiveProp::Static(true),
-            press: Box::new(press),
+            press: BoxFn::new(Box::new(press)),
             refocus: None,
         }
     }

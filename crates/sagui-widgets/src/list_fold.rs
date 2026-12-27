@@ -6,6 +6,7 @@ use crate::{
     engine::{Keyed, Move, hide},
     list::{Ghost, ListPane, PaneFold},
 };
+use sagui_core::held::{BoxFn, RcFn};
 use sagui_core::{
     animation::{RevealFrame, RowReveal},
     color::Color,
@@ -66,7 +67,7 @@ struct Folding {
     /// The search text. While there is some, every group shows.
     query: Option<RwSignal<String>>,
     /// Makes the list read `closed` again.
-    refresh: Box<dyn Fn()>,
+    refresh: BoxFn<dyn Fn()>,
     /// The group whose heading has the keyboard.
     current: Option<Rc<str>>,
     hover: Option<usize>,
@@ -84,17 +85,17 @@ pub(crate) fn install(engine: Keyed, query: Option<RwSignal<String>>) -> Box<dyn
     let state = closed.clone();
     let refresh = move || {
         let closed = state.clone();
-        engine.set_fold(Some(Rc::new(move |rows, groups, unloaded| {
+        engine.set_fold(Some(RcFn::new(Rc::new(move |rows, groups, unloaded| {
             let closed = closed.borrow();
             let hidden = |name: &str| !searching(query) && closed.contains(name);
             hide(rows, groups, &hidden, unloaded)
-        })));
+        }))));
     };
     refresh();
     Box::new(Folding {
         closed,
         query,
-        refresh: Box::new(refresh),
+        refresh: BoxFn::new(Box::new(refresh)),
         current: None,
         hover: None,
         motion: Motion::default(),

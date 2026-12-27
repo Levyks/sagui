@@ -2,6 +2,7 @@
 //! loading, failed and empty states of `list`, the virtual views and `select`.
 
 use crate::{engine::Status, virtual_rows::VirtualRows};
+use sagui_core::held::RcFn;
 use sagui_core::{
     geometry::{BoxConstraints, Point, Rect, Size},
     id::NodeId,
@@ -9,9 +10,9 @@ use sagui_core::{
     render::PaintCx,
     tree::{AnyView, NodeFlags, TreeLayoutCx, UiTree, View, ViewExt, Widget},
 };
-use std::{cell::Cell, rc::Rc};
+use std::cell::Cell;
 
-pub(crate) type Retry = Rc<dyn Fn()>;
+pub(crate) type Retry = RcFn<dyn Fn()>;
 
 type FailedView = fn(String, Retry, f64) -> AnyView;
 
@@ -40,9 +41,9 @@ pub(crate) fn mount_default_failed(
 /// The application's own looks. `None` uses the localized default.
 #[derive(Default)]
 pub(crate) struct StatusViews {
-    pub empty: Option<Rc<dyn Fn() -> AnyView>>,
-    pub loading: Option<Rc<dyn Fn() -> AnyView>>,
-    pub failed: Option<Rc<dyn Fn(String, Retry) -> AnyView>>,
+    pub empty: Option<RcFn<dyn Fn() -> AnyView>>,
+    pub loading: Option<RcFn<dyn Fn() -> AnyView>>,
+    pub failed: Option<RcFn<dyn Fn(String, Retry) -> AnyView>>,
 }
 
 #[derive(Clone, PartialEq)]

@@ -1,10 +1,11 @@
 //! The handle a custom row view reads its item through.
 use super::{AnyItem, typed};
+use sagui_core::held::RcFn;
 use sagui_core::reactive::{RwSignal, signal, untracked};
 use std::{marker::PhantomData, rc::Rc};
 
 /// Gives the item to the function, or does nothing when the source no longer has it.
-pub(crate) type ReadRow = Rc<dyn Fn(&mut dyn FnMut(&AnyItem))>;
+pub(crate) type ReadRow = RcFn<dyn Fn(&mut dyn FnMut(&AnyItem))>;
 
 /// A [`Row`] whose type only its reader knows.
 #[derive(Clone, Copy)]
@@ -28,7 +29,7 @@ impl AnyRow {
     /// Reads the item, tracked.
     #[inline(never)]
     pub fn read(self, f: &mut dyn FnMut(&AnyItem)) {
-        let read = self.read.with(Rc::clone);
+        let read = self.read.with(Clone::clone);
         untracked(|| read(f));
     }
 

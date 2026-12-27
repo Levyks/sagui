@@ -1,6 +1,7 @@
 //! Editing a cell in place: the editor an application builds, and the plugin
 //! that opens it, commits, cancels and moves to the next one.
 use super::grid::{Inner, Line, Plugin};
+use sagui_core::held::BoxFn;
 use sagui_core::{
     event::{Event, Key, Modifiers, Propagation},
     geometry::{BoxConstraints, Point, Rect, Size},
@@ -11,7 +12,7 @@ use sagui_core::{
 };
 use std::cell::Cell;
 
-type Validate = Box<dyn Fn() -> Result<(), String>>;
+type Validate = BoxFn<dyn Fn() -> Result<(), String>>;
 type Done = Box<dyn FnOnce()>;
 
 /// An editor for one cell, built when the user starts editing it.
@@ -74,7 +75,7 @@ impl CellEditor {
     /// message.
     #[inline(never)]
     pub fn validate(mut self, check: impl Fn() -> Result<(), String> + 'static) -> Self {
-        self.validate = Some(Box::new(check));
+        self.validate = Some(BoxFn::new(Box::new(check)));
         self
     }
 
@@ -138,7 +139,7 @@ impl Editing {
             return true;
         };
         if let Some(validate) = &active.validate
-            && let Err(message) = untracked(validate)
+            && let Err(message) = untracked(|| validate())
         {
             active.error = Some(message);
             return false;

@@ -6,6 +6,7 @@
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Key, Modifiers};
 use sagui_core::geometry::{BoxConstraints, Rect, Size};
+use sagui_core::held::RcFn;
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, Bind, Binding, RwSignal, signal};
 use sagui_core::render::PaintCx;
@@ -20,7 +21,7 @@ use std::rc::Rc;
 /// The side of its anchor a [`Popup`] prefers.
 pub type PopupPlacement = Side;
 
-type CloseHandler = Rc<dyn Fn(CloseReason)>;
+type CloseHandler = RcFn<dyn Fn(CloseReason)>;
 type KeyHandler = Rc<RefCell<dyn FnMut(&mut Cx<'_>, Key, Modifiers) -> bool>>;
 
 struct Settings {
@@ -87,7 +88,7 @@ pub struct Popup<A, C> {
     alive: RwSignal<()>,
     settings: Settings,
     anchor: A,
-    content_builder: Rc<dyn Fn() -> C>,
+    content_builder: RcFn<dyn Fn() -> C>,
 }
 
 /// Creates a declarative `Popup` anchored to `anchor` that is open while `is_open`, a
@@ -122,7 +123,7 @@ pub fn popup<A: View, C: View + 'static>(
             on_key: None,
         },
         anchor,
-        content_builder: Rc::new(content_builder),
+        content_builder: RcFn::new(Rc::new(content_builder)),
     }
 }
 
@@ -195,7 +196,7 @@ impl<A, C> Popup<A, C> {
     /// Runs each time the popup closes, with the reason.
     #[inline(never)]
     pub fn on_close(mut self, handler: impl Fn(CloseReason) + 'static) -> Self {
-        self.settings.on_close = Some(Rc::new(handler));
+        self.settings.on_close = Some(RcFn::new(Rc::new(handler)));
         self
     }
 
@@ -213,7 +214,7 @@ impl<A, C> Popup<A, C> {
 
 /// Popup content that sets `is_open` back to false when its overlay is removed,
 /// whatever removed it.
-struct Dismissible<C>(Rc<dyn Fn() -> C>, Binding<bool>, RwSignal<()>);
+struct Dismissible<C>(RcFn<dyn Fn() -> C>, Binding<bool>, RwSignal<()>);
 
 impl<C: View> View for Dismissible<C> {
     fn build(self, tree: &mut UiTree) -> NodeId {
@@ -236,7 +237,7 @@ struct PopupWidget<C> {
     alive: RwSignal<()>,
     cached_open: bool,
     settings: Settings,
-    content_builder: Rc<dyn Fn() -> C>,
+    content_builder: RcFn<dyn Fn() -> C>,
     anchor: NodeId,
     handle: Option<PopupHandle>,
 }

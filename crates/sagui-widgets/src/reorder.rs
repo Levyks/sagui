@@ -4,6 +4,7 @@
 
 use crate::drag::DropEdge;
 use crate::engine::{AnyKey, Names};
+use sagui_core::held::RcFn;
 use sagui_core::localization::{Localization, Message};
 use std::{hash::Hash, rc::Rc};
 
@@ -11,14 +12,14 @@ use std::{hash::Hash, rc::Rc};
 pub(crate) fn typed<K: Clone + Eq + Hash + 'static>(
     report: impl Fn(Reorder<K>) + 'static,
     names: &Names<K>,
-) -> Rc<dyn Fn(Reorder<AnyKey>)> {
+) -> RcFn<dyn Fn(Reorder<AnyKey>)> {
     let names = names.clone();
-    Rc::new(move |reorder| {
+    RcFn::new(Rc::new(move |reorder| {
         if let Some(target) = names.get(reorder.target) {
             let moved = reorder.moved.iter().filter_map(|&key| names.get(key));
             report(Reorder::new(moved.collect(), target, reorder.edge));
         }
-    })
+    }))
 }
 
 /// A move the user asked for, in keys: put `moved` next to `target`.

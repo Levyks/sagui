@@ -71,7 +71,7 @@ fn replace_edges(
 }
 
 type SignalValue = Rc<RefCell<dyn Any>>;
-type MemoCompute = crate::held::Owned<dyn FnMut(&mut dyn Any) -> bool>;
+type MemoCompute = crate::held::BoxFn<dyn FnMut(&mut dyn Any) -> bool>;
 
 enum SignalKind {
     State,
@@ -89,7 +89,7 @@ struct SignalEntry {
 }
 
 struct EffectEntry {
-    callback: crate::held::Owned<dyn FnMut()>,
+    callback: crate::held::BoxFn<dyn FnMut()>,
     deps: FxHashSet<SignalId>,
 }
 
@@ -305,10 +305,10 @@ impl Effect {
     /// with `.get(i)`, not `[i]`.
     pub fn new(mut f: impl FnMut() + 'static) -> Self {
         let (_, deps) = track_reads(&mut f);
-        Self::register(crate::held::Owned::new(Box::new(f)), deps)
+        Self::register(crate::held::BoxFn::new(Box::new(f)), deps)
     }
 
-    fn register(callback: crate::held::Owned<dyn FnMut()>, deps: FxHashSet<SignalId>) -> Self {
+    fn register(callback: crate::held::BoxFn<dyn FnMut()>, deps: FxHashSet<SignalId>) -> Self {
         let id = RUNTIME.with(|rt| {
             let mut runtime = rt.borrow_mut();
             let id = runtime.effects.insert(EffectEntry {
@@ -386,7 +386,7 @@ pub fn flush_effects() {
                 let effect = runtime.effects.get_mut(id)?;
                 let callback = std::mem::replace(
                     &mut effect.callback,
-                    crate::held::Owned::new(Box::new(|| {})),
+                    crate::held::BoxFn::new(Box::new(|| {})),
                 );
                 Some((id, callback))
             });
@@ -828,7 +828,7 @@ impl<T: PartialEq + 'static> Memo<T> {
     pub fn new(mut compute: impl FnMut() -> T + 'static) -> Self {
         let (initial, deps) = track_reads(&mut compute);
         let epoch = current_epoch();
-        let boxed_compute: MemoCompute = crate::held::Owned::new(Box::new(move |slot| {
+        let boxed_compute: MemoCompute = crate::held::BoxFn::new(Box::new(move |slot| {
             let next = compute();
             let current = slot.downcast_mut::<T>().expect("Memo type mismatch");
             if *current != next {
@@ -1096,7 +1096,7 @@ impl<T: Clone + 'static> ValidatedSignal<T> {
 /// Either a static value or a reactive closure producing `T`.
 pub enum ReactiveProp<T: 'static> {
     Static(T),
-    Dynamic(crate::held::Shared<dyn Fn() -> T>),
+    Dynamic(crate::held::RcFn<dyn Fn() -> T>),
 }
 
 impl<T: Clone + 'static> Clone for ReactiveProp<T> {
@@ -1120,11 +1120,9 @@ impl<T: Clone + 'static> ReactiveProp<T> {
     pub fn map<U: 'static>(self, map: impl Fn(T) -> U + 'static) -> ReactiveProp<U> {
         match self {
             Self::Static(value) => ReactiveProp::Static(map(value)),
-            Self::Dynamic(read) => {
-                ReactiveProp::Dynamic(crate::held::Shared::new(std::rc::Rc::new(move || {
-                    map(read())
-                })))
-            }
+            Self::Dynamic(read) => ReactiveProp::Dynamic(crate::held::RcFn::new(std::rc::Rc::new(
+                move || map(read()),
+            ))),
         }
     }
 
@@ -1199,10 +1197,10 @@ macro_rules! impl_static_reactive {
 macro_rules! numeric_dimensions {
     ($($ty:ty),*)=>{$(
         impl IntoReactive<f64> for $ty{
-            fn into_reactive(self)->ReactiveProp<f64>{ReactiveProp::Dynamic(crate::held::Shared::new(std::rc::Rc::new(move||self.get() as f64)))}
+            fn into_reactive(self)->ReactiveProp<f64>{ReactiveProp::Dynamic(crate::held::RcFn::new(std::rc::Rc::new(move||self.get() as f64)))}
         }
         impl IntoReactive<crate::geometry::Insets> for $ty{
-            fn into_reactive(self)->ReactiveProp<crate::geometry::Insets>{ReactiveProp::Dynamic(crate::held::Shared::new(std::rc::Rc::new(move||crate::geometry::Insets::uniform(self.get() as f64))))}
+            fn into_reactive(self)->ReactiveProp<crate::geometry::Insets>{ReactiveProp::Dynamic(crate::held::RcFn::new(std::rc::Rc::new(move||crate::geometry::Insets::uniform(self.get() as f64))))}
         }
     )*}
 }
@@ -1319,31 +1317,25 @@ impl IntoReactive<String> for std::borrow::Cow<'_, str> {
 
 impl<T: Clone + 'static> IntoReactive<T> for RwSignal<T> {
     fn into_reactive(self) -> ReactiveProp<T> {
-        ReactiveProp::Dynamic(crate::held::Shared::new(std::rc::Rc::new(move || {
-            self.get()
-        })))
+        ReactiveProp::Dynamic(crate::held::RcFn::new(std::rc::Rc::new(move || self.get())))
     }
 }
 
 impl<T: Clone + 'static> IntoReactive<T> for ReadSignal<T> {
     fn into_reactive(self) -> ReactiveProp<T> {
-        ReactiveProp::Dynamic(crate::held::Shared::new(std::rc::Rc::new(move || {
-            self.get()
-        })))
+        ReactiveProp::Dynamic(crate::held::RcFn::new(std::rc::Rc::new(move || self.get())))
     }
 }
 
 impl<T: Clone + 'static> IntoReactive<T> for Memo<T> {
     fn into_reactive(self) -> ReactiveProp<T> {
-        ReactiveProp::Dynamic(crate::held::Shared::new(std::rc::Rc::new(move || {
-            self.get()
-        })))
+        ReactiveProp::Dynamic(crate::held::RcFn::new(std::rc::Rc::new(move || self.get())))
     }
 }
 
 impl<T: 'static, F: Fn() -> T + 'static> IntoReactive<T> for F {
     fn into_reactive(self) -> ReactiveProp<T> {
-        ReactiveProp::Dynamic(crate::held::Shared::new(std::rc::Rc::new(self)))
+        ReactiveProp::Dynamic(crate::held::RcFn::new(std::rc::Rc::new(self)))
     }
 }
 

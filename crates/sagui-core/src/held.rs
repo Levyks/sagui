@@ -28,19 +28,19 @@ macro_rules! release {
 release!(release_shared, Rc);
 release!(release_owned, Box);
 
-/// A closure with several owners: `Shared::new(Rc::new(|| 1))`.
-pub struct Shared<T: ?Sized>(Option<Rc<T>>);
+/// A closure with several owners: `RcFn::new(Rc::new(|| 1))`.
+pub struct RcFn<T: ?Sized>(Option<Rc<T>>);
 
-/// A closure with one owner: `Owned::new(Box::new(|| 1))`.
-pub struct Owned<T: ?Sized>(Option<Box<T>>);
+/// A closure with one owner: `BoxFn::new(Box::new(|| 1))`.
+pub struct BoxFn<T: ?Sized>(Option<Box<T>>);
 
-impl<T: ?Sized> Shared<T> {
+impl<T: ?Sized> RcFn<T> {
     pub fn new(closure: Rc<T>) -> Self {
         Self(Some(closure))
     }
 }
 
-impl<T: ?Sized> Owned<T> {
+impl<T: ?Sized> BoxFn<T> {
     pub fn new(closure: Box<T>) -> Self {
         Self(Some(closure))
     }
@@ -57,13 +57,13 @@ fn gone() -> ! {
     unreachable!()
 }
 
-impl<T: ?Sized> Clone for Shared<T> {
+impl<T: ?Sized> Clone for RcFn<T> {
     fn clone(&self) -> Self {
         Self(self.0.clone())
     }
 }
 
-impl<T: ?Sized> Deref for Shared<T> {
+impl<T: ?Sized> Deref for RcFn<T> {
     type Target = T;
 
     fn deref(&self) -> &T {
@@ -71,7 +71,7 @@ impl<T: ?Sized> Deref for Shared<T> {
     }
 }
 
-impl<T: ?Sized> Deref for Owned<T> {
+impl<T: ?Sized> Deref for BoxFn<T> {
     type Target = T;
 
     fn deref(&self) -> &T {
@@ -79,19 +79,19 @@ impl<T: ?Sized> Deref for Owned<T> {
     }
 }
 
-impl<T: ?Sized> DerefMut for Owned<T> {
+impl<T: ?Sized> DerefMut for BoxFn<T> {
     fn deref_mut(&mut self) -> &mut T {
         self.0.as_deref_mut().unwrap_or_else(|| gone())
     }
 }
 
-impl<T: ?Sized> Drop for Shared<T> {
+impl<T: ?Sized> Drop for RcFn<T> {
     fn drop(&mut self) {
         release_shared(self.0.take());
     }
 }
 
-impl<T: ?Sized> Drop for Owned<T> {
+impl<T: ?Sized> Drop for BoxFn<T> {
     fn drop(&mut self) {
         release_owned(self.0.take());
     }

@@ -9,6 +9,7 @@ use crate::text_lines::Span;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, Modifiers};
 use sagui_core::geometry::{Point, Rect, RoundedRect};
+use sagui_core::held::BoxFn;
 use sagui_core::id::NodeId;
 #[cfg(feature = "a11y")]
 use sagui_core::localization::{Localization, Message};
@@ -282,7 +283,7 @@ impl CodeBox {
         mut self,
         handler: impl FnMut(String, &mut sagui_core::tree::Cx<'_>) + 'static,
     ) -> Self {
-        self.options.change = Some(Box::new(handler));
+        self.options.change = Some(BoxFn::new(Box::new(handler)));
         self
     }
 }

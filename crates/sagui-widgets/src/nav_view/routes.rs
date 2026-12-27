@@ -4,12 +4,13 @@
 use super::{NavItem, NavigationView, nav_factory_item, navigation_shell};
 use crate::label::IntoTextSource;
 use crate::router::Router;
+use sagui_core::held::RcFn;
 use sagui_core::tree::View;
 use std::any::Any;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-type Covers = Rc<dyn Fn(&dyn Any) -> bool>;
+type Covers = RcFn<dyn Fn(&dyn Any) -> bool>;
 
 /// Where a destination goes, and which routes mark it.
 #[derive(Clone)]
@@ -48,7 +49,7 @@ pub fn nav_route<R: PartialEq + 'static>(route: R, title: impl IntoTextSource) -
     let own = route.clone();
     item.route = Some(Target {
         route,
-        covers: Rc::new(move |other| *expect::<R>(other) == *own),
+        covers: RcFn::new(Rc::new(move |other| *expect::<R>(other) == *own)),
     });
     item
 }
@@ -68,7 +69,7 @@ impl NavItem {
             .as_mut()
             .expect("covers is for the items of nav_route");
         let before = target.covers.clone();
-        target.covers = Rc::new(move |route| before(route) || covers(expect(route)));
+        target.covers = RcFn::new(Rc::new(move |route| before(route) || covers(expect(route))));
         self
     }
 }

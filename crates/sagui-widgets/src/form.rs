@@ -6,6 +6,7 @@ use crate::{
     stack::{hstack, vstack},
 };
 use rustc_hash::FxHashSet;
+use sagui_core::held::{BoxFn, RcFn};
 use sagui_core::tree::TextInputKind;
 use sagui_core::tree::TextInputState;
 use sagui_core::{
@@ -40,12 +41,12 @@ use std::{
     time::Duration,
 };
 
-type Submit = Box<dyn FnMut(&mut Cx<'_>)>;
-type Change<T> = Box<dyn FnMut(T, &mut Cx<'_>)>;
+type Submit = BoxFn<dyn FnMut(&mut Cx<'_>)>;
+type Change<T> = BoxFn<dyn FnMut(T, &mut Cx<'_>)>;
 /// `Err(None)` is the built-in required rule, worded by the tree's locale.
-type Missing<T> = Rc<dyn Fn(&T) -> bool>;
-type Validator<T> = Box<dyn Fn(&T) -> Result<(), ValidationError>>;
-type Check<T> = Box<dyn Fn(&T, ValidationReply)>;
+type Missing<T> = RcFn<dyn Fn(&T) -> bool>;
+type Validator<T> = BoxFn<dyn Fn(&T) -> Result<(), ValidationError>>;
+type Check<T> = BoxFn<dyn Fn(&T, ValidationReply)>;
 type StartCheck<T> = Box<dyn FnOnce(Binding<T>, ErrorReader) -> (RwSignal<CheckState>, Debounced)>;
 
 /// How long the value must rest before an asynchronous validator runs.
@@ -60,7 +61,7 @@ enum CheckState {
 }
 
 type Mailbox = Arc<Mutex<Vec<(u64, Option<ValidationError>)>>>;
-type Receiver = Rc<dyn Fn()>;
+type Receiver = RcFn<dyn Fn()>;
 thread_local! {
     static RECEIVERS: RefCell<Vec<(usize, Receiver)>> = const { RefCell::new(Vec::new()) };
 }
@@ -127,9 +128,9 @@ impl Drop for ValidationReply {
 struct Registration {
     id: Cell<Option<NodeId>>,
     touched: RwSignal<bool>,
-    invalid: Box<dyn Fn() -> bool>,
-    dirty: Box<dyn Fn() -> bool>,
-    reset: Box<dyn Fn()>,
+    invalid: BoxFn<dyn Fn() -> bool>,
+    dirty: BoxFn<dyn Fn() -> bool>,
+    reset: BoxFn<dyn Fn()>,
     /// Told of every reset, see [`InputOptions::resets`].
     resets: Option<RwSignal<u32>>,
     /// The asynchronous check that is waiting or running, if any.
@@ -335,7 +336,7 @@ impl Form {
     }
     #[inline(never)]
     pub fn on_submit_with(mut self, submit: impl FnMut(&mut Cx<'_>) + 'static) -> Self {
-        self.submit = Some(Box::new(submit));
+        self.submit = Some(BoxFn::new(Box::new(submit)));
         self
     }
 }
@@ -757,7 +758,7 @@ impl<T: 'static> InputOptions<T> {
         T: Clone + PartialEq + 'static,
     {
         self.check = Some(Box::new(move |binding, sync_error| {
-            start_check(binding, Box::new(check), sync_error)
+            start_check(binding, BoxFn::new(Box::new(check)), sync_error)
         }));
     }
     pub(crate) fn require(&mut self, missing: impl Fn(&T) -> bool + 'static)
@@ -765,15 +766,16 @@ impl<T: 'static> InputOptions<T> {
         T: 'static,
     {
         self.required = true;
-        let missing: Missing<T> = Rc::new(missing);
+        let missing: Missing<T> = RcFn::new(Rc::new(missing));
         self.missing = Some(missing.clone());
-        self.validator.push(Box::new(move |value| {
-            if missing(value) {
-                Err(ValidationError::keyed(Message::Required))
-            } else {
-                Ok(())
-            }
-        }));
+        self.validator
+            .push(sagui_core::held::BoxFn::new(Box::new(move |value| {
+                if missing(value) {
+                    Err(ValidationError::keyed(Message::Required))
+                } else {
+                    Ok(())
+                }
+            })));
     }
 }
 
@@ -805,7 +807,9 @@ macro_rules! field_methods {
         ) -> Self {
             self.options
                 .validator
-                .push(Box::new(move |value| f(value).map_err(Into::into)));
+                .push(sagui_core::held::BoxFn::new(Box::new(move |value| {
+                    f(value).map_err(Into::into)
+                })));
             self
         }
         /// A check that takes time, such as asking a server whether a name is
@@ -850,7 +854,7 @@ macro_rules! input_methods {
             mut self,
             handler: impl FnMut(&mut sagui_core::tree::Cx<'_>) + 'static,
         ) -> Self {
-            self.options.submit = Some(Box::new(handler));
+            self.options.submit = Some(sagui_core::held::BoxFn::new(Box::new(handler)));
             self
         }
         /// Called for user edits, including accessibility writes. Application writes
@@ -864,7 +868,7 @@ macro_rules! input_methods {
             mut self,
             handler: impl FnMut($ty, &mut sagui_core::tree::Cx<'_>) + 'static,
         ) -> Self {
-            self.options.change = Some(Box::new(handler));
+            self.options.change = Some(sagui_core::held::BoxFn::new(Box::new(handler)));
             self
         }
     };
@@ -884,7 +888,7 @@ macro_rules! string_methods {
 }
 pub(crate) use string_methods;
 
-type ErrorReader = Rc<dyn Fn() -> Option<ValidationError>>;
+type ErrorReader = RcFn<dyn Fn() -> Option<ValidationError>>;
 
 /// Runs the asynchronous validator of one field whenever its value changes.
 fn start_check<T: Clone + PartialEq + 'static>(
@@ -903,7 +907,7 @@ fn start_check<T: Clone + PartialEq + 'static>(
     RECEIVERS.with(|r| {
         r.borrow_mut().push((
             receiver,
-            Rc::new(move || {
+            RcFn::new(Rc::new(move || {
                 let answers = match answers.lock() {
                     Ok(mut answers) => std::mem::take(&mut *answers),
                     Err(_) => return,
@@ -913,7 +917,7 @@ fn start_check<T: Clone + PartialEq + 'static>(
                         state.set(error.map_or(CheckState::Passed, CheckState::Failed));
                     }
                 }
-            }),
+            })),
         ));
     });
     on_cleanup(move || {
@@ -956,16 +960,16 @@ fn start_check<T: Clone + PartialEq + 'static>(
 fn make_sync_error(
     explicit: Rc<Option<ReactiveProp<Option<ValidationError>>>>,
     bound_error: Option<reactive::Memo<Option<ValidationError>>>,
-    validate: Box<dyn Fn() -> Option<ValidationError>>,
+    validate: BoxFn<dyn Fn() -> Option<ValidationError>>,
 ) -> ErrorReader {
-    Rc::new(move || {
+    RcFn::new(Rc::new(move || {
         explicit
             .as_ref()
             .as_ref()
             .and_then(|e| e.eval())
             .or_else(|| bound_error.and_then(|m| m.get()))
-            .or_else(&validate)
-    })
+            .or_else(|| validate())
+    }))
 }
 
 impl<T: Clone + PartialEq + 'static> InputOptions<T> {
@@ -1017,7 +1021,7 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
         };
         let bound = Bound {
             error: binding.error_signal(),
-            validate: Box::new(first),
+            validate: BoxFn::new(Box::new(first)),
             check: self.check.map(|start| {
                 let binding = binding.clone();
                 Box::new(move |error| start(binding, error)) as StartBound
@@ -1039,7 +1043,7 @@ struct Bound {
     value: Box<dyn Value>,
     error: Option<reactive::Memo<Option<ValidationError>>>,
     /// The error of the first rule it breaks.
-    validate: Box<dyn Fn() -> Option<ValidationError>>,
+    validate: BoxFn<dyn Fn() -> Option<ValidationError>>,
     check: Option<StartBound>,
 }
 
@@ -1075,12 +1079,12 @@ fn build_control<I: Widget + ?Sized>(
         None => sync_error,
         Some((state, _)) => {
             let state = *state;
-            Rc::new(move || {
+            RcFn::new(Rc::new(move || {
                 sync_error().or_else(|| match state.get() {
                     CheckState::Failed(error) => Some(error),
                     _ => None,
                 })
-            })
+            }))
         }
     };
     InputControl {
@@ -1144,7 +1148,7 @@ fn place(
 }
 
 /// Whether the value differs from what it was, and putting that back.
-type Baseline = (Box<dyn Fn() -> bool>, Box<dyn Fn()>);
+type Baseline = (BoxFn<dyn Fn() -> bool>, BoxFn<dyn Fn()>);
 
 /// A value as it was, to tell later whether it changed.
 type Snapshot = Box<dyn Any>;
@@ -1194,8 +1198,8 @@ impl<T: Clone + PartialEq + 'static> Value for Model<T> {
         let (dirty, reset) = (self.binding.clone(), self.binding.clone());
         let baseline = initial.clone();
         (
-            Box::new(move || dirty.with(|v| *v != baseline)),
-            Box::new(move || reset.set(initial.clone())),
+            BoxFn::new(Box::new(move || dirty.with(|v| *v != baseline))),
+            BoxFn::new(Box::new(move || reset.set(initial.clone()))),
         )
     }
 }
@@ -1261,7 +1265,7 @@ impl<I: Widget + ?Sized> InputControl<I> {
         let registration = Rc::new(Registration {
             id: Cell::new(None),
             touched: self.touched,
-            invalid: Box::new(move || invalid().is_some()),
+            invalid: BoxFn::new(Box::new(move || invalid().is_some())),
             reset,
             resets: self.options.resets,
             dirty,

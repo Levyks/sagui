@@ -13,6 +13,7 @@ use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::RoundedRect;
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::held::{BoxFn, RcFn};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{
     self, Bind, Binding, IntoReactive, Memo, ReactiveProp, ReadSignal, RwSignal, signal,
@@ -152,7 +153,7 @@ pub struct RadioButton<T: PartialEq + Clone + 'static> {
     style: Restyle<Custom>,
 }
 
-type Change<T> = Box<dyn FnMut(T, &mut Cx<'_>)>;
+type Change<T> = BoxFn<dyn FnMut(T, &mut Cx<'_>)>;
 
 /// Creates a `RadioButton` bound to a shared model (no string group names needed).
 ///
@@ -187,7 +188,7 @@ impl<T: PartialEq + Clone + 'static> RadioButton<T> {
     /// Like [`on_change`](Self::on_change), with the event context.
     #[inline(never)]
     pub fn on_change_with(mut self, handler: impl FnMut(T, &mut Cx<'_>) + 'static) -> Self {
-        self.change = Some(Box::new(handler));
+        self.change = Some(BoxFn::new(Box::new(handler)));
         self
     }
     /// Adjusts the look. `f` receives the style of the theme, the state of the
@@ -431,26 +432,26 @@ reactive_options!(RwSignal, ReadSignal, Memo);
 
 impl<T: 'static, F: Fn() -> Vec<T> + 'static> IntoOptions<T, FromReactive> for F {
     fn into_options(self) -> ReactiveProp<Vec<T>> {
-        ReactiveProp::Dynamic(sagui_core::held::Shared::new(Rc::new(self)))
+        ReactiveProp::Dynamic(RcFn::new(Rc::new(self)))
     }
 }
 
 /// The typed half of a set of choices.
-type Label<T> = Rc<dyn Fn(&T) -> String>;
-type Rule<T, R> = Box<dyn Fn(&T) -> R>;
+type Label<T> = RcFn<dyn Fn(&T) -> String>;
+type Rule<T, R> = BoxFn<dyn Fn(&T) -> R>;
 
 /// The text of options that were given no label: strings show themselves. Anything
 /// else has none, which debug builds say once for each control.
 pub(crate) fn own_text<T: 'static>() -> Label<T> {
     let text = text_of(std::any::type_name::<T>());
-    Rc::new(move |item| text(item))
+    RcFn::new(Rc::new(move |item| text(item)))
 }
 
 /// [`own_text`] for items of the type with this name.
 pub(crate) fn text_of(_name: &'static str) -> crate::engine::Read<String> {
     #[cfg(debug_assertions)]
     let told = Cell::new(false);
-    Rc::new(move |item| {
+    RcFn::new(Rc::new(move |item| {
         if let Some(text) = item.downcast_ref::<&'static str>() {
             return (*text).to_owned();
         }
@@ -465,7 +466,7 @@ pub(crate) fn text_of(_name: &'static str) -> crate::engine::Read<String> {
             );
         }
         String::new()
-    })
+    }))
 }
 
 pub(crate) struct Choices<T: 'static> {
@@ -507,14 +508,14 @@ macro_rules! choice_methods {
         /// Like [`label`](Self::label) for text that has to be built.
         #[inline(never)]
         pub fn format_label(mut self, f: impl Fn(&T) -> String + 'static) -> Self {
-            self.choices.label = std::rc::Rc::new(f);
+            self.choices.label = sagui_core::held::RcFn::new(std::rc::Rc::new(f));
             self
         }
         /// Options for which this is `true` cannot be chosen. Signals read here
         /// are followed.
         #[inline(never)]
         pub fn disabled_if(mut self, f: impl Fn(&T) -> bool + 'static) -> Self {
-            self.choices.disabled = Some(Box::new(f));
+            self.choices.disabled = Some(BoxFn::new(Box::new(f)));
             self
         }
         /// The caption above the control and its accessible name.
@@ -537,7 +538,9 @@ macro_rules! choice_methods {
             self.choices
                 .options
                 .validator
-                .push(Box::new(move |value| f(value).map_err(Into::into)));
+                .push(BoxFn::new(Box::new(move |value| {
+                    f(value).map_err(Into::into)
+                })));
             self
         }
         /// A check that takes time; see the same method on the inputs.
@@ -570,7 +573,7 @@ macro_rules! choice_methods {
             mut self,
             handler: impl FnMut(T, &mut sagui_core::tree::Cx<'_>) + 'static,
         ) -> Self {
-            self.choices.options.change = Some(Box::new(handler));
+            self.choices.options.change = Some(BoxFn::new(Box::new(handler)));
             self
         }
     };

@@ -44,6 +44,7 @@ use diff::Keys;
 pub(crate) use diff::Page;
 use key::Repeats;
 use order::{Sorted, Visible};
+use sagui_core::held::{BoxFn, RcFn};
 use sagui_core::{
     id::{NodeId, SignalId},
     reactive::{self, Effect, Memo, RwSignal, signal},
@@ -54,10 +55,10 @@ use std::{cell::RefCell, hash::Hash, rc::Rc};
 
 pub(crate) type Predicate = Read<bool>;
 /// Gets the item and the search text in lower case.
-pub(crate) type Matcher = Rc<dyn Fn(&AnyItem, &str) -> bool>;
+pub(crate) type Matcher = RcFn<dyn Fn(&AnyItem, &str) -> bool>;
 /// Leaves rows of the sorted ones out, given the groups. The last argument says
 /// which rows are not loaded yet.
-type Fold = Rc<dyn Fn(Vec<u32>, Headings, &dyn Fn(u32) -> bool) -> (Vec<u32>, Headings)>;
+type Fold = RcFn<dyn Fn(Vec<u32>, Headings, &dyn Fn(u32) -> bool) -> (Vec<u32>, Headings)>;
 
 /// The functions that group local rows, and rows that keep their order.
 #[derive(Clone, Copy)]
@@ -215,7 +216,7 @@ struct Core {
     gone: Vec<AnyKey>,
     told: Told,
     /// Which keys the widget still needs when no item has them.
-    held: Option<Rc<dyn Fn(AnyKey) -> bool>>,
+    held: Option<RcFn<dyn Fn(AnyKey) -> bool>>,
     /// Closed groups, see [`Keyed::set_fold`].
     fold: Option<Fold>,
     /// With rows that never change, the answers already given.
@@ -445,7 +446,7 @@ impl Engine {
     /// What reads the item with this key, for a [`Row`].
     pub fn reads(&self, key: AnyKey) -> ReadRow {
         let engine = self.clone();
-        Rc::new(move |read| engine.item_of(key, read))
+        RcFn::new(Rc::new(move |read| engine.item_of(key, read)))
     }
 }
 
@@ -500,7 +501,7 @@ impl Keyed {
 
     /// For a widget that needs keys no item has any more, to give them back to the
     /// application. By default they are forgotten.
-    pub fn hold_keys(&self, held: Rc<dyn Fn(AnyKey) -> bool>) {
+    pub fn hold_keys(&self, held: RcFn<dyn Fn(AnyKey) -> bool>) {
         self.core.borrow_mut().held = Some(held);
     }
 
@@ -818,7 +819,7 @@ pub(crate) fn mount_row(
     cx: &mut TreeLayoutCx<'_>,
     read: ReadRow,
     make: &dyn Fn(AnyRow) -> AnyView,
-) -> (NodeId, Box<dyn Fn()>) {
+) -> (NodeId, BoxFn<dyn Fn()>) {
     let mut handle = None;
     let node = cx.mount_child(|| {
         let row = AnyRow::new(read);
@@ -826,7 +827,7 @@ pub(crate) fn mount_row(
         make(row)
     });
     let row = handle.expect("a view is made once");
-    (node, Box::new(move || row.touch()))
+    (node, BoxFn::new(Box::new(move || row.touch())))
 }
 
 impl Data {

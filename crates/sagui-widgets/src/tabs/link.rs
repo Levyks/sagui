@@ -7,6 +7,7 @@ use sagui_core::event::{
     DragDropEffects, DragEvent, Event, Key, Modifiers, MouseButton, Propagation,
 };
 use sagui_core::geometry::{Point, Rect};
+use sagui_core::held::BoxFn;
 use sagui_core::id::NodeId;
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{RwSignal, signal};
@@ -140,14 +141,14 @@ pub fn tab_link<K: 'static, S: 'static>(
 ) -> TabLink<K, S> {
     TabLink {
         state: Rc::new(LinkState {
-            report: RefCell::new(Box::new(on_move)),
+            report: RefCell::new(BoxFn::new(Box::new(on_move))),
             strips: Default::default(),
             pending: Default::default(),
         }),
     }
 }
 
-type OnMove<K, S> = Box<dyn FnMut(TabMove<K, S>)>;
+type OnMove<K, S> = BoxFn<dyn FnMut(TabMove<K, S>)>;
 
 struct LinkState<K, S> {
     report: RefCell<OnMove<K, S>>,

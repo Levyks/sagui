@@ -5,6 +5,7 @@ use crate::list::ListModel;
 use crate::reorder::Reorder;
 use crate::row_drag::{RowDrag, Rows, group_of};
 use crate::virtual_rows::VirtualRows;
+use sagui_core::held::RcFn;
 use sagui_core::{
     event::{Event, Propagation},
     geometry::{Point, Rect},
@@ -12,7 +13,6 @@ use sagui_core::{
     render::PaintCx,
     tree::{Cx, NodeFlags, UiTree},
 };
-use std::rc::Rc;
 
 /// What `on_reorder` adds to a pane.
 pub(crate) trait PaneReorder {
@@ -40,7 +40,7 @@ pub(crate) trait PaneReorder {
 /// Makes it. Only `on_reorder` names it, so other lists link no drag and drop.
 pub(crate) type Make = Box<dyn FnOnce(&mut UiTree, Keyed, bool) -> Box<dyn PaneReorder>>;
 
-pub(crate) fn plugin(report: Rc<dyn Fn(Reorder<AnyKey>)>) -> Make {
+pub(crate) fn plugin(report: RcFn<dyn Fn(Reorder<AnyKey>)>) -> Make {
     Box::new(move |tree, engine, any_view| {
         tree.use_drag_and_drop();
         let mut drag = RowDrag::new(report);

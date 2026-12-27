@@ -6,6 +6,7 @@ use rustc_hash::FxHashSet;
 use sagui_core::animation::Transition;
 use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::held::BoxFn;
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, RwSignal, signal};
@@ -18,7 +19,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 struct Entry {
     id: u64,
     title: Option<TextSource>,
-    build: Box<dyn Fn(&mut UiTree) -> NodeId>,
+    build: BoxFn<dyn Fn(&mut UiTree) -> NodeId>,
 }
 
 /// The pages open in a [`page_stack`]. A copy refers to the same pages.
@@ -57,7 +58,7 @@ impl Pages {
         let entry = Rc::new(Entry {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             title,
-            build: Box::new(move |tree| page().build(tree)),
+            build: BoxFn::new(Box::new(move |tree| page().build(tree))),
         });
         self.open.update(|open| open.push(entry));
     }

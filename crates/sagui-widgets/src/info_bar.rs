@@ -7,6 +7,7 @@ use crate::rich_text::{TextWrapping, text_block};
 use crate::toast::{Level, level_mark};
 use rustc_hash::FxHashSet;
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::held::BoxFn;
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::Message;
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal, signal};
@@ -15,7 +16,7 @@ use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::{SmallVec, smallvec};
 
 type Build = Box<dyn FnOnce(&mut UiTree) -> NodeId>;
-type Close = Box<dyn FnMut()>;
+type Close = BoxFn<dyn FnMut()>;
 
 /// Puts the close button in the tree.
 type MountClose = fn(&mut UiTree, RwSignal<u32>) -> NodeId;
@@ -102,7 +103,7 @@ impl InfoBar {
     /// ```
     #[inline(never)]
     pub fn on_close(mut self, on_close: impl FnMut() + 'static) -> Self {
-        self.close = Some((Box::new(on_close), |tree, asked| {
+        self.close = Some((BoxFn::new(Box::new(on_close)), |tree, asked| {
             let button = IconPress::new(Message::Close, close_mark, move |_| {
                 asked.update(|n| *n += 1);
             });
@@ -248,7 +249,7 @@ impl Widget for Bar {
             tree.focus_next();
         }
         if let Some(close) = &mut self.close {
-            reactive::untracked(close);
+            reactive::untracked(|| close());
         }
         false
     }

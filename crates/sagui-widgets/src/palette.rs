@@ -13,6 +13,7 @@ use rustc_hash::FxHashSet;
 use sagui_core::command::{KeyChord, UiAction, action};
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
+use sagui_core::held::{BoxFn, RcFn};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, Bind, Binding, Effect, ReactiveScope, RwSignal, signal};
@@ -168,7 +169,7 @@ enum Entries {
 }
 
 /// Starts looking for entries, once for each opening.
-type Open = Box<dyn Fn(Option<Rc<TextSource>>, RwSignal<String>) -> Box<dyn Live>>;
+type Open = BoxFn<dyn Fn(Option<Rc<TextSource>>, RwSignal<String>) -> Box<dyn Live>>;
 
 struct Item {
     entry: PaletteItem,
@@ -368,7 +369,7 @@ impl CommandPalette {
         I::Item: Into<PaletteItem>,
     {
         let find = Rc::new(find);
-        let open: Open = Box::new(move |group, query| {
+        let open: Open = BoxFn::new(Box::new(move |group, query| {
             let found = Found {
                 items: Rc::default(),
                 version: signal(0),
@@ -383,7 +384,7 @@ impl CommandPalette {
                 version.update(|n| *n += 1);
             });
             Box::new(found)
-        });
+        }));
         self.sections.push(Section {
             title: Some(Rc::new(title.into_text_source())),
             entries: Entries::Found(open),
@@ -416,7 +417,7 @@ impl CommandPalette {
         entry: impl Fn(&T) -> E + 'static,
     ) -> Self {
         let entry = reader(move |item| entry(item).into());
-        let open: Open = Box::new(move |group, query| {
+        let open: Open = BoxFn::new(Box::new(move |group, query| {
             let crate::engine::source::Kind::Remote(make) = source.clone().into_source().0 else {
                 unreachable!("a remote source is remote");
             };
@@ -434,7 +435,7 @@ impl CommandPalette {
                 group,
                 entry: entry.clone(),
             })
-        });
+        }));
         self.sections.push(Section {
             title: Some(Rc::new(title.into_text_source())),
             entries: Entries::Found(open),
@@ -996,7 +997,7 @@ impl ListModel for Model {
 
     fn retry(&self) -> Retry {
         let session = self.session.clone();
-        Rc::new(move || session.retry())
+        RcFn::new(Rc::new(move || session.retry()))
     }
 
     fn has_descriptions(&self) -> bool {
@@ -1237,10 +1238,10 @@ impl View for Content {
             };
             let empty = localized(tree, Message::NoCommands);
             let views = StatusViews {
-                empty: Some(Rc::new(move || {
+                empty: Some(RcFn::new(Rc::new(move || {
                     use sagui_core::tree::ViewExt;
                     crate::label::label(empty.clone()).caption().boxed()
-                })),
+                }))),
                 loading: None,
                 failed: None,
             };

@@ -5,6 +5,7 @@
 use crate::drag::{DropEdge, drop_edge, paint_drop_mark};
 use crate::engine::Keyed;
 use crate::reorder::{MoveWords, Reorder, landed, order, step};
+use sagui_core::held::RcFn;
 use sagui_core::{
     event::{DragDropEffects, DragEvent, Event, Key, Modifiers, MouseButton, Propagation},
     geometry::{Point, Rect},
@@ -139,7 +140,7 @@ pub(crate) struct RowDrag<K> {
     owner: Rc<()>,
     words: MoveWords,
     mark: Option<(usize, DropEdge)>,
-    report: Rc<dyn Fn(Reorder<K>)>,
+    report: RcFn<dyn Fn(Reorder<K>)>,
     awaiting: Option<Awaiting<K>>,
     say: Option<String>,
     /// The first of the rows that just arrived, to scroll to.
@@ -157,7 +158,7 @@ impl<K: Clone + Eq + Hash + 'static> RowDrag<K> {
         self.words.offer(node, levels);
     }
 
-    pub fn new(report: Rc<dyn Fn(Reorder<K>)>) -> Self {
+    pub fn new(report: RcFn<dyn Fn(Reorder<K>)>) -> Self {
         Self {
             owner: Rc::new(()),
             words: MoveWords::default(),

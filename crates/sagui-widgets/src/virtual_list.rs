@@ -14,6 +14,7 @@ use crate::{
     virtual_rows::{Built, RowViews, VirtualRows},
 };
 use rustc_hash::FxHashSet;
+use sagui_core::held::{BoxFn, RcFn};
 use sagui_core::{
     event::{Event, Key, Propagation},
     geometry::{BoxConstraints, Point, Rect, Size},
@@ -27,9 +28,9 @@ use std::{cell::Cell, hash::Hash, marker::PhantomData, rc::Rc};
 
 type KeyHash = Read<u64>;
 /// The id of a key handed to `scroll_to_key`, if it has the right type.
-type Find = Box<dyn Fn(RowKey<'_>) -> Option<u64>>;
-type ViewOf<A> = Rc<dyn Fn(A) -> AnyView>;
-type ViewRow = Rc<dyn Fn(AnyRow) -> AnyView>;
+type Find = BoxFn<dyn Fn(RowKey<'_>) -> Option<u64>>;
+type ViewOf<A> = RcFn<dyn Fn(A) -> AnyView>;
+type ViewRow = RcFn<dyn Fn(AnyRow) -> AnyView>;
 
 /// What `virtual_list` and `virtual_grid` build views from.
 ///
@@ -65,7 +66,7 @@ pub(crate) trait VirtualModel: RowViews {
         Status::Ready
     }
     fn retry(&self) -> Retry {
-        Rc::new(|| {})
+        RcFn::new(Rc::new(|| {}))
     }
     fn is_remote(&self) -> bool {
         false
@@ -77,7 +78,7 @@ pub(crate) trait VirtualModel: RowViews {
 }
 
 struct Counted {
-    count: Rc<dyn Fn() -> usize>,
+    count: RcFn<dyn Fn() -> usize>,
     key: Option<KeyHash>,
     made: Made,
     told: Told,
@@ -168,7 +169,7 @@ macro_rules! counted {
             fn model(self, key: Option<KeyOf<usize>>, view: ViewFn<usize>) -> Model {
                 let read: fn($count) -> usize = $read;
                 Model(Box::new(Counted {
-                    count: Rc::new(move || read(self)),
+                    count: RcFn::new(Rc::new(move || read(self))),
                     made: key.as_ref().map_or_else(Made::default, |key| key.2),
                     told: Told::default(),
                     key: key.map(|key| key.0),
@@ -189,7 +190,7 @@ counted!(
 
 /// The view without the type of its item.
 fn untyped<T: 'static>(view: ViewFn<Row<T>>) -> ViewRow {
-    Rc::new(move |row| (view.0)(row.of()))
+    RcFn::new(Rc::new(move |row| (view.0)(row.of())))
 }
 
 fn built(cx: &mut TreeLayoutCx<'_>, view: &ViewRow, read: ReadRow) -> Built {
@@ -257,7 +258,7 @@ impl VirtualModel for Keyed {
 
     fn retry(&self) -> Retry {
         let engine = self.engine.clone();
-        Rc::new(move || engine.retry())
+        RcFn::new(Rc::new(move || engine.retry()))
     }
 
     fn is_remote(&self) -> bool {
@@ -287,13 +288,13 @@ fn keyed(source: Kind, key: KeyHash, made: Made, view: ViewRow) -> Model {
 struct Positional {
     /// Tracked: the items while they are read.
     items: Rc<Local>,
-    revision: Box<dyn Fn() -> u64>,
+    revision: BoxFn<dyn Fn() -> u64>,
     view: ViewRow,
     seen: u64,
     len: usize,
 }
 
-fn positional(items: Local, watch: Box<dyn Fn()>, view: ViewRow) -> Model {
+fn positional(items: Local, watch: BoxFn<dyn Fn()>, view: ViewRow) -> Model {
     let count = Cell::new(0u64);
     let changes = Memo::new(move || {
         watch();
@@ -302,7 +303,7 @@ fn positional(items: Local, watch: Box<dyn Fn()>, view: ViewRow) -> Model {
     });
     Model(Box::new(Positional {
         items: Rc::new(items),
-        revision: Box::new(move || changes.get()),
+        revision: BoxFn::new(Box::new(move || changes.get())),
         view,
         seen: 0,
         len: 0,
@@ -316,13 +317,13 @@ impl RowViews for Positional {
 
     fn mount(&mut self, item: usize, cx: &mut TreeLayoutCx<'_>) -> Option<Built> {
         let items = self.items.clone();
-        let read: ReadRow = Rc::new(move |read| {
+        let read: ReadRow = RcFn::new(Rc::new(move |read| {
             (items.read)(&mut |items| {
                 if let Some(found) = items.at(item) {
                     read(found);
                 }
             })
-        });
+        }));
         Some(built(cx, &self.view, read))
     }
 }
@@ -359,7 +360,7 @@ macro_rules! local {
                 match (key, source) {
                     (None, Kind::Local(items)) => {
                         // A memo has no revision of its own, so count its changes.
-                        positional(items, Box::new(move || self.with(|_| ())), view)
+                        positional(items, BoxFn::new(Box::new(move || self.with(|_| ()))), view)
                     }
                     (Some(key), source) => keyed(source, key.0, key.2, view),
                     (None, Kind::Remote(_)) => unreachable!("a signal is local"),
@@ -378,10 +379,10 @@ impl<T: 'static> VirtualItems for Remote<T> {
             || {
                 // Every delivered item is new: a reload builds the views again.
                 let next = Cell::new(0u64);
-                let key: KeyHash = Rc::new(move |_| {
+                let key: KeyHash = RcFn::new(Rc::new(move |_| {
                     next.set(next.get() + 1);
                     next.get()
-                });
+                }));
                 key
             },
             |key| key.0,
@@ -710,7 +711,7 @@ pub fn virtual_list<S: VirtualItems, V: View + 'static>(
     VirtualList {
         modifiers: Default::default(),
         items,
-        view: Rc::new(move |arg| view(arg).boxed()),
+        view: RcFn::new(Rc::new(move |arg| view(arg).boxed())),
         key: None,
         options: Options {
             horizontal: false,
@@ -769,7 +770,7 @@ impl<S: VirtualItems> VirtualList<S> {
     #[inline(never)]
     pub fn key<K: Hash + 'static>(mut self, key: impl Fn(&S::Item) -> K + 'static) -> Self {
         self.key = Some(reader(move |item| key_id(&key(item))));
-        self.options.find = Some(Box::new(|wanted| wanted.get::<K>().map(key_id)));
+        self.options.find = Some(BoxFn::new(Box::new(|wanted| wanted.get::<K>().map(key_id))));
         self
     }
 
@@ -777,7 +778,7 @@ impl<S: VirtualItems> VirtualList<S> {
     /// localized "No items" by default, other items show nothing.
     #[inline(never)]
     pub fn empty<V: View + 'static>(mut self, f: impl Fn() -> V + 'static) -> Self {
-        self.options.status.empty = Some(Rc::new(move || f().boxed()));
+        self.options.status.empty = Some(RcFn::new(Rc::new(move || f().boxed())));
         self
     }
 
@@ -786,7 +787,7 @@ impl<S: VirtualItems> VirtualList<S> {
     /// shows it only while there are no items.
     #[inline(never)]
     pub fn loading<V: View + 'static>(mut self, f: impl Fn() -> V + 'static) -> Self {
-        self.options.status.loading = Some(Rc::new(move || f().boxed()));
+        self.options.status.loading = Some(RcFn::new(Rc::new(move || f().boxed())));
         self
     }
 
@@ -795,9 +796,11 @@ impl<S: VirtualItems> VirtualList<S> {
     #[inline(never)]
     pub fn failed<V: View + 'static>(
         mut self,
-        f: impl Fn(String, Rc<dyn Fn()>) -> V + 'static,
+        f: impl Fn(String, RcFn<dyn Fn()>) -> V + 'static,
     ) -> Self {
-        self.options.status.failed = Some(Rc::new(move |message, retry| f(message, retry).boxed()));
+        self.options.status.failed = Some(RcFn::new(Rc::new(move |message, retry| {
+            f(message, retry).boxed()
+        })));
         self
     }
 
@@ -913,7 +916,7 @@ impl<S: VirtualItems> VirtualGrid<S> {
     #[inline(never)]
     pub fn failed<V: View + 'static>(
         mut self,
-        f: impl Fn(String, Rc<dyn Fn()>) -> V + 'static,
+        f: impl Fn(String, RcFn<dyn Fn()>) -> V + 'static,
     ) -> Self {
         self.list = self.list.failed(f);
         self

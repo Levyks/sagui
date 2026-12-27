@@ -10,6 +10,7 @@ use crate::{
     status::StatusViews,
     textbox::{Suggest, SuggestFactory},
 };
+use sagui_core::held::RcFn;
 use sagui_core::{
     id::NodeId,
     reactive::{self, RwSignal, signal},
@@ -52,11 +53,11 @@ pub(crate) fn factory<T: Choice>(source: impl IntoSource<T> + 'static) -> Sugges
             group: Some(Grouping::new(reader(|item: &T| {
                 item.group().map(|g| g.into_owned()).unwrap_or_default()
             }))),
-            matcher: Some(Rc::new(move |item, text| {
+            matcher: Some(RcFn::new(Rc::new(move |item, text| {
                 finder
                     .borrow_mut()
                     .matches(text, [typed::<T>(item).label()])
-            })),
+            }))),
             ..Rules::default()
         };
         let engine = Engine::new(source, named(T::key, &Names::new()), rules);
@@ -197,7 +198,7 @@ fn build_pane(
     data.query = Some(query);
     data.mark = Some(crate::fold::find);
     data.keep_missing = true;
-    data.on_activate = Some(Rc::new(move |key| {
+    data.on_activate = Some(RcFn::new(Rc::new(move |key| {
         let mut text = None;
         reactive::untracked(|| {
             engine.item_of(key, &mut |item| {
@@ -205,7 +206,7 @@ fn build_pane(
             });
         });
         picked.set(text);
-    }));
+    })));
     let mut picker = Picker::new(MAX_ROWS);
     // Enter, Space, Home and End stay with the text until a row is highlighted.
     picker.highlight_first = false;

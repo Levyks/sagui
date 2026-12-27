@@ -9,6 +9,7 @@ use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Rect, Size};
+use sagui_core::held::RcFn;
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp, RwSignal, signal};
@@ -51,7 +52,7 @@ pub(crate) struct FieldSetup {
     pub read_only: ReactiveProp<bool>,
     pub max_length: Option<usize>,
     pub show_count: bool,
-    pub accept: Option<Rc<dyn Fn(char) -> bool>>,
+    pub accept: Option<RcFn<dyn Fn(char) -> bool>>,
     pub suggestions: Option<SuggestFactory>,
     pub link: Option<Box<dyn TextLink>>,
     pub style: InputRestyle,
@@ -288,7 +289,7 @@ macro_rules! text_field_methods {
         /// Text composed with an input method appears only once committed.
         #[inline(never)]
         pub fn accept(mut self, accept: impl Fn(char) -> bool + 'static) -> Self {
-            self.field.accept = Some(std::rc::Rc::new(accept));
+            self.field.accept = Some(sagui_core::held::RcFn::new(std::rc::Rc::new(accept)));
             self
         }
     };

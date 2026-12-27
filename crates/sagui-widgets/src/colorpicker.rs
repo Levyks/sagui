@@ -7,6 +7,7 @@ use rustc_hash::FxHashSet;
 use sagui_core::color::{Brush, Color, GradientStop, LinearGradient};
 use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::held::BoxFn;
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{
@@ -153,7 +154,7 @@ impl ColorField {
         };
         let surface = Floating {
             content: popup,
-            width: Box::new(|theme, max| panel_width(theme).min(max)),
+            width: BoxFn::new(Box::new(|theme, max| panel_width(theme).min(max))),
         };
         cx.popup(surface)
             .focus(PopupFocus::MoveInside)

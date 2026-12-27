@@ -8,6 +8,7 @@ use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::held::BoxFn;
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive;
 use sagui_core::render::{Icon, PaintCx};
@@ -16,7 +17,7 @@ use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 
 type Build = Box<dyn FnOnce(&mut UiTree) -> NodeId>;
-type Click = Box<dyn FnMut(&mut Cx<'_>)>;
+type Click = BoxFn<dyn FnMut(&mut Cx<'_>)>;
 
 /// The narrowest and the widest a chart beside the value is.
 const BESIDE: (f64, f64) = (72.0, 128.0);
@@ -125,7 +126,7 @@ impl MetricCard {
     /// Like [`on_click`](Self::on_click), with the event context.
     #[inline(never)]
     pub fn on_click_with(mut self, on_click: impl FnMut(&mut Cx<'_>) + 'static) -> Self {
-        self.click = Some(Box::new(on_click));
+        self.click = Some(BoxFn::new(Box::new(on_click)));
         self
     }
 

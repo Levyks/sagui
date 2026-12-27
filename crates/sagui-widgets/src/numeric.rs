@@ -4,6 +4,7 @@ use crate::text_edit::SingleLineEditor;
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
+use sagui_core::held::{BoxFn, RcFn};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{
@@ -457,19 +458,19 @@ impl<T: NumberValue> View for NumericUpDown<T> {
                 };
                 Err(range_error(number, number.clamp(range), style))
             };
-            self.options.validator.insert(0, Box::new(check));
+            self.options
+                .validator
+                .insert(0, BoxFn::new(Box::new(check)));
         }
         // Typed text that no value of the type can hold.
         let text_error = signal(None::<ValidationError>);
         let given = self.options.error.take();
-        self.options.error = Some(ReactiveProp::Dynamic(sagui_core::held::Shared::new(
-            Rc::new(move || {
-                given
-                    .as_ref()
-                    .and_then(ReactiveProp::eval)
-                    .or_else(|| text_error.get())
-            }),
-        )));
+        self.options.error = Some(ReactiveProp::Dynamic(RcFn::new(Rc::new(move || {
+            given
+                .as_ref()
+                .and_then(ReactiveProp::eval)
+                .or_else(|| text_error.get())
+        }))));
         let invalid = Rc::new(Cell::new(false));
         self.options.invalid = Some(invalid.clone());
 
@@ -479,9 +480,9 @@ impl<T: NumberValue> View for NumericUpDown<T> {
         let mut editor = SingleLineEditor::new(RwSignal::new(String::new()), 0.0, Insets::ZERO);
         editor.invalid = Some(invalid);
         editor.restyle = self.restyle;
-        editor.buf.rules.accept = Some(Rc::new(|c: char| {
+        editor.buf.rules.accept = Some(RcFn::new(Rc::new(|c: char| {
             c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | ',' | ' ' | '\u{a0}' | '\u{202f}')
-        }));
+        })));
         let focused = signal(false);
         let (children, slots) = self.around.build(tree, focused, None);
         let widget = NumericWidget {

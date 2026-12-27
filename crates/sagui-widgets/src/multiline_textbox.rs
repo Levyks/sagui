@@ -2,6 +2,7 @@
 //! highlighting and line numbers, see [`code_box`](crate::code_box).
 
 use crate::text_area::{Area, area_methods};
+use sagui_core::held::BoxFn;
 use sagui_core::id::NodeId;
 use sagui_core::reactive::Bind;
 use sagui_core::tree::{UiTree, View};
@@ -43,7 +44,7 @@ impl MultiLineTextBox {
         mut self,
         handler: impl FnMut(String, &mut sagui_core::tree::Cx<'_>) + 'static,
     ) -> Self {
-        self.options.change = Some(Box::new(handler));
+        self.options.change = Some(BoxFn::new(Box::new(handler)));
         self
     }
 }

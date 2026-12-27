@@ -5,6 +5,7 @@ use crate::drag::DropEdge;
 use crate::engine::{AnyKey, Keyed};
 use crate::reorder::Reorder;
 use crate::row_drag::{RowDrag, Rows, group_of};
+use sagui_core::held::RcFn;
 use sagui_core::{
     event::{Event, Propagation},
     geometry::{Point, Rect},
@@ -12,13 +13,12 @@ use sagui_core::{
     render::PaintCx,
     tree::{Cx, NodeFlags, UiTree},
 };
-use std::rc::Rc;
 
 /// Makes the plugin. Only `on_reorder` names it, so other tables link no drag
 /// and drop.
 pub(crate) type Make = Box<dyn FnOnce(&mut UiTree, Keyed, bool) -> Box<dyn Plugin>>;
 
-pub(crate) fn plugin(report: Rc<dyn Fn(Reorder<AnyKey>)>) -> Make {
+pub(crate) fn plugin(report: RcFn<dyn Fn(Reorder<AnyKey>)>) -> Make {
     Box::new(move |tree, engine, any_view| {
         tree.use_drag_and_drop();
         let mut drag = RowDrag::new(report);

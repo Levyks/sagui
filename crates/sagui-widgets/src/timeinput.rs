@@ -7,6 +7,7 @@ use crate::label::TextSource;
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, ImeEvent, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::held::{BoxFn, RcFn};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{
@@ -149,14 +150,12 @@ impl View for TimeInput {
         let modifiers = std::mem::take(&mut self.modifiers);
         let text_error = signal(None::<ValidationError>);
         let given = self.options.error.take();
-        self.options.error = Some(ReactiveProp::Dynamic(sagui_core::held::Shared::new(
-            Rc::new(move || {
-                given
-                    .as_ref()
-                    .and_then(ReactiveProp::eval)
-                    .or_else(|| text_error.get())
-            }),
-        )));
+        self.options.error = Some(ReactiveProp::Dynamic(RcFn::new(Rc::new(move || {
+            given
+                .as_ref()
+                .and_then(ReactiveProp::eval)
+                .or_else(|| text_error.get())
+        }))));
         let invalid = Rc::new(Cell::new(false));
         self.options.invalid = Some(invalid.clone());
         if self.min.is_some() || self.max.is_some() {
@@ -180,7 +179,9 @@ impl View for TimeInput {
                     locale.message(key).replace("{value}", &limit)
                 }))
             };
-            self.options.validator.insert(0, Box::new(check));
+            self.options
+                .validator
+                .insert(0, BoxFn::new(Box::new(check)));
         }
         // A form reset drops a half filled time, even if the value stays.
         let written = signal(0u32);

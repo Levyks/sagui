@@ -42,6 +42,7 @@ use crate::scroll::{ScrollHandle, ScrollLink};
 use crate::{BadgeTone, CheckState, MenuItem};
 use column::{Kind, Readers, Spec};
 use grid::{Core, Inner, Plugin, Slots, TableWidget, Words};
+use sagui_core::held::RcFn;
 use sagui_core::{
     geometry::{Point, Rect, RoundedRectRadii},
     id::NodeId,
@@ -105,7 +106,7 @@ pub struct Plain {
     search: Option<(MakeSearch, ReactiveProp<String>)>,
     /// Only `.shown_into(..)` links the count.
     shown: Option<crate::engine::ShownInto>,
-    on_activate: Option<Rc<dyn Fn(AnyKey)>>,
+    on_activate: Option<RcFn<dyn Fn(AnyKey)>>,
     reorder: Option<reorder::Make>,
     reorder_any_view: bool,
     parts: Box<Parts>,
@@ -391,9 +392,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     #[inline(never)]
     pub fn on_activate(mut self, activate: impl Fn(K) + 'static) -> Self {
         let names = self.names.clone();
-        self.plain.on_activate = Some(Rc::new(move |key| {
+        self.plain.on_activate = Some(RcFn::new(Rc::new(move |key| {
             names.get(key).into_iter().for_each(&activate);
-        }));
+        })));
         self
     }
 
@@ -566,7 +567,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// view's own.
     #[inline(never)]
     pub fn detail<V: View + 'static>(mut self, detail: impl Fn(Row<T>) -> V + 'static) -> Self {
-        self.plain.readers.detail = Some(Rc::new(move |row| detail(row.of()).boxed()));
+        self.plain.readers.detail = Some(RcFn::new(Rc::new(move |row| detail(row.of()).boxed())));
         self
     }
 
@@ -634,14 +635,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// Shown instead of rows when there are none. Default: "No items".
     #[inline(never)]
     pub fn empty<V: View + 'static>(mut self, view: impl Fn() -> V + 'static) -> Self {
-        self.plain.parts.slots.empty = Some(Rc::new(move || view().boxed()));
+        self.plain.parts.slots.empty = Some(RcFn::new(Rc::new(move || view().boxed())));
         self
     }
 
     /// Shown while a remote source loads its first rows.
     #[inline(never)]
     pub fn loading<V: View + 'static>(mut self, view: impl Fn() -> V + 'static) -> Self {
-        self.plain.parts.slots.loading = Some(Rc::new(move || view().boxed()));
+        self.plain.parts.slots.loading = Some(RcFn::new(Rc::new(move || view().boxed())));
         self
     }
 
@@ -651,10 +652,11 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     #[inline(never)]
     pub fn failed<V: View + 'static>(
         mut self,
-        view: impl Fn(String, Rc<dyn Fn()>) -> V + 'static,
+        view: impl Fn(String, RcFn<dyn Fn()>) -> V + 'static,
     ) -> Self {
-        self.plain.parts.slots.failed =
-            Some(Rc::new(move |message, retry| view(message, retry).boxed()));
+        self.plain.parts.slots.failed = Some(RcFn::new(Rc::new(move |message, retry| {
+            view(message, retry).boxed()
+        })));
         self
     }
 }

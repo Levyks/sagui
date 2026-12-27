@@ -8,6 +8,7 @@ use rustc_hash::FxHashSet;
 use sagui_core::animation::{AnimatedValue, Easing};
 use sagui_core::color::Color;
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::held::BoxFn;
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp, ReactiveScope, ReadSignal, RwSignal};
 use sagui_core::render::PaintCx;
@@ -573,9 +574,9 @@ impl IntoReactive<ItemsPresenterMode> for ItemsPresenterMode {
     }
 }
 
-type PositionalTemplate<T, V> = Box<dyn Fn(usize, &T) -> V>;
+type PositionalTemplate<T, V> = BoxFn<dyn Fn(usize, &T) -> V>;
 /// Reconciles the children of a node with the items; returns whether anything changed.
-type KeyedReconciler<T> = Box<dyn FnMut(&mut UiTree, NodeId, Vec<T>) -> bool>;
+type KeyedReconciler<T> = BoxFn<dyn FnMut(&mut UiTree, NodeId, Vec<T>) -> bool>;
 
 enum ItemsTemplate<T, V> {
     Positional(PositionalTemplate<T, V>),
@@ -599,7 +600,7 @@ pub fn for_each<T: Clone + 'static, V: View + 'static>(
     ItemsControl {
         modifiers: Default::default(),
         items: items.into_reactive(),
-        template: ItemsTemplate::Positional(Box::new(template)),
+        template: ItemsTemplate::Positional(BoxFn::new(Box::new(template))),
         presenter: ItemsPresenterMode::default().into_reactive(),
     }
 }
@@ -702,7 +703,7 @@ where
     ItemsControl {
         modifiers: Default::default(),
         items: items.into_reactive(),
-        template: ItemsTemplate::Keyed(Box::new(reconcile)),
+        template: ItemsTemplate::Keyed(BoxFn::new(Box::new(reconcile))),
         presenter: ItemsPresenterMode::default().into_reactive(),
     }
 }
@@ -1041,7 +1042,7 @@ pub fn adorner_layer<C: View>(
     AdornerLayer {
         modifiers: Default::default(),
         content: content.into_child(),
-        adorner_paint: Box::new(adorner_paint),
+        adorner_paint: BoxFn::new(Box::new(adorner_paint)),
     }
 }
 

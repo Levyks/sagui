@@ -1,5 +1,6 @@
 //! Sorting and visible order, over slot indices.
 use super::{AnyItem, Items};
+use sagui_core::held::BoxFn;
 use std::{any::Any, cmp::Ordering, rc::Rc};
 
 /// A value computed once per item, so sorting does not format or lowercase on
@@ -76,7 +77,7 @@ fn sort_ranked(rows: &mut Vec<(u64, u32)>) {
 }
 
 /// The order of the items in two slots.
-type Order<'a> = Box<dyn Fn(u32, u32) -> Ordering + 'a>;
+type Order<'a> = BoxFn<dyn Fn(u32, u32) -> Ordering + 'a>;
 /// Gives the order of some items. So their type is asked for once and not for
 /// every comparison.
 pub(crate) type Compare = Rc<dyn for<'a> Fn(&'a dyn Items) -> Order<'a>>;
@@ -87,7 +88,9 @@ pub(crate) fn comparer<T: 'static>(compare: impl Fn(&T, &T) -> Ordering + 'stati
         let items = items.whole().and_then(<dyn Any>::downcast_ref::<Vec<T>>);
         let items = items.expect("only local items are sorted");
         let compare = compare.clone();
-        Box::new(move |a, b| compare(&items[a as usize], &items[b as usize]))
+        BoxFn::new(Box::new(move |a, b| {
+            compare(&items[a as usize], &items[b as usize])
+        }))
     })
 }
 

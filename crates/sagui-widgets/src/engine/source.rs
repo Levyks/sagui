@@ -1,5 +1,6 @@
 //! Where the items of a data widget come from.
 use super::Items;
+use sagui_core::held::BoxFn;
 use sagui_core::{
     id::SignalId,
     reactive::{Memo, ReadSignal, RwSignal, signal},
@@ -42,7 +43,7 @@ impl<T: 'static> IntoSource<T> for Source<T> {
 }
 
 /// Hands the items to the function it is given.
-type ReadItems = Box<dyn Fn(&mut dyn FnMut(&dyn Items))>;
+type ReadItems = BoxFn<dyn Fn(&mut dyn FnMut(&dyn Items))>;
 
 /// A tracked reader of a model that lives in the application.
 pub(crate) struct Local {
@@ -56,7 +57,7 @@ macro_rules! local_source {
             fn into_source(self) -> Source<T> {
                 Source::new(Kind::Local(Local {
                     id: self.id(),
-                    read: Box::new(move |f| self.with(|items| f(items))),
+                    read: BoxFn::new(Box::new(move |f| self.with(|items| f(items)))),
                 }))
             }
         }

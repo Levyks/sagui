@@ -3,6 +3,7 @@ use crate::label::{IntoTextSource, TextSource};
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
+use sagui_core::held::BoxFn;
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
@@ -18,7 +19,7 @@ pub struct Expander {
     on_change: Option<OnChange>,
 }
 
-type OnChange = Box<dyn FnMut(bool, &mut Cx<'_>)>;
+type OnChange = BoxFn<dyn FnMut(bool, &mut Cx<'_>)>;
 
 /// Creates a collapsible `Expander` panel. `expanded` is a signal or anything
 /// else that binds a `bool`.
@@ -56,7 +57,7 @@ impl Expander {
     /// the window.
     #[inline(never)]
     pub fn on_change_with(mut self, f: impl FnMut(bool, &mut Cx<'_>) + 'static) -> Self {
-        self.on_change = Some(Box::new(f));
+        self.on_change = Some(BoxFn::new(Box::new(f)));
         self
     }
 }

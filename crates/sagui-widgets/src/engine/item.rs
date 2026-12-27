@@ -2,12 +2,13 @@
 //! as an [`AnyItem`], so that they are compiled once and not for each type. Only
 //! the functions an application gives name it: [`reader`] wraps them where they
 //! are handed over.
+use sagui_core::held::RcFn;
 use std::{any::Any, rc::Rc};
 
 pub(crate) type AnyItem = dyn Any;
 
 /// A function that reads an item.
-pub(crate) type Read<R> = Rc<dyn Fn(&AnyItem) -> R>;
+pub(crate) type Read<R> = RcFn<dyn Fn(&AnyItem) -> R>;
 
 /// The item as what it is.
 #[inline]
@@ -26,7 +27,7 @@ fn wrong_type() -> ! {
 }
 
 pub(crate) fn reader<T: 'static, R>(f: impl Fn(&T) -> R + 'static) -> Read<R> {
-    Rc::new(move |item| f(typed(item)))
+    RcFn::new(Rc::new(move |item| f(typed(item))))
 }
 
 /// Items by position.

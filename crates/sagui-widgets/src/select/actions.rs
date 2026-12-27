@@ -8,6 +8,7 @@ use crate::{
     status::Retry,
     virtual_rows::{Built, RowViews},
 };
+use sagui_core::held::BoxFn;
 use sagui_core::{
     geometry::Point,
     tree::{Cx, TreeLayoutCx},
@@ -16,10 +17,10 @@ use std::{ops::Range, rc::Rc};
 
 pub(crate) struct Action {
     /// `None` hides the row. Tracked.
-    pub text: Box<dyn Fn() -> Option<String>>,
+    pub text: BoxFn<dyn Fn() -> Option<String>>,
     /// The state of its check box, if it has one. Tracked.
-    pub check: Option<Box<dyn Fn() -> CheckState>>,
-    pub run: Box<dyn Fn()>,
+    pub check: Option<BoxFn<dyn Fn() -> CheckState>>,
+    pub run: BoxFn<dyn Fn()>,
 }
 
 type Shown = Option<(String, Option<CheckState>)>;

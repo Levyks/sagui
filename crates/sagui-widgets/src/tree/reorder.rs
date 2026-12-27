@@ -6,6 +6,7 @@ use super::widget::TreeWidget;
 use crate::drag::{DropEdge, drop_edge};
 use crate::reorder::{MoveWords, Reorder, TreeStep, landed, order, tree_step, within};
 use crate::row_drag::{RowDrag, Rows};
+use sagui_core::held::RcFn;
 use sagui_core::{
     event::{Event, Key, Propagation},
     geometry::{Point, Rect},
@@ -43,7 +44,7 @@ pub(super) trait TreeReorder {
 pub(super) type Make<K> =
     Box<dyn FnOnce(&mut UiTree, Option<CanDrop<K>>, bool) -> Box<dyn TreeReorder>>;
 
-pub(super) fn plugin<K: Clone + Eq + Hash + 'static>(report: Rc<dyn Fn(Reorder<K>)>) -> Make<K> {
+pub(super) fn plugin<K: Clone + Eq + Hash + 'static>(report: RcFn<dyn Fn(Reorder<K>)>) -> Make<K> {
     Box::new(move |tree, can_drop, any_view| {
         tree.use_drag_and_drop();
         let mut drag = RowDrag::new(report);
