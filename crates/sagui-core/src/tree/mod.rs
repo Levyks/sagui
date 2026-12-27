@@ -147,6 +147,12 @@ pub enum PendingAction {
     Autoscroll(fn(&mut UiTree, Option<web_time::Duration>) -> bool),
 }
 
+/// A call, as each widget that asks for something would get a copy of the push.
+#[inline(never)]
+fn act(actions: &mut Vec<PendingAction>, action: PendingAction) {
+    actions.push(action);
+}
+
 /// Context passed into widget `event` and user event callbacks.
 pub struct Cx<'a> {
     interaction: Option<Interaction<'a>>,
@@ -248,24 +254,32 @@ impl<'a> Cx<'a> {
 
     pub fn close_window(&mut self) {
         *self.close_requested = true;
-        self.pending_actions
-            .push(PendingAction::Window(WindowCommand::Close));
+        act(
+            &mut self.pending_actions,
+            PendingAction::Window(WindowCommand::Close),
+        );
     }
 
     pub fn minimize_window(&mut self) {
-        self.pending_actions
-            .push(PendingAction::Window(WindowCommand::Minimize));
+        act(
+            &mut self.pending_actions,
+            PendingAction::Window(WindowCommand::Minimize),
+        );
     }
 
     pub fn toggle_maximize_window(&mut self) {
-        self.pending_actions
-            .push(PendingAction::Window(WindowCommand::ToggleMaximize));
+        act(
+            &mut self.pending_actions,
+            PendingAction::Window(WindowCommand::ToggleMaximize),
+        );
     }
 
     /// Initiates a native OS window drag (supports Windows Snap Assist & native move).
     pub fn drag_window(&mut self) {
-        self.pending_actions
-            .push(PendingAction::Window(WindowCommand::DragMove));
+        act(
+            &mut self.pending_actions,
+            PendingAction::Window(WindowCommand::DragMove),
+        );
     }
 
     /// Requests the platform host to spawn a new secondary top-level window.
@@ -298,8 +312,9 @@ impl<'a> Cx<'a> {
         // Apart from the title, as in `App`, so that a fixed one links nothing.
         let set: Option<fn(&mut UiTree, ReactiveProp<String>)> =
             changing.is_some().then_some(UiTree::set_window_title);
-        self.pending_actions
-            .push(PendingAction::OpenWindow(NewWindowRequest {
+        act(
+            &mut self.pending_actions,
+            PendingAction::OpenWindow(NewWindowRequest {
                 title,
                 size,
                 builder: Box::new(move |tree| {
@@ -309,7 +324,8 @@ impl<'a> Cx<'a> {
                     view.build(tree)
                 }),
                 remember: None,
-            }));
+            }),
+        );
     }
 
     /// [`open_window`](Self::open_window) for a window which opens where and as
@@ -339,7 +355,7 @@ impl<'a> Cx<'a> {
     }
 
     pub fn focus(&mut self, id: NodeId) {
-        self.pending_actions.push(PendingAction::Focus(Some(id)));
+        act(&mut self.pending_actions, PendingAction::Focus(Some(id)));
     }
 
     /// [`focus`](Self::focus), and every scroll area around `id` scrolls to show it
@@ -347,11 +363,11 @@ impl<'a> Cx<'a> {
     /// such as to the first field a form refuses.
     pub fn focus_and_reveal(&mut self, id: NodeId) {
         self.focus(id);
-        self.pending_actions.push(PendingAction::Reveal(id));
+        act(&mut self.pending_actions, PendingAction::Reveal(id));
     }
 
     pub fn clear_focus(&mut self) {
-        self.pending_actions.push(PendingAction::Focus(None));
+        act(&mut self.pending_actions, PendingAction::Focus(None));
     }
 
     pub fn clipboard_get(&mut self) -> Option<String> {

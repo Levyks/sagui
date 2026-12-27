@@ -30,7 +30,7 @@ pub enum Haptic {
 impl Cx<'_> {
     /// Asks the device to vibrate, where it can and the user allows it.
     pub fn haptic(&mut self, haptic: Haptic) {
-        self.pending_actions.push(PendingAction::Haptic(haptic));
+        super::act(&mut self.pending_actions, PendingAction::Haptic(haptic));
     }
 
     /// In [`Event::PointerPan`]: every further movement of this finger comes to this
@@ -38,8 +38,10 @@ impl Cx<'_> {
     /// the gesture is given up, or at once when the widget is removed, disabled, hidden
     /// or covered by a modal popup. Nothing flings afterwards.
     pub fn capture_pan(&mut self) {
-        self.pending_actions
-            .push(PendingAction::CapturePan(&CAPTURED));
+        super::act(
+            &mut self.pending_actions,
+            PendingAction::CapturePan(&CAPTURED),
+        );
     }
 
     /// The [`TouchInfo::places`] of the list this widget is in. What waits for a second

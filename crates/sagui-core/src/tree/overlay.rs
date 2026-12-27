@@ -374,16 +374,17 @@ impl PopupBuilder<'_, '_> {
     pub fn open(self) -> PopupHandle {
         let handle = PopupHandle::next();
         let owner = self.cx.node;
-        self.cx
-            .pending_actions
-            .push(PendingAction::OpenPopup(Box::new(PopupRequest {
+        super::act(
+            &mut self.cx.pending_actions,
+            PendingAction::OpenPopup(Box::new(PopupRequest {
                 layer: &LAYER,
                 handle,
                 owner,
                 anchor: self.anchor,
                 options: self.options,
                 builder: self.builder,
-            })));
+            })),
+        );
         handle
     }
 }
@@ -451,12 +452,14 @@ impl<'a> Cx<'a> {
 
     /// Closes all currently open popups, including any that contain this widget.
     pub fn close_popups(&mut self) {
-        self.pending_actions.push(PendingAction::ClosePopups);
+        super::act(&mut self.pending_actions, PendingAction::ClosePopups);
     }
 
     fn close(&mut self, target: Option<PopupHandle>, reason: CloseReason) {
-        self.pending_actions
-            .push(PendingAction::ClosePopup { target, reason });
+        super::act(
+            &mut self.pending_actions,
+            PendingAction::ClosePopup { target, reason },
+        );
     }
 }
 
