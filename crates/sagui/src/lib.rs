@@ -810,14 +810,27 @@ macro_rules! __children {
     }};
 }
 
-/// Children without the chain of types that [`__children!`] makes.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __one {
+    ($_:expr) => {
+        ()
+    };
+}
+
+/// Children without the chain of types that [`__children!`] makes, and without
+/// a stack array that creates one unwind state per element.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __views {
-    ($($v:expr),* $(,)?) => {{
-        let children: ::std::vec::Vec<$crate::core::tree::AnyView> =
-            ::std::vec![$($crate::core::tree::View::into_child($v)),*];
-        children
+    () => {
+        $crate::core::tree::ViewList(::std::vec::Vec::new())
+    };
+    ($($v:expr),+ $(,)?) => {{
+        const __LEN: usize = <[()]>::len(&[$($crate::__one!($v)),+]);
+        let mut __children = $crate::core::tree::new_children(__LEN);
+        $($crate::core::tree::push_child(&mut __children, $crate::core::tree::View::into_child($v));)+
+        $crate::core::tree::ViewList(__children)
     }};
 }
 

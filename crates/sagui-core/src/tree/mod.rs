@@ -1167,6 +1167,31 @@ pub fn build_children(children: Vec<AnyView>, tree: &mut UiTree) -> SmallVec<[No
     ids
 }
 
+/// Pre-allocated list of type-erased child views, returned by container macros.
+#[doc(hidden)]
+pub struct ViewList(pub Vec<AnyView>);
+
+impl ViewTuple for ViewList {
+    fn into_children(self) -> Vec<AnyView> {
+        self.0
+    }
+}
+
+/// Allocates a child list of `capacity`, kept out of line so container macros
+/// do not inline `Vec::with_capacity` and per-element array unwind states.
+#[doc(hidden)]
+#[inline(never)]
+pub fn new_children(capacity: usize) -> Vec<AnyView> {
+    Vec::with_capacity(capacity)
+}
+
+/// Appends one type-erased child view out of line.
+#[doc(hidden)]
+#[inline(never)]
+pub fn push_child(children: &mut Vec<AnyView>, child: AnyView) {
+    children.push(child);
+}
+
 impl<V: View> ViewTuple for Vec<V> {
     fn into_children(self) -> Vec<AnyView> {
         self.into_iter().map(View::into_child).collect()
@@ -1177,7 +1202,10 @@ macro_rules! impl_view_tuple {
     ($($idx:tt : $T:ident),+) => {
         impl<$($T: View),+> ViewTuple for ($($T,)+) {
             fn into_children(self) -> Vec<AnyView> {
-                vec![$(self.$idx.into_child()),+]
+                const LEN: usize = <[()]>::len(&[$({ let _ = stringify!($idx); () }),+]);
+                let mut children = new_children(LEN);
+                $(push_child(&mut children, self.$idx.into_child());)+
+                children
             }
         }
     };
