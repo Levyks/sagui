@@ -44,24 +44,41 @@ pub(super) fn install<T: 'static, K: Clone + Eq + Hash + 'static>(
 }
 
 /// The part that is the same for every item type.
+#[inline(never)]
 fn plugin<K: Clone + Eq + Hash + 'static>(
     engine: Keyed<K>,
     marks: Rc<Cell<Marks>>,
     source: ReactiveProp<String>,
 ) -> Box<dyn Plugin> {
+    // Text there from the start is asked for at once, not after a pause.
+    engine.want(true);
+    let searched = engine.clone();
+    build_plugin(
+        marks,
+        source,
+        Rc::new(move |text| searched.set_text(text)),
+        Box::new(move || engine.forget_matches()),
+    )
+}
+
+/// Non-generic search plugin assembly, compiled once regardless of item or key type.
+#[inline(never)]
+fn build_plugin(
+    marks: Rc<Cell<Marks>>,
+    source: ReactiveProp<String>,
+    set_text: Rc<dyn Fn(&str)>,
+    mut forget_matches: Box<dyn FnMut()>,
+) -> Box<dyn Plugin> {
     let asked = signal(String::new());
     let mut text = String::new();
-    let searched = engine.clone();
     Effect::new(move || {
         source.update(&mut text);
         let text = text.trim();
         reactive::untracked(|| {
             asked.set_if_changed(text.to_owned());
-            searched.set_text(text);
+            set_text(text);
         });
     });
-    // Text there from the start is asked for at once, not after a pause.
-    engine.want(true);
 
     // By the face of the cell, as the same text is wider in some.
     let found = Rc::new(RefCell::new(
@@ -107,7 +124,7 @@ fn plugin<K: Clone + Eq + Hash + 'static>(
             let mut was = marks.get();
             Box::new(move || {
                 if std::mem::replace(&mut was, marks.get()) != marks.get() {
-                    engine.forget_matches();
+                    forget_matches();
                 }
             })
         },

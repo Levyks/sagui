@@ -83,7 +83,6 @@ pub struct Table<T: 'static, K: 'static> {
 /// What was said about a table without naming its item type, so that the code
 /// which reads it is compiled once for each key type.
 struct Plain<K: 'static> {
-    state: Option<TableState>,
     single: Option<Binding<Option<K>>>,
     multi: Option<Selection<K>>,
     /// A function pointer, so that only `.selection()` links its code.
@@ -91,57 +90,22 @@ struct Plain<K: 'static> {
     /// Only `.shown_into(..)` links the count.
     shown: Option<crate::engine::ShownInto<K>>,
     on_activate: Option<Rc<dyn Fn(K)>>,
-    row_height: Option<f64>,
-    row_lines: bool,
-    cell_navigation: bool,
-    configurable: Option<fn(usize) -> Box<dyn Plugin>>,
-    copy: Option<fn(bool) -> Box<dyn Plugin>>,
     reorder: Option<reorder::Make<K>>,
     reorder_any_view: bool,
-    follow_end: bool,
-    copy_headers: bool,
-    scroll: Option<ScrollHandle>,
-    /// Counts new rows, which only the holder of a handle can ask about.
-    arrivals: Option<fn() -> Box<dyn Plugin>>,
-    slots: Slots,
-    /// Function pointers and closures, so that only their methods link them.
-    open: Option<fn() -> Box<dyn Plugin>>,
-    max_rows: Option<(usize, MakeRows)>,
-    frameless: bool,
-    header_style: Option<TextStyle>,
-    cell_padding: Option<f64>,
-    edge_padding: Option<f64>,
-    corners: Option<RoundedRectRadii>,
+    parts: Box<Parts>,
 }
 
 impl<K> Default for Plain<K> {
     fn default() -> Self {
         Self {
-            state: None,
             single: None,
             multi: None,
             matching: None,
             shown: None,
             on_activate: None,
-            row_height: None,
-            row_lines: false,
-            cell_navigation: false,
-            configurable: None,
-            copy: None,
             reorder: None,
             reorder_any_view: false,
-            follow_end: false,
-            copy_headers: false,
-            scroll: None,
-            arrivals: None,
-            slots: Slots::default(),
-            open: None,
-            max_rows: None,
-            frameless: false,
-            header_style: None,
-            cell_padding: None,
-            edge_padding: None,
-            corners: None,
+            parts: Parts::new(),
         }
     }
 }
@@ -221,7 +185,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// Keeps sort, widths, order and visibility in a handle the application
     /// can read, set and save.
     pub fn state(mut self, state: TableState) -> Self {
-        self.plain.state = Some(state);
+        self.plain.parts.state = Some(state);
         self
     }
 
@@ -337,7 +301,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
 
     /// The height of every row. Default: the theme's row height.
     pub fn row_height(mut self, height: impl Into<f64>) -> Self {
-        self.plain.row_height = Some(height.into().max(16.));
+        self.plain.parts.row_height = Some(height.into().max(16.));
         self
     }
 
@@ -350,14 +314,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
 
     /// A hairline under each row.
     pub fn row_lines(mut self) -> Self {
-        self.plain.row_lines = true;
+        self.plain.parts.row_lines = true;
         self
     }
 
     /// Arrow keys move a cursor over cells instead of rows. Enter edits the
     /// cell or goes into its view, and Escape comes back.
     pub fn cell_navigation(mut self) -> Self {
-        self.plain.cell_navigation = true;
+        self.plain.parts.cell_navigation = true;
         self
     }
 
@@ -406,7 +370,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     ///     .activate_on_click();
     /// ```
     pub fn activate_on_click(mut self) -> Self {
-        self.plain.open = Some(opening::plugin);
+        self.plain.parts.open = Some(opening::plugin);
         self
     }
 
@@ -425,7 +389,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     ///     .max_rows(8);
     /// ```
     pub fn max_rows(mut self, rows: usize) -> Self {
-        self.plain.max_rows = Some((rows.max(1), rows_height::plugin));
+        self.plain.parts.max_rows = Some((rows.max(1), rows_height::plugin));
         self
     }
 
@@ -441,7 +405,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     ///     .frameless();
     /// ```
     pub fn frameless(mut self) -> Self {
-        self.plain.frameless = true;
+        self.plain.parts.frameless = true;
         self
     }
 
@@ -449,7 +413,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// DIPs. The highlight of a row covers it. Default: none for a
     /// [`frameless`](Self::frameless) table, else the padding of the theme's menus.
     pub fn edge_padding(mut self, padding: impl Into<f64>) -> Self {
-        self.plain.edge_padding = Some(padding.into().max(0.0));
+        self.plain.parts.edge_padding = Some(padding.into().max(0.0));
         self
     }
 
@@ -475,7 +439,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// .padding(Insets::new(1.0, 1.0, 1.0, 1.0));
     /// ```
     pub fn corner_radii(mut self, radii: impl Into<RoundedRectRadii>) -> Self {
-        self.plain.corners = Some(radii.into());
+        self.plain.parts.corners = Some(radii.into());
         self
     }
 
@@ -513,7 +477,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     ///     });
     /// ```
     pub fn header_style(mut self, style: TextStyle) -> Self {
-        self.plain.header_style = Some(style);
+        self.plain.parts.header_style = Some(style);
         self
     }
 
@@ -529,7 +493,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     ///     .cell_padding(6.0);
     /// ```
     pub fn cell_padding(mut self, padding: impl Into<f64>) -> Self {
-        self.plain.cell_padding = Some(padding.into().max(0.));
+        self.plain.parts.cell_padding = Some(padding.into().max(0.));
         self
     }
 
@@ -559,20 +523,21 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// Lets the user drag headers to reorder columns and choose from the
     /// header's context menu which ones show.
     pub fn configurable_columns(mut self) -> Self {
-        self.plain.configurable = Some(|columns| Box::new(configure::Configure::new(columns)));
+        self.plain.parts.configurable =
+            Some(|columns| Box::new(configure::Configure::new(columns)));
         self
     }
 
     /// Ctrl+C copies the selected rows as tab separated text, or the cell
     /// under the cursor with `.cell_navigation()`.
     pub fn copyable(mut self) -> Self {
-        self.plain.copy = Some(|headers| Box::new(copy::Copy { headers }));
+        self.plain.parts.copy = Some(|headers| Box::new(copy::Copy { headers }));
         self
     }
 
     /// Like [`copyable`](Self::copyable), with the column titles as first line.
     pub fn copy_headers(mut self) -> Self {
-        self.plain.copy_headers = true;
+        self.plain.parts.copy_headers = true;
         self.copyable()
     }
 
@@ -589,27 +554,27 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     ///     .follow_end(true);
     /// ```
     pub fn follow_end(mut self, follow: bool) -> Self {
-        self.plain.follow_end = follow;
+        self.plain.parts.follow_end = follow;
         self
     }
 
     /// Lets the application read and move the position, and scroll to a key.
     pub fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
-        self.plain.scroll = Some(handle);
+        self.plain.parts.scroll = Some(handle);
         // Counting the new rows is only for who holds a handle.
-        self.plain.arrivals = Some(|| Box::<arrivals::Newest>::default());
+        self.plain.parts.arrivals = Some(|| Box::<arrivals::Newest>::default());
         self
     }
 
     /// Shown instead of rows when there are none. Default: "No items".
     pub fn empty<V: View + 'static>(mut self, view: impl Fn() -> V + 'static) -> Self {
-        self.plain.slots.empty = Some(Rc::new(move || view().boxed()));
+        self.plain.parts.slots.empty = Some(Rc::new(move || view().boxed()));
         self
     }
 
     /// Shown while a remote source loads its first rows.
     pub fn loading<V: View + 'static>(mut self, view: impl Fn() -> V + 'static) -> Self {
-        self.plain.slots.loading = Some(Rc::new(move || view().boxed()));
+        self.plain.parts.slots.loading = Some(Rc::new(move || view().boxed()));
         self
     }
 
@@ -620,7 +585,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
         mut self,
         view: impl Fn(String, Rc<dyn Fn()>) -> V + 'static,
     ) -> Self {
-        self.plain.slots.failed = Some(Rc::new(move |message, retry| view(message, retry).boxed()));
+        self.plain.parts.slots.failed =
+            Some(Rc::new(move |message, retry| view(message, retry).boxed()));
         self
     }
 }
@@ -672,6 +638,41 @@ struct Parts {
     corners: Option<RoundedRectRadii>,
 }
 
+impl Parts {
+    #[inline(never)]
+    fn new() -> Box<Self> {
+        Box::new(Self {
+            modifiers: Default::default(),
+            specs: Vec::new(),
+            state: None,
+            has_footer: false,
+            editing: None,
+            hiding: None,
+            copy: None,
+            copy_headers: false,
+            menu: None,
+            configurable: None,
+            scroll: None,
+            arrivals: None,
+            follow_end: false,
+            cell_navigation: false,
+            row_lines: false,
+            row_height: None,
+            slots: Slots::default(),
+            marks: model::plain_marks(),
+            search: None,
+            open: None,
+            max_rows: None,
+            tone: None,
+            frameless: false,
+            header_style: None,
+            cell_padding: None,
+            edge_padding: None,
+            corners: None,
+        })
+    }
+}
+
 /// Number and date marks of the app's language, before anything reads a cell.
 fn localize(tree: &UiTree, marks: &Marks) {
     if tree.language_tag().is_some() {
@@ -681,13 +682,15 @@ fn localize(tree: &UiTree, marks: &Marks) {
 
 /// Builds the widget around the model: everything here exists once in a program.
 /// `reorder` and `start` are the two steps that need the engine.
+#[inline(never)]
 fn assemble(
     tree: &mut UiTree,
-    parts: Parts,
+    parts: Box<Parts>,
     mut model: Box<dyn model::Model>,
     start: &dyn Fn(),
     reorder: Option<&mut MakeReorder<'_>>,
 ) -> NodeId {
+    let parts = *parts;
     let specs = parts.specs;
     let has_footer = parts.has_footer;
     let marks = parts.marks;
@@ -819,34 +822,19 @@ fn assemble(
     parts.modifiers.apply(tree, node)
 }
 
-/// What the items of a table gave.
-struct Made<K: 'static> {
-    engine: Keyed<K>,
-    cells: Box<dyn model::Cells>,
-    specs: Vec<Spec>,
-    has_footer: bool,
-    editing: Option<fn() -> Box<dyn Plugin>>,
-    hiding: Option<fn() -> Box<dyn Plugin>>,
-    menu: Option<fn() -> Box<dyn Plugin>>,
-    search: Option<Box<dyn Plugin>>,
-    tone: Option<tone::Paint>,
-    marks: Marks,
-}
-
 /// The rest of [`Table::build`], once for each key type.
 #[inline(never)]
 fn finish<K: Clone + Eq + Hash + 'static>(
     tree: &mut UiTree,
-    modifiers: sagui_core::tree::Modifiers,
     plain: Plain<K>,
-    made: Made<K>,
+    engine: Keyed<K>,
+    cells: Box<dyn model::Cells>,
 ) -> NodeId {
-    let engine = made.engine;
     let picks: Box<dyn picks::Picks<K>> = match plain.matching {
         Some(matching) => matching(),
         None => {
             // Check boxes need somewhere to keep several rows.
-            let has_check = made.specs.iter().any(|s| s.kind == Kind::Check);
+            let has_check = plain.parts.specs.iter().any(|s| s.kind == Kind::Check);
             let multi = plain.multi.or_else(|| {
                 (has_check && plain.single.is_none())
                     .then(|| Selection::Several(Box::new(signal(HashSet::new()).bind())))
@@ -858,36 +846,7 @@ fn finish<K: Clone + Eq + Hash + 'static>(
     if let Some((count, watch)) = plain.shown {
         watch(engine.clone(), count);
     }
-    let parts = Parts {
-        modifiers,
-        search: made.search,
-        specs: made.specs,
-        state: plain.state,
-        has_footer: made.has_footer,
-        editing: made.editing,
-        hiding: made.hiding,
-        copy: plain.copy,
-        copy_headers: plain.copy_headers,
-        menu: made.menu,
-        configurable: plain.configurable,
-        scroll: plain.scroll,
-        arrivals: plain.arrivals,
-        follow_end: plain.follow_end,
-        cell_navigation: plain.cell_navigation,
-        row_lines: plain.row_lines,
-        row_height: plain.row_height,
-        slots: plain.slots,
-        marks: made.marks,
-        open: plain.open,
-        max_rows: plain.max_rows,
-        tone: made.tone,
-        frameless: plain.frameless,
-        header_style: plain.header_style,
-        cell_padding: plain.cell_padding,
-        edge_padding: plain.edge_padding,
-        corners: plain.corners,
-    };
-    let model = model::Items::new(engine.clone(), picks, made.cells, plain.on_activate);
+    let model = model::Items::new(engine.clone(), picks, cells, plain.on_activate);
     let any_view = plain.reorder_any_view;
     let mut reorder = plain.reorder.map(|make| {
         let engine = engine.clone();
@@ -899,7 +858,7 @@ fn finish<K: Clone + Eq + Hash + 'static>(
     });
     assemble(
         tree,
-        parts,
+        plain.parts,
         Box::new(model),
         &|| engine.start(),
         reorder.as_mut().map(|make| make as &mut MakeReorder<'_>),
@@ -916,18 +875,18 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
             if self.detail.is_some() {
                 self.columns.insert(0, Column::expander());
             }
-            let mut specs = Vec::with_capacity(self.columns.len());
+            let parts = &mut *self.plain.parts;
+            parts.modifiers = self.modifiers;
+            parts.specs = Vec::with_capacity(self.columns.len());
             let mut data: Vec<Data<T>> = Vec::with_capacity(self.columns.len());
-            let mut editing = None;
-            let mut hiding = None;
             for column in self.columns {
-                editing = editing.or(column.editing);
-                hiding = hiding.or(column.hiding);
-                specs.push(column.spec);
+                parts.editing = parts.editing.or(column.editing);
+                parts.hiding = parts.hiding.or(column.hiding);
+                parts.specs.push(column.spec);
                 data.push(column.data);
             }
-            let has_footer = data.iter().any(|d| d.footer.is_some());
-            let name_column = specs.iter().zip(&data).position(|(spec, d)| {
+            parts.has_footer = data.iter().any(|d| d.footer.is_some());
+            let name_column = parts.specs.iter().zip(&data).position(|(spec, d)| {
                 spec.kind == Kind::Data && !matches!(d.value, column::Value::View(_, None))
             });
 
@@ -939,34 +898,26 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
                 immutable(&engine);
             }
             let (row_menu, menu) = self.row_menu.unzip();
-            let marks = model::plain_marks();
-            localize(tree, &marks);
-            let search = self.search.map(|make| {
+            parts.menu = menu;
+            localize(tree, &parts.marks);
+            parts.search = self.search.map(|make| {
                 let columns = data.iter().filter_map(Data::searched).collect();
-                make(engine.clone(), columns, marks.clone())
+                make(engine.clone(), columns, parts.marks.clone())
             });
-            let made = Made {
-                engine: Keyed::clone(&engine),
-                tone: self.tone.map(|make| make(engine.clone())),
-                cells: Box::new(model::Typed {
-                    engine,
-                    columns: data,
-                    label: self.label,
-                    name_column,
-                    height: self.height,
-                    detail: self.detail,
-                    row_menu,
-                    marks: marks.clone(),
-                }),
-                specs,
-                has_footer,
-                editing,
-                hiding,
-                menu,
-                search,
+            parts.tone = self.tone.map(|make| make(engine.clone()));
+            let marks = parts.marks.clone();
+            let keyed = Keyed::clone(&engine);
+            let cells: Box<dyn model::Cells> = Box::new(model::Typed {
+                engine,
+                columns: data,
+                label: self.label,
+                name_column,
+                height: self.height,
+                detail: self.detail,
+                row_menu,
                 marks,
-            };
-            finish(tree, self.modifiers, self.plain, made)
+            });
+            finish(tree, self.plain, keyed, cells)
         };
         crate::mount_out_of_line(tree, Box::new(make))
     }
