@@ -138,14 +138,6 @@ fn typed_picker_opens_by_keyboard_and_selects_a_key() {
 }
 
 #[test]
-#[should_panic(expected = "duplicate item key")]
-fn duplicate_keys_fail_even_when_filtered() {
-    let mut rows = vec![(8, "Keep"), (8, "Hidden")];
-    let _ = TestApp::builder()
-        .mount(|| list(signal(std::mem::take(&mut rows)), |r| r.0).filter(|r| r.1 == "Keep"));
-}
-
-#[test]
 fn large_tables_only_mount_visible_interactive_cells() {
     let rows = signal((0..100_000u32).collect::<Vec<_>>());
     let selected = signal(None);

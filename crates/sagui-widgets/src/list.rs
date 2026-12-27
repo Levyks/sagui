@@ -7,6 +7,7 @@
 use crate::engine::Grouping;
 use crate::list_fold;
 use crate::list_reorder::{self, PaneReorder};
+use crate::repeated::Made;
 use crate::{
     CheckState,
     click_open::ClickOpen,
@@ -1493,7 +1494,7 @@ impl RowView {
             make,
             mount: |engine, rows, cx, key, make| {
                 mount_row(cx, engine.reads(key), &|item| {
-                    let view = make(item, key);
+                    let view = make(item, engine.shared(key));
                     match rows.disabled.clone() {
                         Some(off) => disabled_when(view, item, off),
                         None => view,
@@ -1659,7 +1660,11 @@ impl ListModel for ListData {
         };
         if let Some(now) = single {
             if now != self.followed {
-                self.cursor = now.or(self.cursor);
+                // It stays on the row that was pressed when others have its key.
+                let cursor = self.cursor.map(|key| self.engine.shared(key));
+                if now.is_some() && cursor != now {
+                    self.cursor = now;
+                }
                 self.followed = now;
             }
         } else {
@@ -1706,7 +1711,7 @@ impl ListModel for ListData {
 
     fn selected(&self, row: usize) -> bool {
         let key = self.engine.key(row);
-        key.is_some_and(|key| self.selector.contains(key))
+        key.is_some_and(|key| self.selector.contains(self.engine.shared(key)))
     }
 
     fn multiple(&self) -> bool {
@@ -1758,7 +1763,7 @@ impl ListModel for ListData {
         if let Some(last) = &self.last
             && let Some(key) = self.engine.key(row).filter(|_| self.enabled(row))
         {
-            last.set(Some(key));
+            last.set(Some(self.engine.shared(key)));
         }
     }
 
@@ -1903,7 +1908,11 @@ impl Plain {
 /// takes hundreds of thousands of items.
 ///
 /// Rows show the text of [`label`](List::label), or a view of their own with
-/// [`item`](List::item). Keys must be unique: a duplicate panics.
+/// [`item`](List::item). Give each item a key of its own.
+/// Items with the same key are all shown, but choosing one chooses them all, none
+/// of them can be moved with [`on_reorder`](List::on_reorder), and
+/// [`scroll_to_key`](ScrollHandle::scroll_to_key) goes to the first. A debug build
+/// says so on standard error, and a headless test fails.
 ///
 /// Up, Down, Page Up, Page Down, Home and End move the selection, typing jumps
 /// to the label that starts with it, Enter or a double click activates. With
@@ -1919,19 +1928,19 @@ impl Plain {
 ///     .label(|person| &person.1)
 ///     .selected(picked);
 /// ```
-///
-/// # Panics
-///
-/// When two items of a local source have the same key.
-#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn list<T: 'static, K: Clone + Eq + Hash + 'static>(
     source: impl IntoSource<T> + 'static,
     key: impl Fn(&T) -> K + 'static,
 ) -> List<T, K> {
     let names = Names::new();
     let key = named(key, &names);
+    let made = Made::here("list");
     List {
-        plain: Plain::new(Box::new(move |rules| Engine::new(source, key, rules))),
+        plain: Plain::new(Box::new(move |mut rules| {
+            rules.made = made;
+            Engine::new(source, key, rules)
+        })),
         names,
         item: PhantomData,
     }

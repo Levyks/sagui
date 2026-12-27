@@ -269,7 +269,7 @@ impl Model for Items {
 
     fn selected(&self, row: usize) -> bool {
         let key = self.engine.key(row);
-        key.is_some_and(|key| self.picks.contains(key))
+        key.is_some_and(|key| self.picks.contains(self.engine.shared(key)))
     }
 
     fn choose(&mut self, row: usize, toggle: bool, range: bool) {

@@ -2311,43 +2311,6 @@ fn keyed_rows_keep_focus_drafts_and_live_inputs_across_collection_changes() {
 }
 
 #[test]
-#[should_panic(expected = "Sagui collection keys must be unique")]
-fn keyed_rows_reject_duplicate_keys_before_mounting() {
-    let _ = TestHarness::new(sagui_widgets::for_each_keyed(
-        vec![("same", "first"), ("same", "second")],
-        |row| row.0,
-        |_, _| -> sagui_widgets::Label { panic!("duplicate rows must never mount") },
-    ));
-}
-
-#[test]
-fn keyed_rows_recover_after_a_duplicate_update_is_rejected() {
-    use std::panic::{AssertUnwindSafe, catch_unwind};
-
-    let items = RwSignal::new(vec![(1, "first")]);
-    let list_ref = NodeRef::new();
-    let mut app = TestHarness::new(
-        sagui_widgets::for_each_keyed(
-            items,
-            |row| row.0,
-            |_, row| label(move || row.get().1.to_owned()),
-        )
-        .bind_ref(list_ref.clone()),
-    );
-    let list = list_ref.id().unwrap();
-    let initial = app.tree.children_of(list);
-    items.set(vec![(1, "changed"), (1, "duplicate")]);
-    assert!(catch_unwind(AssertUnwindSafe(|| app.pump_frame())).is_err());
-    assert_eq!(app.tree.children_of(list), initial);
-    assert_eq!(app.drawn_texts(), ["first"]);
-
-    items.set(vec![(1, "valid")]);
-    app.pump_frame();
-    assert_eq!(app.tree.children_of(list), initial);
-    assert_eq!(app.drawn_texts(), ["valid"]);
-}
-
-#[test]
 fn dynamic_show_either_dyn_view_and_for_each() {
     use sagui_core::reactive::Memo;
     use sagui_widgets::{dyn_view, either, for_each, show};

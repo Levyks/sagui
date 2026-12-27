@@ -104,6 +104,7 @@ pub struct TestHarness {
     touch: TouchGesture,
     tasks: TaskQueue,
     system: FakeSystem,
+    repeated_keys: bool,
 }
 
 /// Work posted to the harness dispatcher, run only when the test asks for it.
@@ -201,6 +202,11 @@ impl TestHarness {
             record(pixels);
         }
         self.tree.finish_frame(Default::default());
+        if !self.repeated_keys
+            && let Some(mistake) = sagui_core::diagnostics::mistakes::all().first()
+        {
+            panic!("{mistake}. `TestBuilder::allow_repeated_keys` lets a test go on.");
+        }
     }
 
     pub fn bind_theme(

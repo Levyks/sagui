@@ -80,7 +80,7 @@ fn counter() -> impl View {
 
 The root builder runs once per mount. The count and history handles are copyable, so each callback can capture them by value. `text(move || …)` and `.enabled(move || …)` track what they read. Changing the count refreshes those consumers. The callback passed to `.on_click` runs only when the button is activated. Use `.on_click_with(|cx| cx.close_window())` when you need window commands.
 
-`for_each_keyed` gives every mounted row a stable identity. In this counter each recorded number is unique until the history is cleared. In an application with editable or translated text, use a permanent ID for the key. Duplicate keys cause a panic.
+`for_each_keyed` gives every mounted row a stable identity. In this counter each recorded number is unique until the history is cleared. In an application with editable or translated text, use a permanent ID for the key. Items with the same key are all shown, and a debug build warns of them.
 
 ## Size the layout
 

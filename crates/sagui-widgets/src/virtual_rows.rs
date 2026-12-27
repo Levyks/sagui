@@ -31,6 +31,8 @@ pub(crate) struct Built {
 pub(crate) trait RowViews {
     /// The identity of an item. A built view stays with it while it is in sight.
     fn id(&self, item: usize) -> u64;
+    /// These two in sight have the same identity. Both are shown.
+    fn repeated(&self, _first: usize, _second: usize) {}
     /// Builds the view of an item. `None` for items the owner paints itself.
     fn mount(&mut self, item: usize, cx: &mut TreeLayoutCx<'_>) -> Option<Built>;
     /// The item a [`ScrollHandle::scroll_to_key`] request means.
@@ -158,6 +160,8 @@ pub(crate) struct VirtualRows {
     bar: Scrollbar,
     link: ScrollLink,
     mounted: sagui_core::map::Map<u64, Slot>,
+    /// What the items in `realized` are mounted as.
+    names: Vec<u64>,
     /// Items with a place on screen or in the overscan.
     pub realized: Range<usize>,
     reveal: Option<usize>,
@@ -199,6 +203,7 @@ impl VirtualRows {
             },
             link: ScrollLink::new(handle),
             mounted: sagui_core::map::Map::default(),
+            names: Vec::new(),
             realized: 0..0,
             reveal: None,
             dpi: 1.,
@@ -683,7 +688,7 @@ impl VirtualRows {
         if first && self.count == 0 {
             self.scroll = waiting;
         }
-        self.arrange(cx, views);
+        self.arrange(cx);
         if self.count > 0 {
             self.link
                 .publish(self.point(self.scroll), self.point(self.snapped(f64::MAX)));
@@ -716,7 +721,7 @@ impl VirtualRows {
             }
             self.scroll = self.snapped(self.scroll);
             ids = self.build(cx, views);
-            if !self.measure(cx, views) {
+            if !self.measure(cx) {
                 break;
             }
         }
@@ -740,8 +745,18 @@ impl VirtualRows {
             (lines.start * self.lanes).min(self.count)..(lines.end * self.lanes).min(self.count);
         let mut previous = std::mem::take(&mut self.mounted);
         let mut ids = Vec::new();
+        self.names.clear();
         for item in self.realized.clone() {
-            let id = views.id(item);
+            let mut id = views.id(item);
+            if self.mounted.contains_key(&id) {
+                let first = self.names.iter().position(|&name| name == id);
+                views.repeated(self.realized.start + first.unwrap_or(0), item);
+                // One of its own, the same one as long as the first stays in sight.
+                while self.mounted.contains_key(&id) {
+                    id = crate::list::key_id(&id);
+                }
+            }
+            self.names.push(id);
             let slot = previous.remove(&id).or_else(|| {
                 views.mount(item, cx).map(|built| Slot {
                     node: built.node,
@@ -790,7 +805,7 @@ impl VirtualRows {
     }
 
     /// Records the sizes of measured views. Returns whether any changed.
-    fn measure(&mut self, cx: &mut TreeLayoutCx<'_>, views: &dyn RowViews) -> bool {
+    fn measure(&mut self, cx: &mut TreeLayoutCx<'_>) -> bool {
         if !self.measured {
             return false;
         }
@@ -798,8 +813,8 @@ impl VirtualRows {
         let anchor = self.line_at(self.scroll);
         let within = self.scroll - self.line_start(anchor);
         let mut changed = None;
-        for item in self.realized.clone() {
-            let Some(slot) = self.mounted.get(&views.id(item)) else {
+        for (item, name) in self.realized.clone().zip(&self.names) {
+            let Some(slot) = self.mounted.get(name) else {
                 continue;
             };
             let size = cx.measure_child(slot.node, self.view_constraints(self.item_rect(item)));
@@ -828,9 +843,9 @@ impl VirtualRows {
         true
     }
 
-    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, views: &dyn RowViews) {
-        for item in self.realized.clone() {
-            let Some(slot) = self.mounted.get(&views.id(item)) else {
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>) {
+        for (item, name) in self.realized.clone().zip(&self.names) {
+            let Some(slot) = self.mounted.get(name) else {
                 continue;
             };
             let cell = self.item_rect(item);

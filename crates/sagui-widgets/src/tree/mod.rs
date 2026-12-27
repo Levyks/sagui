@@ -19,6 +19,7 @@ use crate::{
         AnyItem, Engine, Items, KeyOf, Many, Names, Predicate, Read, Rules, SelectedKeys, named,
         reader, source::Kind, typed,
     },
+    repeated::Made,
     status::StatusViews,
 };
 use sagui_core::{
@@ -286,6 +287,7 @@ pub struct Plain<K: 'static> {
     modifiers: Modifiers,
     /// Taken when the tree is built.
     source: Option<Kind>,
+    made: Made,
     /// For the items of the source, which the engine reads.
     name: Rc<dyn KeyOf>,
     names: Names<K>,
@@ -332,16 +334,15 @@ pub struct Plain<K: 'static> {
 }
 
 /// A tree over `source`, a `Vec` signal, a memo or a [`remote`](crate::remote)
-/// loader of the top rows. `key` must be unique in the whole tree and stable.
+/// loader of the top rows. `key` should be unique in the whole tree and stable.
+/// Items with the same key are all shown, and what is chosen, checked or open counts
+/// for each of them. A debug build says so on standard error, and a headless test
+/// fails. What an item loaded is not shown again for one inside it with its key.
 ///
 /// A remote source shows loading, error with retry and empty rows, asks for the
 /// next page when the end comes into view, and gets [`Tree::filter_text`] as its
 /// search text.
-///
-/// # Panics
-///
-/// When two items of the tree have the same key.
-#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn tree<T: 'static, K: Clone + Eq + Hash + 'static>(
     source: impl IntoSource<T>,
     key: impl Fn(&T) -> K + 'static,
@@ -352,7 +353,7 @@ pub fn tree<T: 'static, K: Clone + Eq + Hash + 'static>(
     let name = named(move |item| same(item), &names);
     let key = reader(move |item| key(item));
     Tree {
-        plain: Plain::new(source.into_source().0, name, names, key),
+        plain: Plain::new(source.into_source().0, name, names, key, Made::here("tree")),
         item: PhantomData,
     }
 }
@@ -360,10 +361,17 @@ pub fn tree<T: 'static, K: Clone + Eq + Hash + 'static>(
 impl<K: 'static> Plain<K> {
     #[inline(never)]
     #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-    fn new(source: Kind, name: Rc<dyn KeyOf>, names: Names<K>, key: Read<K>) -> Box<Self> {
+    fn new(
+        source: Kind,
+        name: Rc<dyn KeyOf>,
+        names: Names<K>,
+        key: Read<K>,
+        made: Made,
+    ) -> Box<Self> {
         Box::new(Self {
             modifiers: Default::default(),
             source: Some(source),
+            made,
             name,
             names,
             key,

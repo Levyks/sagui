@@ -7,7 +7,7 @@ What people write before reading the guides now does what they meant, and progra
 **Smaller**
 
 - sagui has its own windows and its own link to screen readers on Windows, and its own page in browsers, in place of `winit` and AccessKit. Linux and macOS keep both. A counter for Windows went from 1.04 to 0.73 MB, a client with ten tables from 6.24 to 4.98 MB, and a web application is about 200 KB smaller.
-- One more table or list of a new item type costs about half of what it did, and the modifiers of a view are no longer copied into every page.
+- One more table or list of a new item type costs about 9 KB and 6 KB where it took 49 and 32, one with keys of another type hardly more, and the modifiers of a view are no longer copied into every page.
 - Filtering and updating a table by a signal is about a fifth faster, measured with 200,000 rows.
 - A small Windows program needs less memory and about half the processor time to start.
 
@@ -23,6 +23,7 @@ What people write before reading the guides now does what they meant, and progra
 
 **Changed**
 
+- Two rows with the same key no longer end the program. Lists, tables, selects, trees, virtual lists and `for_each_keyed` show both, each with its own item; choosing one chooses both. Debug builds say on standard error which rows and where, the inspector lists it as `same_key`, and a headless test fails unless it asks for `TestBuilder::allow_repeated_keys`. See [data controls](crates/sagui/docs/data-controls.md).
 - The type of a window that `sagui_winit` hands out on Windows and in browsers is its own, `sagui_winit::sys::window::Window`, with the names of `winit`.
 - The `wgpu` renderer is not offered in browsers, where it never worked.
 - A Windows shortcut that starts a program minimized or maximized is followed.

@@ -337,7 +337,18 @@ impl Look<'_> {
 
 /// All problems on show, the worst kinds first. Colours are only looked at with a picture.
 pub fn all(tree: &UiTree, pixels: Option<&Pixels>) -> Vec<Problem> {
-    find(tree, &tree.semantics(), pixels, |_| true, |_| true)
+    let mut found = find(tree, &tree.semantics(), pixels, |_| true, |_| true);
+    let mistakes = sagui_core::diagnostics::mistakes::all();
+    found.extend(mistakes.into_iter().map(|mistake| Problem {
+        kind: "same_key".into(),
+        widget: mistake.widget.into(),
+        what: mistake.what,
+        fix: "Give each row a key that no other row has.".into(),
+        source: mistake.source,
+        ..Problem::default()
+    }));
+    found.truncate(MOST);
+    found
 }
 
 /// The problems of one widget, without its colours.

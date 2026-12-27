@@ -30,7 +30,7 @@ fn state_of(rows: &RowKeys<'_>, chosen: impl Fn(AnyKey) -> bool) -> CheckState {
         if !rows.is_enabled(row) {
             continue;
         }
-        if rows.key(row).is_some_and(&chosen) {
+        if rows.key(row).is_some_and(|key| chosen(rows.shared(key))) {
             some = true;
         } else {
             all = false;
@@ -95,12 +95,13 @@ impl Picks for Chosen {
     fn choose(&mut self, rows: &RowKeys<'_>, row: usize, toggle: bool, range: bool) {
         self.selector.choose_key(rows, row, toggle, range);
         if let Some(key) = rows.enabled_key(row) {
-            self.follow(Some(key));
+            self.follow(Some(rows.shared(key)));
         }
     }
 
     fn toggle(&mut self, rows: &RowKeys<'_>, key: AnyKey) {
         if let Some(row) = rows.position(key) {
+            let key = rows.shared(key);
             if self.selector.is_multiple() {
                 // `choose` moves the anchor of the next range.
                 self.selector.choose_key(rows, row, true, false);

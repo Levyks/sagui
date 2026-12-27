@@ -76,6 +76,18 @@ fn widgets_know_the_line_that_made_them() {
 }
 
 #[test]
+fn rows_with_the_same_key_are_a_problem() {
+    let rows = signal(vec![(1, "a"), (1, "b")]);
+    let ui = app(300., 200., move || list(rows, |r| r.0).label(|r| r.1));
+    let found = problems::all(&ui.tree, None);
+    assert_eq!(kinds(&found), ["same_key"]);
+    assert_eq!(found[0].what, "rows 0 and 1 of the list have the same key");
+    assert!(found[0].source.as_ref().unwrap().contains("engine.rs"));
+    drop(ui);
+    assert!(sagui::core::diagnostics::mistakes::all().is_empty());
+}
+
+#[test]
 fn a_widget_is_found_by_name_kind_place_and_id() {
     let ui = app(600., 400., || {
         col![

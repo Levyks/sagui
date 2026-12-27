@@ -261,6 +261,12 @@ impl<K: Clone + Eq + Hash + 'static> Rows<K> for Nodes<'_, K> {
     }
 
     fn allowed(&self, moved: &[usize], target: usize, edge: DropEdge) -> bool {
+        // A key says which node moves and where to, which it cannot when others
+        // have it.
+        let items = &self.tree.items;
+        if moved.iter().chain([&target]).any(|&i| items.repeated(i)) {
+            return false;
+        }
         let Some(can_drop) = self.can_drop else {
             return true;
         };

@@ -413,12 +413,37 @@ fn changes_list_new_and_gone_keys() {
     assert!(changed.moved);
 }
 
+/// Each row with a key that another one has is found, read and forgotten by a
+/// number of its own.
 #[test]
-#[should_panic(expected = "duplicate item key at source positions 0 and 1")]
-fn duplicate_local_keys_panic() {
+fn rows_with_the_same_key_stay_apart() {
     let mut host = Host::new();
-    let engine = engine(&mut host, signal(vec![item(1, "a"), item(1, "b")]));
-    names(&engine);
+    let model = signal(vec![item(1, "a"), item(1, "b"), item(2, "c"), item(1, "d")]);
+    let keys = Names::new();
+    let key = super::named(|item: &Item| item.id, &keys);
+    let engine = host.mount(|| Engine::new(model, key, Rules::default()));
+    assert_eq!(names(&engine), ["a", "b", "c", "d"]);
+    let rows: Vec<_> = (0..4).map(|row| engine.key(row).unwrap()).collect();
+    assert_eq!(rows[0], id(1));
+    assert_eq!(rows.iter().collect::<HashSet<_>>().len(), 4);
+    for (row, &key) in rows.iter().enumerate() {
+        assert_eq!(engine.position(key), Some(row));
+        assert_eq!(keys.get(key), Some(model.get()[row].id));
+        assert_eq!(engine.shared(key), id(model.get()[row].id));
+        assert_eq!(engine.repeated(row), row != 2);
+    }
+    // They keep their numbers, and one that goes is forgotten.
+    model.update(|m| m.retain(|item| item.name != "d"));
+    model.update(|m| m.insert(0, item(5, "e")));
+    assert_eq!(names(&engine), ["e", "a", "b", "c"]);
+    assert_eq!(engine.key(2), Some(rows[1]));
+    assert_eq!(engine.take_changes().removed, [rows[3]]);
+    model.update(|m| m.truncate(2));
+    assert_eq!(names(&engine), ["e", "a"]);
+    engine.take_changes();
+    engine.take_changes();
+    assert!(!engine.repeated(1));
+    assert!(engine.items.key.repeats().is_empty(), "nothing is kept");
 }
 
 #[test]

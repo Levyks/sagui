@@ -1,4 +1,5 @@
 //! `on_reorder` of a list: its rows, as [`crate::row_drag`] sees them.
+use crate::drag::DropEdge;
 use crate::engine::{AnyKey, Keyed};
 use crate::list::ListModel;
 use crate::reorder::Reorder;
@@ -90,6 +91,13 @@ impl Rows<AnyKey> for PaneRows<'_> {
     }
     fn name(&self, row: usize) -> String {
         self.model.label(row).unwrap_or_default()
+    }
+    /// A key says which row moves and where to, which it cannot when others have it.
+    fn allowed(&self, moved: &[usize], target: usize, _edge: DropEdge) -> bool {
+        !moved
+            .iter()
+            .chain([&target])
+            .any(|&row| self.engine.repeated(row))
     }
     fn revision(&self) -> u64 {
         self.engine.revision()

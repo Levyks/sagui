@@ -115,6 +115,7 @@ Text that an application shows can come from anywhere, such as a message from a 
 | `empty` | a control without a size |
 | `unnamed` | a control without a name for screen readers and tests |
 | `contrast` | text with a contrast below 3 against what is drawn behind it |
+| `same_key` | two rows of a list, table, select or tree with the same key; found in debug builds |
 
 Text and controls that are only scrolled away do not count. Disabled and busy controls are not checked for contrast.
 

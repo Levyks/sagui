@@ -1,5 +1,5 @@
 //! Keys by position, and what changed between two revisions of them.
-use super::AnyKey;
+use super::{AnyKey, key::Repeats};
 
 /// What happened to the rows since the widget last asked. A widget drops the
 /// views of `removed` keys and refreshes the others in place.
@@ -41,12 +41,26 @@ impl Keys {
     ///
     /// They come in one go, as this is compiled for keys and not for items: a
     /// closure would be a second call for each row.
-    pub fn assign(&mut self, slots: Vec<Option<AnyKey>>, changed: &mut Changed) {
+    ///
+    /// Returns the first two rows with the same key, if there are any.
+    pub fn assign(
+        &mut self,
+        mut slots: Vec<Option<AnyKey>>,
+        repeats: &Repeats,
+        changed: &mut Changed,
+    ) -> Option<(usize, usize)> {
         let mut by_key = sagui_core::map::Map::with_capacity(slots.len());
+        let (mut again, mut first) = (Vec::new(), None);
         for (index, key) in slots.iter().flatten().enumerate() {
             if let Some(other) = by_key.insert(*key, index as u32) {
-                panic!("duplicate item key at source positions {other} and {index}");
+                // The first row keeps the key.
+                by_key.insert(*key, other);
+                again.push(index);
+                first = first.or(Some((other as usize, index)));
             }
+        }
+        if !again.is_empty() || !repeats.is_empty() {
+            repeats.name(&again, &mut slots, &mut by_key);
         }
         let old = std::mem::replace(self, Self { slots, by_key });
         // Nothing is mounted for the first fill, so it lists nothing.
@@ -54,6 +68,7 @@ impl Keys {
             self.note_changes(old, changed);
         }
         changed.moved = true;
+        first
     }
 
     /// [`place`](Self::place), after forgetting every key where the page is the first

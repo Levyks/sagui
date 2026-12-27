@@ -13,6 +13,7 @@ pub(crate) mod suggest;
 
 pub use choice::Choice;
 
+use crate::repeated::Made;
 use crate::{
     CheckState,
     engine::{
@@ -634,7 +635,8 @@ impl Plain {
 
 /// A field that opens a list of the items of `source`: a `Vec` signal or memo,
 /// or a [`remote`](crate::remote) loader. `key` identifies an item, and keys
-/// must be unique.
+/// should be unique. Of items with the same key all are listed, and the field shows
+/// the first for any of them.
 ///
 /// Give it [`label`](Select::label) and [`selected`](Select::selected). The
 /// chosen key stays when its item is not among the current items, shown with the
@@ -658,21 +660,21 @@ impl Plain {
 ///     .search()
 ///     .selected(country);
 /// ```
-///
-/// # Panics
-///
-/// When two items of a local source have the same key.
-#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn select<T: 'static, K: Clone + Eq + Hash + 'static>(
     source: impl IntoSource<T> + 'static,
     key: impl Fn(&T) -> K + 'static,
 ) -> Select<T, K> {
     let names = Names::new();
     let key = named(key, &names);
+    let made = Made::here("select");
     Select {
         plain: Plain::new(
             crate::radio::text_of(std::any::type_name::<T>()),
-            Box::new(move |rules| Engine::new(source, key, rules)),
+            Box::new(move |mut rules| {
+                rules.made = made;
+                Engine::new(source, key, rules)
+            }),
         ),
         value: Box::new(Value {
             binding: None,
@@ -692,11 +694,7 @@ pub fn select<T: 'static, K: Clone + Eq + Hash + 'static>(
 /// let size = signal(None::<&'static str>);
 /// let view = select_of(signal(vec!["Small", "Large"])).selected(size);
 /// ```
-///
-/// # Panics
-///
-/// When two items of a local source have the same key.
-#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn select_of<T: Choice>(source: impl IntoSource<T> + 'static) -> Select<T, T::Key> {
     let mut select = select(source, T::key).format_label(|item| item.label().into_owned());
     select.config.disabled = Some(reader(T::disabled));
@@ -1080,7 +1078,7 @@ fn connect(
         disabled: config.disabled.clone(),
         group: plain.group,
         matcher,
-        columns: None,
+        ..Rules::default()
     });
     let editor = search.map(|(editor, narrows)| {
         if narrows {

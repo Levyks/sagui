@@ -36,7 +36,7 @@ use std::{borrow::Cow, hash::Hash};
 /// let view = select_of(signal(vec![Plan::Free, Plan::Team])).selected(plan);
 /// ```
 pub trait Choice: 'static {
-    /// What is selected. Keys must be unique among the items.
+    /// What is selected. Keys should be unique among the items.
     type Key: Clone + Eq + Hash + 'static;
 
     /// The key which stands for this item in the selection.

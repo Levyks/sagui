@@ -456,6 +456,7 @@ pub mod progress;
 pub mod progress_ring;
 pub mod radio;
 mod refresh;
+mod repeated;
 pub mod responsive;
 pub mod rich_text;
 mod router;

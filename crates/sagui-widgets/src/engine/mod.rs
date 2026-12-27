@@ -36,9 +36,13 @@ pub(crate) use selection::{Many, Selection, Selector, Several, several, single, 
 pub use source::IntoSource;
 pub(crate) use source::Source;
 
-use crate::scroll::RowKey;
+use crate::{
+    repeated::{Made, Told},
+    scroll::RowKey,
+};
 use diff::Keys;
 pub(crate) use diff::Page;
+use key::Repeats;
 use order::{Sorted, Visible};
 use sagui_core::{
     id::{NodeId, SignalId},
@@ -85,6 +89,8 @@ impl Grouping {
 /// What the application says about the items when it makes a widget.
 #[derive(Default)]
 pub(crate) struct Rules {
+    /// For what debug builds say of repeated keys.
+    pub made: Made,
     /// Hides local items it rejects. Signals it reads are tracked. A remote
     /// source is never filtered.
     pub filter: Option<Predicate>,
@@ -207,6 +213,7 @@ struct Core {
     changed: diff::Changed,
     /// The keys removed as last told by [`Keyed::take_changes`].
     gone: Vec<AnyKey>,
+    told: Told,
     /// Which keys the widget still needs when no item has them.
     held: Option<Rc<dyn Fn(AnyKey) -> bool>>,
     /// Closed groups, see [`Keyed::set_fold`].
@@ -459,6 +466,7 @@ impl Keyed {
             },
             changed: Default::default(),
             gone: Vec::new(),
+            told: Told::default(),
             held: None,
             fold: None,
             kept: None,
@@ -641,6 +649,21 @@ impl Keyed {
         })
     }
 
+    /// What stands for the key of a row, which rows with the same key share.
+    pub(crate) fn shared(&self, key: AnyKey) -> AnyKey {
+        self.core.borrow().items.key.repeats().key(key)
+    }
+
+    /// Whether another row has the key of this one.
+    pub(crate) fn repeated(&self, row: usize) -> bool {
+        self.peek(|core| {
+            let repeats = core.items.key.repeats();
+            let slot = core.view.visible.slot(row);
+            let key = slot.and_then(|slot| core.keys.slots[slot]);
+            !repeats.is_empty() && key.is_some_and(|key| repeats.has(key, &core.keys.by_key))
+        })
+    }
+
     /// Where the key is on screen. `None` when it is filtered out or unknown.
     pub(crate) fn position(&self, key: AnyKey) -> Option<usize> {
         self.peek(|core| {
@@ -668,6 +691,7 @@ impl Keyed {
             f(&RowKeys {
                 visible: &core.view.visible,
                 keys: &core.keys,
+                repeats: core.items.key.repeats(),
                 items,
             });
         });
@@ -816,6 +840,11 @@ impl Data {
     /// The keys of a local source, or `None` when they are still `old`.
     fn keys(&self, old: &[Option<AnyKey>]) -> Option<Vec<Option<AnyKey>>> {
         let name = &self.key;
+        let repeats = name.repeats();
+        // Not in the loop, as there are many rows and hardly ever a repeat.
+        let shared: Option<Vec<_>> = (!repeats.is_empty())
+            .then(|| old.iter().map(|key| Some(repeats.key((*key)?))).collect());
+        let old = shared.as_deref().unwrap_or(old);
         let mut keys = None;
         self.read(&mut |items| {
             let items = || (0..items.count()).filter_map(|slot| items.at(slot));
@@ -911,13 +940,22 @@ impl Model for Core {
         let keys = self.items.keys(&self.keys.slots);
         let changed = keys.is_some();
         if let Some(keys) = keys {
-            self.keys.assign(keys, &mut self.changed);
+            let repeats = self.items.key.repeats();
+            let same = self.keys.assign(keys, repeats, &mut self.changed);
+            self.told.check(self.items.rules.borrow().made, same);
             if let Some(kept) = &mut self.kept {
                 kept.forget(&self.changed.removed);
             }
         }
-        // Rows that never change have nothing new to show, moved or not.
-        self.changed.updated &= self.kept.is_none();
+        if let Some(kept) = &mut self.kept {
+            if self.items.key.repeats().is_empty() {
+                // Rows that never change have nothing new to show, moved or not.
+                self.changed.updated = false;
+            } else {
+                // Which of the rows with one key is the first may be another.
+                kept.reset();
+            }
+        }
         changed
     }
 
@@ -1028,6 +1066,7 @@ impl<'a> Rows<'a> {
 pub(crate) struct RowKeys<'a> {
     visible: &'a Visible,
     keys: &'a Keys,
+    repeats: &'a Repeats,
     items: &'a Reading<'a>,
 }
 
@@ -1059,8 +1098,15 @@ impl RowKeys<'_> {
         self.key(row).filter(|_| self.is_enabled(row))
     }
 
-    /// The keys of these rows, without the disabled ones.
+    /// What rows with the same key share: what is chosen counts for all of them.
+    pub(crate) fn shared(&self, key: AnyKey) -> AnyKey {
+        self.repeats.key(key)
+    }
+
+    /// The [shared](Self::shared) keys of these rows, without the disabled ones. A
+    /// key comes once for each row that has it.
     pub(crate) fn enabled(&self, rows: std::ops::Range<usize>) -> Vec<AnyKey> {
-        rows.filter_map(|row| self.enabled_key(row)).collect()
+        rows.filter_map(|row| Some(self.shared(self.enabled_key(row)?)))
+            .collect()
     }
 }

@@ -1,6 +1,7 @@
 //! `on_reorder` of a table: its rows, as [`crate::row_drag`] sees them.
 use super::column::Kind;
 use super::grid::{Inner, Plugin};
+use crate::drag::DropEdge;
 use crate::engine::{AnyKey, Keyed};
 use crate::reorder::Reorder;
 use crate::row_drag::{RowDrag, Rows, group_of};
@@ -75,6 +76,13 @@ impl Rows<AnyKey> for TableRows<'_> {
     }
     fn name(&self, row: usize) -> String {
         self.table.model.name(row).unwrap_or_default()
+    }
+    /// A key says which row moves and where to, which it cannot when others have it.
+    fn allowed(&self, moved: &[usize], target: usize, _edge: DropEdge) -> bool {
+        !moved
+            .iter()
+            .chain([&target])
+            .any(|&row| self.engine.repeated(row))
     }
     fn revision(&self) -> u64 {
         self.engine.revision()

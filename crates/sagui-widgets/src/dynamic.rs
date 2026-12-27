@@ -2,6 +2,7 @@
 //! `TransitionContentControl`, `ItemsControl`, `AdornerLayer`, and `BusyIndicator`).
 
 use crate::label::{IntoTextSource, TextSource};
+use crate::repeated::{Made, Told};
 use crate::stack::Orientation;
 use rustc_hash::FxHashSet;
 use sagui_core::animation::{AnimatedValue, Easing};
@@ -605,14 +606,11 @@ pub fn for_each<T: Clone + 'static, V: View + 'static>(
 
 /// Builds each row once per key while the key remains present.
 ///
-/// The template receives a live index and item. Keys must be unique and stable
-/// across updates. Duplicate keys panic before reconciliation. Removing a key
-/// unmounts the row and releases its index and item signals.
-///
-/// # Panics
-///
-/// When two items have the same key.
-#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
+/// The template receives a live index and item. Keys should be unique and stable
+/// across updates. Items with the same key are all shown, told apart by their
+/// order; a debug build says so on standard error, and a headless test fails.
+/// Removing a key unmounts the row and releases its index and item signals.
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn for_each_keyed<T, K, V>(
     items: impl IntoReactive<Vec<T>>,
     key: impl Fn(&T) -> K + 'static,
@@ -628,43 +626,72 @@ where
         index: RwSignal<usize>,
         item: RwSignal<T>,
     }
+    /// The rows with one key, which is one row but for a mistake.
+    struct Rows<T: 'static> {
+        first: Row<T>,
+        more: Vec<Row<T>>,
+        /// How many of them the items of this update have so far.
+        seen: usize,
+    }
 
-    let mut rows = sagui_core::map::Map::<K, Row<T>>::default();
+    let (made, told) = (Made::here("keyed list"), Told::default());
+    let mut rows = sagui_core::map::Map::<K, Rows<T>>::default();
     let reconcile = move |tree: &mut UiTree, parent, items: Vec<T>| {
-        let keys: Vec<K> = items.iter().map(&key).collect();
-        let unique: sagui_core::map::Set<_> = keys.iter().collect();
-        assert_eq!(
-            unique.len(),
-            keys.len(),
-            "Sagui collection keys must be unique"
-        );
-        rows.retain(|key, _| unique.contains(key));
-
         let mut children = SmallVec::with_capacity(items.len());
-        for (index, (key, item)) in keys.into_iter().zip(items).enumerate() {
-            let node = match rows.get_mut(&key) {
-                Some(row) => {
-                    if row.index.get_untracked() != index {
-                        row.index.set(index);
+        let mut same = None;
+        for (index, item) in items.into_iter().enumerate() {
+            let key = key(&item);
+            let known = rows.get_mut(&key);
+            let row = known.and_then(|known| {
+                known.seen += 1;
+                match known.seen {
+                    1 => Some(&known.first),
+                    nth => {
+                        same = same.or_else(|| {
+                            let all = children.iter();
+                            let first =
+                                all.enumerate().find(|(_, node)| **node == known.first.node);
+                            Some((first?.0, index))
+                        });
+                        known.more.get(nth - 2)
                     }
-                    if row.item.with(|previous| previous != &item) {
-                        row.item.set(item);
-                    }
-                    row.node
                 }
-                None => {
-                    let mut scope = ReactiveScope::new();
-                    let index = scope.signal(index);
-                    let item = scope.signal(item);
-                    let node = tree
-                        .mount(|tree| template(index.read_only(), item.read_only()).build(tree));
-                    tree.attach_reactive_scope(node, scope);
-                    rows.insert(key, Row { node, index, item });
-                    node
+            });
+            if let Some(row) = row {
+                if row.index.get_untracked() != index {
+                    row.index.set(index);
                 }
-            };
+                if row.item.with(|previous| previous != &item) {
+                    row.item.set(item);
+                }
+                children.push(row.node);
+                continue;
+            }
+            let mut scope = ReactiveScope::new();
+            let index = scope.signal(index);
+            let item = scope.signal(item);
+            let node = tree.mount(|tree| template(index.read_only(), item.read_only()).build(tree));
+            tree.attach_reactive_scope(node, scope);
             children.push(node);
+            let row = Row { node, index, item };
+            match rows.get_mut(&key) {
+                Some(known) => known.more.push(row),
+                None => {
+                    let known = Rows {
+                        first: row,
+                        more: Vec::new(),
+                        seen: 1,
+                    };
+                    rows.insert(key, known);
+                }
+            }
         }
+        rows.retain(|_, known| {
+            let seen = std::mem::take(&mut known.seen);
+            known.more.truncate(seen.saturating_sub(1));
+            seen > 0
+        });
+        told.check(made, same);
         if tree.children_of(parent) == children {
             return false;
         }

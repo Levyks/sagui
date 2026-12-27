@@ -37,6 +37,7 @@ use crate::engine::{
     AnyKey, Engine, Grouping, IntoSource, Keyed, Matcher, Names, Row, Rules, SelectedKeys, Several,
     named, reader, single,
 };
+use crate::repeated::Made;
 use crate::scroll::{ScrollHandle, ScrollLink};
 use crate::{BadgeTone, CheckState, MenuItem};
 use column::{Kind, Readers, Spec};
@@ -135,7 +136,8 @@ impl Plain {
 }
 
 /// A table of the items of a signal, a memo or a [`remote`](crate::remote)
-/// source. `key` names each item and must be unique.
+/// source. `key` names each item, and two of them should not have the
+/// same. See [`list`](crate::list()) for what happens then.
 ///
 /// Columns are [`Column`] values. Only the rows and columns on screen are built,
 /// and a cell view stays while its row does, so typing in it survives changes
@@ -167,19 +169,19 @@ impl Plain {
 ///     ])
 /// }
 /// ```
-///
-/// # Panics
-///
-/// When two items of a local source have the same key.
-#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn table<T: 'static, K: Clone + Eq + Hash + 'static>(
     items: impl IntoSource<T> + 'static,
     key: impl Fn(&T) -> K + 'static,
 ) -> Table<T, K> {
     let names = Names::new();
     let key = named(key, &names);
+    let made = Made::here("table");
     Table {
-        plain: Plain::new(Box::new(move |rules| Engine::new(items, key, rules))),
+        plain: Plain::new(Box::new(move |mut rules| {
+            rules.made = made;
+            Engine::new(items, key, rules)
+        })),
         names,
         item: PhantomData,
     }

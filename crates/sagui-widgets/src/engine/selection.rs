@@ -233,7 +233,7 @@ impl<K: Clone + Eq + Hash + 'static, C: Collection<K>> Several for Bound<C, K> {
     fn change(&self, change: Change<'_>) {
         let names = &self.names;
         // Not inside the update: it looks through the whole of a list.
-        let have: Set<AnyKey> = match change {
+        let mut have: Set<AnyKey> = match change {
             Change::Add(_, false, _) if C::ORDERED => self.keys().into_iter().collect(),
             _ => Set::default(),
         };
@@ -254,7 +254,7 @@ impl<K: Clone + Eq + Hash + 'static, C: Collection<K>> Several for Bound<C, K> {
                     keys.clear();
                 }
                 for key in new {
-                    if keys.len() < max && !have.contains(key) {
+                    if keys.len() < max && (!C::ORDERED || have.insert(*key)) {
                         names.get(*key).into_iter().for_each(|key| keys.add(key));
                     }
                 }
@@ -373,9 +373,10 @@ impl Selector {
     /// screen order, keeping the rest when both are held. Rows that are
     /// disabled or not loaded are never taken.
     pub(crate) fn choose_key(&mut self, rows: &RowKeys<'_>, row: usize, toggle: bool, range: bool) {
-        let Some(key) = rows.enabled_key(row) else {
+        let Some(own) = rows.enabled_key(row) else {
             return;
         };
+        let key = rows.shared(own);
         let from = self.anchor.and_then(|k| rows.position(k));
         match from.filter(|_| range && self.is_multiple()) {
             Some(from) => self.add(&rows.enabled(from.min(row)..from.max(row) + 1), !toggle),
@@ -384,7 +385,7 @@ impl Selector {
         }
         // An anchor whose row is gone, not merely filtered out, is replaced.
         if !range || self.anchor.is_none_or(|k| !rows.contains(k)) {
-            self.anchor = Some(key);
+            self.anchor = Some(own);
         }
     }
 

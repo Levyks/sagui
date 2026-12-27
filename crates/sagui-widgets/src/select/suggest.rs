@@ -57,7 +57,7 @@ pub(crate) fn factory<T: Choice>(source: impl IntoSource<T> + 'static) -> Sugges
                     .borrow_mut()
                     .matches(text, [typed::<T>(item).label()])
             })),
-            columns: None,
+            ..Rules::default()
         };
         let engine = Engine::new(source, named(T::key, &Names::new()), rules);
         engine.set_narrowing();

@@ -289,7 +289,8 @@ impl<T> Clone for Remote<T> {
 /// [`Reply`] into it and return. Signals it reads are tracked, and a change
 /// starts again from the first page, as does a new search text or sort. The old
 /// rows stay until the first answer arrives. The rows are shown as received,
-/// never filtered or sorted locally, and keys must be unique across pages.
+/// never filtered or sorted locally. Keys must be unique across pages: an item with
+/// the key of one that is there takes its place.
 ///
 /// A `list`, `table` or `tree` asks for the first page when it is shown. A
 /// `select` and text suggestions wait until their list is first opened, or
