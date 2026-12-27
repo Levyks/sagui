@@ -722,6 +722,7 @@ impl WinitAppHandler {
 
     /// Tells the tree what the system looks like. winit knows on Windows, macOS
     /// and the web; elsewhere the desktop portal is asked.
+    #[inline(never)]
     fn read_system_theme(&mut self, event_loop: &ActiveEventLoop) {
         self.read_system_theme = false;
         if let Some(os) = event_loop.system_theme() {
@@ -827,6 +828,7 @@ impl WinitAppHandler {
     }
 
     /// For `App::benchmark`.
+    #[inline(never)]
     fn measure(&mut self, phases: &Phases) {
         if self.bench_profile {
             self.bench_phase_totals_us[0] += phases.tick;
@@ -857,35 +859,33 @@ impl WinitAppHandler {
                     let fps = self.bench_stress_frames as f64 / elapsed;
                     let ff = self.bench_first_frame_ms.unwrap_or(0.0);
                     if let Some(path) = &self.bench_out {
-                        let mut output = format!(
-                            "first_frame_ms={}\nstress_fps={}\n",
-                            decimal(ff),
-                            decimal(fps)
-                        );
+                        let mut output = String::new();
+                        let mut line = |name: &str, value: &str| {
+                            for part in [name, "=", value, "\n"] {
+                                output.push_str(part);
+                            }
+                        };
+                        line("first_frame_ms", &decimal(ff));
+                        line("stress_fps", &decimal(fps));
                         if let Some(window) = &self.main.window {
                             let size = window.inner_size();
-                            output.push_str(&format!(
-                                "window_physical={}x{}\nscale_factor={}\n",
-                                size.width,
-                                size.height,
-                                decimal(window.scale_factor())
-                            ));
+                            let physical = format!("{}x{}", size.width, size.height);
+                            line("window_physical", &physical);
+                            line("scale_factor", &decimal(window.scale_factor()));
                         }
                         if self.bench_profile && self.bench_phase_frames > 0 {
                             let frames = self.bench_phase_frames as f64;
-                            for (name, total) in [
-                                ("tick", self.bench_phase_totals_us[0]),
-                                ("layout", self.bench_phase_totals_us[1]),
-                                ("paint", self.bench_phase_totals_us[2]),
-                                ("a11y", self.bench_phase_totals_us[3]),
-                                ("render", self.bench_phase_totals_us[4]),
-                                ("rasterize", self.bench_phase_totals_us[5]),
-                                ("present", self.bench_phase_totals_us[6]),
-                            ] {
-                                output.push_str(&format!(
-                                    "{name}_avg_us={}\n",
-                                    decimal(total / frames)
-                                ));
+                            let names = [
+                                "tick_avg_us",
+                                "layout_avg_us",
+                                "paint_avg_us",
+                                "a11y_avg_us",
+                                "render_avg_us",
+                                "rasterize_avg_us",
+                                "present_avg_us",
+                            ];
+                            for (name, total) in names.iter().zip(self.bench_phase_totals_us) {
+                                line(name, &decimal(total / frames));
                             }
                         }
                         let _ = std::fs::write(path, output);
@@ -1797,6 +1797,7 @@ impl WinitAppHandler {
 
 /// `value` with two decimals. The formatting of `f64` is 16 KB, which most programs would
 /// have for the numbers of the benchmarks alone.
+#[inline(never)]
 fn decimal(value: f64) -> String {
     let hundredths = (value * 100.0).round() as i64;
     format!("{}.{:02}", hundredths / 100, hundredths % 100)
