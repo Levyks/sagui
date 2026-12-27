@@ -78,7 +78,7 @@ pub(super) unsafe extern "system" fn answer(
             let state = given(l as *const _);
             Arc::increment_strong_count(state);
             (*state).set_window(window);
-            SetWindowLongPtrW(window, GWLP_USERDATA, state as isize);
+            SetWindowLongPtrW(window, GWLP_USERDATA, state as _);
             return default();
         }
         let state = GetWindowLongPtrW(window, GWLP_USERDATA) as *const State;

@@ -574,8 +574,8 @@ impl Window {
         let (style, ex) = self.state.styles();
         // SAFETY: styles of a window of this process.
         unsafe {
-            SetWindowLongPtrW(self.hwnd(), GWL_STYLE, style as isize);
-            SetWindowLongPtrW(self.hwnd(), GWL_EXSTYLE, ex as isize);
+            SetWindowLongPtrW(self.hwnd(), GWL_STYLE, style as _);
+            SetWindowLongPtrW(self.hwnd(), GWL_EXSTYLE, ex as _);
         }
         let (at, size) = (monitor.position(), monitor.size());
         let (width, height) = (size.width as i32, size.height as i32);
