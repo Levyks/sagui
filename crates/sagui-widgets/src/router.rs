@@ -267,6 +267,37 @@ impl<R: Clone + PartialEq + 'static> Router<R> {
         self.request(Change::Replace(route), 0);
     }
 
+    /// Changes the route of the page on show, which stays as it is: for a tab, a filter
+    /// or a selected row that belongs in the address. [`current`](Self::current) and the
+    /// address of a browser follow; guards are not asked, as nothing is left. The page is
+    /// built with the new route if it ever has to be built again.
+    ///
+    /// ```
+    /// use sagui_widgets::{label, router};
+    /// #[derive(Clone, PartialEq)]
+    /// enum Route {
+    ///     Orders { selected: u32 },
+    /// }
+    /// let router = router(Route::Orders { selected: 1 });
+    /// let view = router.view(move |_| {
+    ///     label(move || match router.current() {
+    ///         Route::Orders { selected } => format!("Order {selected}"),
+    ///     })
+    /// });
+    /// router.set_current(Route::Orders { selected: 2 });
+    /// assert!(!router.can_go_back());
+    /// ```
+    pub fn set_current(self, route: R) {
+        let mut history = self.history();
+        let entry = &mut history.entries[history.index];
+        if entry.route != route {
+            let key = entry.key;
+            *entry = Rc::new(Entry { key, route });
+            self.state.set(history);
+            self.tell_trail(RouteStep::Replace);
+        }
+    }
+
     /// To the page before, if there is one.
     pub fn back(self) {
         self.travel(false);

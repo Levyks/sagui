@@ -142,6 +142,8 @@ mod system;
 #[cfg(target_arch = "wasm32")]
 mod text_agent;
 mod today;
+#[doc(hidden)]
+pub use today::utc_offset;
 #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
 pub mod tray;
 #[cfg(target_arch = "wasm32")]

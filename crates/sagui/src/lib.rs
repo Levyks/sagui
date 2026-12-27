@@ -130,6 +130,38 @@ pub fn is_first_instance(app_id: &str) -> bool {
     }
 }
 
+/// How many seconds the user's clock is ahead of UTC at a moment, which is given in
+/// seconds since the start of 1970 (UTC). Daylight saving time of that moment is in it.
+/// Works on any thread and without a window.
+///
+/// ```
+/// // 2026-12-27 15:30:00 UTC, on the clock of the user.
+/// let at = 1_798_385_400;
+/// let local = at + i64::from(sagui::utc_offset(at));
+/// let (hour, minute) = (local.rem_euclid(86_400) / 3600, local.rem_euclid(3600) / 60);
+/// println!("{hour:02}:{minute:02}");
+/// ```
+///
+/// Zero where the system does not say, and in a build without a host, such as one with
+/// the feature `headless` alone. A test fixes it with `TestApp::builder().utc_offset(..)`.
+pub fn utc_offset(unix_seconds: i64) -> i32 {
+    if let Some(fixed) = sagui_core::host::fixed_utc_offset() {
+        return fixed;
+    }
+    #[cfg(all(feature = "winit", not(target_os = "android")))]
+    return sagui_winit::utc_offset(unix_seconds).unwrap_or(0);
+    #[cfg(all(feature = "android", target_os = "android"))]
+    return sagui_android::utc_offset(unix_seconds).unwrap_or(0);
+    #[cfg(not(any(
+        all(feature = "winit", not(target_os = "android")),
+        all(feature = "android", target_os = "android")
+    )))]
+    {
+        let _ = unix_seconds;
+        0
+    }
+}
+
 /// Language packs, formats and the choice of a language, from
 /// [`sagui_core::localization`]. See `docs/localization.md`.
 pub mod localization {

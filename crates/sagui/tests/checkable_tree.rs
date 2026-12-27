@@ -795,6 +795,50 @@ fn loaded_children_show_loading_failure_retry_and_empty_rows() {
 }
 
 #[test]
+fn a_branch_awaits_its_children() {
+    let expanded = signal(HashSet::new());
+    let asked = Rc::new(std::cell::Cell::new(0));
+    let (count, alive) = (asked.clone(), std::sync::Arc::new(()));
+    let held = alive.clone();
+    let mut ui = TestApp::builder().size(400, 300).mount(move || {
+        tree(
+            signal(vec![node(1, "Ready", true), node(2, "Never", true)]),
+            |n| n.0,
+        )
+        .label(|n| &n.1)
+        .expanded(expanded)
+        .await_children(
+            |n| n.2,
+            move |&id| {
+                count.set(count.get() + 1);
+                let (first, held) = (count.get() == 1, held.clone());
+                async move {
+                    if id == 2 {
+                        std::future::pending::<()>().await;
+                        drop(held);
+                    }
+                    if first {
+                        return Err("Server is down");
+                    }
+                    Ok(vec![node(3, "Child", false)])
+                }
+            },
+        )
+    });
+    ui.tree_item("Ready").expand();
+    ui.run_until_idle();
+    ui.button("Retry").click();
+    ui.run_until_idle();
+    ui.tree_item("Child").expect_visible();
+    ui.tree_item("Never").expand();
+    ui.expect_text("Loading\u{2026}");
+    assert_eq!(asked.get(), 3);
+    assert!(std::sync::Arc::strong_count(&alive) > 1);
+    drop(ui);
+    assert_eq!(std::sync::Arc::strong_count(&alive), 1, "the future stops");
+}
+
+#[test]
 fn the_keyboard_retries_a_failed_branch() {
     let loads = Rc::new(std::cell::Cell::new(0));
     let count = loads.clone();

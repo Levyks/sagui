@@ -71,6 +71,12 @@ impl TestBuilder {
         self.tree.set_today_source(move || (year, month, day));
         self
     }
+    /// Fixes what `sagui::utc_offset` answers on this thread, in seconds, so that times
+    /// read the same on every computer. Tests of other threads are not concerned.
+    pub fn utc_offset(self, seconds: i32) -> Self {
+        sagui_core::host::fix_utc_offset(Some(seconds));
+        self
+    }
     pub fn clipboard(mut self, text: &str) -> Self {
         self.tree.clipboard_mut().set_text(text);
         self

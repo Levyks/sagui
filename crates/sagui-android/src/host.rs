@@ -173,6 +173,7 @@ impl Host {
         let writes = observe_writes(system.wake);
         tree.set_dispatcher(system.dispatcher.clone());
         tree.set_reduced_motion(config.reduced_motion.unwrap_or(system.reduced_motion));
+        tree.set_today_source(crate::today::local_today);
         tree.set_backend_name("android");
         tree.set_text_scale(system.text_scale);
         tree.use_touch_screen();

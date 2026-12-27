@@ -30,6 +30,17 @@ fn view() -> impl View {
 }
 ```
 
+## The user's clock
+
+`sagui::utc_offset(at)` says how many seconds the user's clock is ahead of UTC at a moment, with the daylight saving time of that moment. The moment is in seconds since the start of 1970, as `SystemTime` and most servers count:
+
+```rust
+let local = at + i64::from(sagui::utc_offset(at));
+let (hour, minute) = (local.rem_euclid(86_400) / 3600, local.rem_euclid(3600) / 60);
+```
+
+It works everywhere, needs no window and no time zone data in the program. A test fixes it with `TestApp::builder().utc_offset(-3 * 3600)`.
+
 ## How the calls answer
 
 - Call them on the UI thread, such as in `on_click`.

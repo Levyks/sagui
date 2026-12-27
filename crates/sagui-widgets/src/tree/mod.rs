@@ -23,9 +23,16 @@ use sagui_core::{
     platform::UiDispatcher,
     reactive::{self, Bind, IntoReactive, ReactiveProp, RwSignal},
     render::Icon,
+    task::{self, MaybeSend},
     tree::{AnyView, Modifiers, UiTree, View, ViewExt},
 };
-use std::{cell::Cell, collections::HashSet, hash::Hash, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+    future::Future,
+    hash::Hash,
+    rc::Rc,
+};
 
 /// The mark of a check box.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -427,23 +434,95 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     /// `UiTree` has none.
     #[inline(never)]
     pub fn load_children(
-        mut self,
+        self,
         has: impl Fn(&T) -> bool + 'static,
         mut load: impl FnMut(&K, Reply<T>) + 'static,
     ) -> Self {
-        self.lazy = Box::new(has);
-        self.memory = Some(memory::new);
-        self.loader = Some(Box::new(move |key, request, dispatcher| {
-            let dispatcher = dispatcher
-                .expect("load_children needs a tree whose host set a dispatcher")
-                .clone();
-            let reply = crate::engine::request(dispatcher, move |answer| {
+        self.answered(has, move |key, dispatcher, request| {
+            let reply = crate::engine::request(dispatcher.clone(), move |answer| {
                 match answer {
                     Ok(children) => request.complete(children),
                     Err(message) => request.finish(Load::Failed(message)),
                 };
             });
             load(key, reply);
+        })
+    }
+
+    /// Like [`lazy`](Self::lazy), with a future that gives the children or an error, as
+    /// for [`load`](crate::load). Collapsing the branch forgets the answer; the futures
+    /// stop when the tree goes away.
+    ///
+    /// ```
+    /// use sagui_core::reactive::signal;
+    /// use sagui_widgets::tree;
+    /// #[derive(Clone, PartialEq)]
+    /// struct Folder {
+    ///     path: String,
+    ///     children: Vec<Folder>,
+    /// }
+    /// async fn read(path: String) -> Result<Vec<Folder>, String> {
+    ///     Ok(vec![Folder { path: path + "/a", children: Vec::new() }])
+    /// }
+    /// let roots = signal(Vec::<Folder>::new());
+    /// let view = tree(roots, |folder: &Folder| folder.path.clone())
+    ///     .label(|folder| &folder.path)
+    ///     .children(|folder| &folder.children)
+    ///     .await_children(|_| true, |path| read(path.clone()));
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// As [`load_children`](Self::load_children).
+    pub fn await_children<E, Fut>(
+        self,
+        has: impl Fn(&T) -> bool + 'static,
+        mut load: impl FnMut(&K) -> Fut + 'static,
+    ) -> Self
+    where
+        T: MaybeSend,
+        E: std::fmt::Display + MaybeSend + 'static,
+        Fut: Future<Output = Result<Vec<T>, E>> + MaybeSend + 'static,
+    {
+        let tasks = Rc::new(RefCell::new(Vec::new()));
+        let mut last = 0_u64;
+        self.answered(has, move |key, dispatcher, request| {
+            last += 1;
+            let (id, running) = (last, Rc::downgrade(&tasks));
+            let future = load(key);
+            let task = task::start(dispatcher, future, move |answer| {
+                // Its own task has ended, and is dropped outside the borrow.
+                let ended = running.upgrade().and_then(|tasks| {
+                    let mut tasks = tasks.borrow_mut();
+                    let at = tasks.iter().position(|(other, _)| *other == id)?;
+                    Some(tasks.swap_remove(at))
+                });
+                drop(ended);
+                match answer {
+                    Some(Ok(children)) => request.complete(children),
+                    Some(Err(error)) => request.finish(Load::Failed(error.to_string())),
+                    None => request.fail(),
+                };
+            });
+            if let Some(task) = task {
+                tasks.borrow_mut().push((id, task));
+            }
+        })
+    }
+
+    /// What [`load_children`](Self::load_children) and
+    /// [`await_children`](Self::await_children) share.
+    fn answered(
+        mut self,
+        has: impl Fn(&T) -> bool + 'static,
+        mut load: impl FnMut(&K, &UiDispatcher, TreeLoad<T, K>) + 'static,
+    ) -> Self {
+        self.lazy = Box::new(has);
+        self.memory = Some(memory::new);
+        self.loader = Some(Box::new(move |key, request, dispatcher| {
+            let dispatcher = dispatcher
+                .expect("children that are loaded need a tree whose host set a dispatcher");
+            load(key, dispatcher, request);
         }));
         self
     }

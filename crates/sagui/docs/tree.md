@@ -96,7 +96,9 @@ tree(folders, |folder| folder.id)
     )
 ```
 
-What is selected or checked among children that `load_children` got stays so while the items are written again without them, but `CheckSet::set` does not reach those rows until their branch loads again.
+Where the answer comes as a future, `.await_children(has_children, |&id| fetch(id))` takes one that gives `Result<Vec<_>, _>`, polled as that of [`load`](async-work.md) is, also in a browser. Futures under way stop when the tree goes away.
+
+What is selected or checked among children that `load_children` or `await_children` got stays so while the items are written again without them, but `CheckSet::set` does not reach those rows until their branch loads again.
 
 While it waits, the branch shows a loading row. A failure shows the message with Retry, which the pointer, the Right key or closing and opening the branch trigger. A branch that loads nothing shows "No items". Completions are rejected after the request is invalidated. A pending branch inherits the latest cascade intent.
 
