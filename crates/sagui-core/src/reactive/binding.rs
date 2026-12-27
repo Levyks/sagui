@@ -53,11 +53,15 @@ impl<T: 'static> Binding<T> {
             Source::Adapter { get, .. } => f(&get()),
         }
     }
+    #[inline(never)]
     pub fn get(&self) -> T
     where
         T: Clone,
     {
-        self.with(Clone::clone)
+        match &self.source {
+            Source::Signal(signal) => signal.get(),
+            Source::Adapter { get, .. } => get(),
+        }
     }
     /// [`with`](Self::with) without registering a reactive dependency.
     pub fn with_untracked<R>(&self, f: impl FnOnce(&T) -> R) -> R {
@@ -70,6 +74,7 @@ impl<T: 'static> Binding<T> {
     {
         super::untracked(|| self.get())
     }
+    #[inline(never)]
     pub fn set(&self, value: T) {
         match &self.source {
             Source::Signal(signal) => signal.set(value),

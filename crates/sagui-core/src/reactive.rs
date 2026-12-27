@@ -9,7 +9,7 @@ pub use binding::{Bind, Binding, FormModel, Store, store};
 use crate::id::SignalId;
 use rustc_hash::FxHashMap;
 pub use rustc_hash::FxHashSet;
-use slotmap::{SlotMap, new_key_type};
+use slotmap::{Key, KeyData, SlotMap, new_key_type};
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -26,34 +26,35 @@ const MAX_DIRTY_LOG: usize = 4096;
 const MAX_EFFECT_ROUNDS: usize = 100;
 
 #[derive(Default)]
-struct Pending<K> {
-    queue: VecDeque<K>,
-    live: FxHashSet<K>,
+struct Pending {
+    queue: VecDeque<KeyData>,
+    live: FxHashSet<KeyData>,
 }
 
-impl<K: Copy + Eq + std::hash::Hash> Pending<K> {
-    fn push(&mut self, key: K) {
+impl Pending {
+    fn push(&mut self, key: KeyData) {
         if self.live.insert(key) {
             self.queue.push_back(key);
         }
     }
 
-    fn pop(&mut self) -> Option<K> {
+    fn pop(&mut self) -> Option<KeyData> {
         self.queue.pop_front().inspect(|key| {
             self.live.remove(key);
         })
     }
 
-    fn remove(&mut self, key: K) {
+    fn remove(&mut self, key: KeyData) {
         if self.live.remove(&key) {
             self.queue.retain(|&pending| pending != key);
         }
     }
 }
 
-fn replace_edges<K: Copy + Eq + std::hash::Hash>(
-    index: &mut FxHashMap<SignalId, FxHashSet<K>>,
-    dependent: K,
+#[inline(never)]
+fn replace_edges(
+    index: &mut FxHashMap<SignalId, FxHashSet<KeyData>>,
+    dependent: KeyData,
     previous: &FxHashSet<SignalId>,
     next: &FxHashSet<SignalId>,
 ) {
@@ -99,10 +100,10 @@ struct ReactiveRuntime {
     effects: SlotMap<EffectId, EffectEntry>,
     observers: FxHashMap<SignalId, Vec<Weak<dyn Fn()>>>,
     write_observers: Vec<Weak<dyn Fn()>>,
-    memo_dependents: FxHashMap<SignalId, FxHashSet<SignalId>>,
-    effect_dependents: FxHashMap<SignalId, FxHashSet<EffectId>>,
-    pending_memos: Pending<SignalId>,
-    pending_effects: Pending<EffectId>,
+    memo_dependents: FxHashMap<SignalId, FxHashSet<KeyData>>,
+    effect_dependents: FxHashMap<SignalId, FxHashSet<KeyData>>,
+    pending_memos: Pending,
+    pending_effects: Pending,
     refreshing_memos: FxHashSet<SignalId>,
     flushing_effects: bool,
     /// Stack of currently-recording dependency sets (for reactive reads).
@@ -314,7 +315,7 @@ impl Effect {
             });
             replace_edges(
                 &mut runtime.effect_dependents,
-                id,
+                id.data(),
                 &FxHashSet::default(),
                 &deps,
             );
@@ -333,10 +334,10 @@ impl Effect {
         let removed = RUNTIME.with(|rt| {
             let mut runtime = rt.borrow_mut();
             let removed = runtime.effects.remove(self.id)?;
-            runtime.pending_effects.remove(self.id);
+            runtime.pending_effects.remove(self.id.data());
             replace_edges(
                 &mut runtime.effect_dependents,
-                self.id,
+                self.id.data(),
                 &removed.deps,
                 &FxHashSet::default(),
             );
@@ -379,7 +380,7 @@ pub fn flush_effects() {
             settle_memos();
             let next = RUNTIME.with(|rt| {
                 let mut runtime = rt.borrow_mut();
-                let id = runtime.pending_effects.pop()?;
+                let id = EffectId::from(runtime.pending_effects.pop()?);
                 let effect = runtime.effects.get_mut(id)?;
                 let callback = std::mem::replace(&mut effect.callback, Box::new(|| {}));
                 Some((id, callback))
@@ -396,7 +397,7 @@ pub fn flush_effects() {
                 entry.callback = callback;
                 if let Ok(((), deps)) = &result {
                     let previous = std::mem::replace(&mut entry.deps, deps.clone());
-                    replace_edges(&mut runtime.effect_dependents, id, &previous, deps);
+                    replace_edges(&mut runtime.effect_dependents, id.data(), &previous, deps);
                 }
             });
             if let Err(panic) = result {
@@ -435,6 +436,7 @@ impl<T: 'static> RwSignal<T> {
         RUNTIME.with(|rt| rt.borrow().signals.contains_key(self.id))
     }
     /// Writes only when equality changes. Plain set always notifies.
+    #[inline(never)]
     pub fn set_if_changed(self, value: T) -> bool
     where
         T: PartialEq,
@@ -485,7 +487,7 @@ impl<T: 'static> RwSignal<T> {
     where
         T: Clone,
     {
-        self.with(Clone::clone)
+        get_signal(self.id)
     }
 
     /// Reads the value without registering a reactive dependency.
@@ -498,7 +500,7 @@ impl<T: 'static> RwSignal<T> {
 
     /// Replaces the signal's value and marks it dirty.
     pub fn set(self, value: T) {
-        self.update(|slot| *slot = value);
+        set_signal(self.id, value);
     }
 
     /// Mutates the signal's value in place and bumps the global reactive epoch.
@@ -666,7 +668,7 @@ fn dispose_signal(id: SignalId) {
         if let SignalKind::Memo { deps, .. } = &removed.kind {
             replace_edges(
                 &mut runtime.memo_dependents,
-                id,
+                id.data(),
                 deps,
                 &FxHashSet::default(),
             );
@@ -676,7 +678,7 @@ fn dispose_signal(id: SignalId) {
                 if let Some(SignalEntry {
                     kind: SignalKind::Memo { deps, .. },
                     ..
-                }) = runtime.signals.get_mut(memo)
+                }) = runtime.signals.get_mut(SignalId::from(memo))
                 {
                     deps.remove(&id);
                 }
@@ -684,13 +686,13 @@ fn dispose_signal(id: SignalId) {
         }
         if let Some(effects) = runtime.effect_dependents.remove(&id) {
             for effect in effects {
-                if let Some(effect) = runtime.effects.get_mut(effect) {
+                if let Some(effect) = runtime.effects.get_mut(EffectId::from(effect)) {
                     effect.deps.remove(&id);
                 }
             }
         }
         runtime.observers.remove(&id);
-        runtime.pending_memos.remove(id);
+        runtime.pending_memos.remove(id.data());
         Some(removed)
     });
     drop(removed);
@@ -788,7 +790,7 @@ impl<T: 'static> ReadSignal<T> {
     where
         T: Clone,
     {
-        self.with(Clone::clone)
+        get_signal(self.id)
     }
 
     /// Reads the value without registering a reactive dependency.
@@ -807,7 +809,7 @@ impl<T: 'static> WriteSignal<T> {
     }
 
     pub fn set(self, value: T) {
-        self.update(|slot| *slot = value);
+        set_signal(self.id, value);
     }
 
     pub fn update(self, f: impl FnOnce(&mut T)) {
@@ -860,7 +862,7 @@ impl<T: 'static> Memo<T> {
     where
         T: Clone,
     {
-        self.with(Clone::clone)
+        get_memo(self.id)
     }
 
     /// Reads the value without registering a reactive dependency.
@@ -1334,6 +1336,7 @@ impl<T: 'static, F: Fn() -> T + 'static> IntoReactive<T> for F {
 // which are compiled once, and not for every signal type in an application.
 
 /// Stores a new signal in the current scope.
+#[inline(never)]
 fn insert_signal(value: SignalValue, kind: SignalKind, version: u64) -> SignalId {
     let id = RUNTIME.with(|rt| {
         rt.borrow_mut().signals.insert(SignalEntry {
@@ -1346,6 +1349,7 @@ fn insert_signal(value: SignalValue, kind: SignalKind, version: u64) -> SignalId
     id
 }
 
+#[inline(never)]
 fn insert_memo(
     value: SignalValue,
     compute: MemoCompute,
@@ -1364,7 +1368,7 @@ fn insert_memo(
     RUNTIME.with(|rt| {
         replace_edges(
             &mut rt.borrow_mut().memo_dependents,
-            id,
+            id.data(),
             &FxHashSet::default(),
             &deps,
         );
@@ -1373,6 +1377,7 @@ fn insert_memo(
 }
 
 /// Records the read and hands out the value.
+#[inline(never)]
 fn tracked_value(id: SignalId) -> SignalValue {
     RUNTIME.with(|rt| {
         let mut runtime = rt.borrow_mut();
@@ -1394,6 +1399,29 @@ fn read_signal_with<T: 'static, R>(id: SignalId, f: impl FnOnce(&T) -> R) -> R {
     f(value.downcast_ref::<T>().unwrap_or_else(|| wrong_type()))
 }
 
+#[inline(never)]
+fn get_signal<T: Clone + 'static>(id: SignalId) -> T {
+    read_signal_with(id, Clone::clone)
+}
+
+#[inline(never)]
+fn get_memo<T: Clone + 'static>(id: SignalId) -> T {
+    refresh_memo_if_needed(id);
+    read_signal_with(id, Clone::clone)
+}
+
+#[inline(never)]
+fn set_signal<T: 'static>(id: SignalId, value: T) {
+    let mut value = Some(value);
+    write_shared(id, &mut |slot| {
+        let slot = slot.downcast_mut::<T>().unwrap_or_else(|| wrong_type());
+        if let Some(v) = value.take() {
+            *slot = v;
+        }
+    });
+}
+
+#[inline(never)]
 fn borrow_value(value: &SignalValue) -> std::cell::Ref<'_, dyn Any> {
     value
         .try_borrow()
@@ -1401,6 +1429,7 @@ fn borrow_value(value: &SignalValue) -> std::cell::Ref<'_, dyn Any> {
 }
 
 #[cold]
+#[inline(never)]
 fn wrong_type() -> ! {
     panic!("Signal type mismatch")
 }
@@ -1424,8 +1453,10 @@ fn write_signal_update<T: 'static>(id: SignalId, f: impl FnOnce(&mut T)) {
     // A shell: every type and every closure would get a copy of the rest.
     let mut f = Some(f);
     write_shared(id, &mut |value| {
-        let value = value.downcast_mut::<T>().expect("RwSignal type mismatch");
-        f.take().expect("a write runs once")(value);
+        let value = value.downcast_mut::<T>().unwrap_or_else(|| wrong_type());
+        if let Some(f) = f.take() {
+            f(value);
+        }
     });
 }
 
@@ -1485,10 +1516,11 @@ impl Drop for MemoRefresh {
 
 fn settle_memos() {
     while let Some(id) = RUNTIME.with(|rt| rt.borrow_mut().pending_memos.pop()) {
-        refresh_memo_if_needed(id);
+        refresh_memo_if_needed(SignalId::from(id));
     }
 }
 
+#[inline(never)]
 fn refresh_memo_if_needed(id: SignalId) {
     // Check whether any upstream dependency changed since `last_checked_epoch`.
     let (deps_to_check, last_checked) = RUNTIME.with(|rt| {
@@ -1597,13 +1629,13 @@ fn refresh_memo_if_needed(id: SignalId) {
                 if let Ok((_, new_deps)) = &result {
                     *last_checked_epoch = epoch;
                     let previous = std::mem::replace(slot_deps, new_deps.clone());
-                    replace_edges(&mut runtime.memo_dependents, id, &previous, new_deps);
+                    replace_edges(&mut runtime.memo_dependents, id.data(), &previous, new_deps);
                 }
             }
         }
     });
     if let Err(panic) = result {
-        RUNTIME.with(|rt| rt.borrow_mut().pending_memos.push(id));
+        RUNTIME.with(|rt| rt.borrow_mut().pending_memos.push(id.data()));
         resume_unwind(panic);
     }
 }
