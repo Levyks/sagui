@@ -106,6 +106,7 @@ impl HostWindow {
     }
 
     #[cfg(test)]
+    #[allow(dead_code, reason = "the tests with windows need more features")]
     pub fn window(&self) -> &Window {
         self.window.as_ref().unwrap()
     }

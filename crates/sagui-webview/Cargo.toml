@@ -32,7 +32,7 @@ wry = { version = "0.58", default-features = false, features = ["os-webview"] }
 # The versions wry links, for the focus events it does not expose.
 webview2-com = "0.39"
 windows = "0.62"
-sagui-winit.workspace = true
+sagui-winit = { workspace = true, features = ["for-webview"] }
 windows-sys = { workspace = true, features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
