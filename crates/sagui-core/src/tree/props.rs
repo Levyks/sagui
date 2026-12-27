@@ -847,6 +847,12 @@ impl Default for Modifiers {
     }
 }
 impl Modifiers {
+    /// `accessible_label` of every widget, once.
+    #[inline(never)]
+    pub fn label(&mut self, label: ReactiveProp<String>) {
+        self.push(().accessible_label(label));
+    }
+    #[inline(never)]
     pub fn push(&mut self, modifier: StyledView<()>) {
         self.list.push(modifier);
     }

@@ -239,8 +239,8 @@ macro_rules! common_modifiers {
         }
         #[inline(never)]
         pub fn accessible_label(mut self, label: impl crate::label::IntoTextSource) -> Self {
-            self.modifiers
-                .push(sagui_core::tree::ViewExt::accessible_label((), label.into_text_source()));
+            use sagui_core::reactive::IntoReactive;
+            self.modifiers.label(label.into_text_source().into_reactive());
             self
         }
         #[inline(never)]
