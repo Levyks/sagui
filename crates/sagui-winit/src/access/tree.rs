@@ -1,5 +1,8 @@
 //! What a window says about itself, and how UI Automation calls it.
 
+// The names of `windows`.
+#![allow(non_upper_case_globals)]
+
 use accesskit::{
     Action, AriaCurrent, HasPopup, Live, Node, NodeId, Orientation, Role, SortDirection, Toggled,
     TreeUpdate,
@@ -45,7 +48,8 @@ pub(super) enum Event {
     Changed(UIA_PROPERTY_ID, Value, Value),
 }
 
-/// The properties whose changes are told.
+/// The properties whose changes are told. From [`OF_PATTERNS`] on, only while the node
+/// can be used in the way of their pattern.
 const TOLD: [UIA_PROPERTY_ID; 37] = [
     UIA_ControlTypePropertyId,
     UIA_LocalizedControlTypePropertyId,
@@ -86,6 +90,8 @@ const TOLD: [UIA_PROPERTY_ID; 37] = [
     UIA_WindowIsModalPropertyId,
 ];
 
+const OF_PATTERNS: usize = 24;
+
 impl Tree {
     pub fn new(update: TreeUpdate, window_focused: bool) -> Self {
         let nodes = update.nodes;
@@ -123,13 +129,6 @@ impl Tree {
 
     pub fn find(&self, id: NodeId) -> Option<At<'_>> {
         self.at(self.place(id)?)
-    }
-
-    pub fn root(&self) -> Option<At<'_>> {
-        (!self.nodes.is_empty()).then_some(At {
-            tree: self,
-            place: 0,
-        })
     }
 
     /// The node with the keyboard, if the window has it.
@@ -323,6 +322,11 @@ impl<'a> At<'a> {
         own.unwrap_or_else(|| self.above().map_or(Live::Off, Self::live))
     }
 
+    fn language(self) -> Option<&'a str> {
+        let own = self.node().language();
+        own.or_else(|| self.above()?.language())
+    }
+
     fn is_read_only(self) -> bool {
         use Role::*;
         let writes = self.is_field()
@@ -482,7 +486,7 @@ impl<'a> At<'a> {
             UIA_NamePropertyId => self.name().map_or(Value::None, Value::Text),
             UIA_FullDescriptionPropertyId => text(node.description()),
             UIA_CulturePropertyId => {
-                let culture = node.language().and_then(super::provider::culture);
+                let culture = self.language().and_then(super::provider::culture);
                 culture.map_or(Value::None, Value::Int)
             }
             UIA_HelpTextPropertyId => text(node.placeholder().filter(|_| self.is_field())),
@@ -850,9 +854,10 @@ impl Changes {
                 }
             }
         }
-        for property in TOLD {
+        for (i, property) in TOLD.into_iter().enumerate() {
             let (before, now) = (was.value(property), at.value(property));
-            if before != now {
+            let there = before != Value::None && now != Value::None;
+            if before != now && (there || i < OF_PATTERNS) {
                 self.events
                     .push((at.id(), Event::Changed(property, before, now)));
             }

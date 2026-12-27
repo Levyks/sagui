@@ -3,6 +3,9 @@
 //! It calls them on threads of its own, so all they have is behind a lock, which is
 //! never held while something of Windows is called.
 
+// The names of `windows`.
+#![allow(non_upper_case_globals)]
+
 use super::tree::{self, At, Event, Tree, Value};
 use super::windows::WindowEvent;
 use accesskit::{Action, ActionData, ActionRequest, Node, NodeId, Point, Role, TreeId, TreeUpdate};
@@ -587,4 +590,12 @@ impl IWindowProvider_Impl for Element_Impl {
     fn IsTopmost(&self) -> Result<BOOL> {
         Err(error(UIA_E_NOTSUPPORTED))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn languages_have_a_number() {
+    assert_eq!(culture("pt-BR"), Some(1046));
+    assert_eq!(culture("de"), Some(7));
+    assert_eq!(culture("no such"), None);
 }

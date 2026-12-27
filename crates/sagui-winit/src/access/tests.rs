@@ -221,7 +221,10 @@ impl Reader {
         self.on_ui(move |ui| {
             ui.ours.as_ref().unwrap().update(update.clone());
             let theirs = ui.theirs.as_mut().unwrap();
-            theirs.update_if_active(|| update).unwrap().raise();
+            // Nothing to tell of a first tree, if the window has not the keyboard.
+            if let Some(events) = theirs.update_if_active(|| update) {
+                events.raise();
+            }
         });
     }
 
@@ -282,10 +285,10 @@ unsafe fn line(element: &IUIAutomationElement, depth: usize, lines: &mut Vec<Str
     unsafe {
         let mut line = "  ".repeat(depth);
         for property in PROPERTIES {
-            let value = element.GetCachedPropertyValueEx(property, true);
+            let value = element.GetCachedPropertyValueEx(property, false);
             // It says so for what a provider does not know.
             let value = value.map_or_else(|_| "none".into(), |value| text(&value));
-            line.push_str(&format!("{}={value} ", property.0));
+            line.push_str(&format!("{}={value}\t", property.0));
         }
         line.push_str(&format!("{:?}", element.CachedBoundingRectangle().unwrap()));
         lines.push(line);
@@ -503,7 +506,7 @@ fn assert_same(ours: &[String], theirs: &[String], tree: &str) {
     for (ours, theirs) in ours.iter().zip(theirs) {
         if ours != theirs {
             let differ = |(a, b): &(&str, &str)| a != b;
-            let parts = ours.split(' ').zip(theirs.split(' ')).filter(differ);
+            let parts = ours.split('\t').zip(theirs.split('\t')).filter(differ);
             panic!(
                 "{tree}\nours   {ours}\ntheirs {theirs}\n{:?}",
                 parts.collect::<Vec<_>>()
@@ -517,14 +520,17 @@ fn assert_same(ours: &[String], theirs: &[String], tree: &str) {
 fn elements_say_what_they_said_through_accesskit() {
     with_reader(|reader| {
         let mut random = Random(0x5A60_1234_5678_9ABC);
+        let mut count = 0;
         for round in 0..12 {
             reader.focus_window(round % 2 == 0);
             let update = tree(&mut random, 120);
             reader.update(update);
             let [ours, theirs] = reader.roots().map(|root| reader.read(&root));
-            assert!(ours.len() > 20, "{} elements", ours.len());
+            count += ours.len();
             assert_same(&ours, &theirs, &format!("round {round}"));
         }
+        // Those under a hidden node are not there.
+        assert!(count > 300, "{count} elements");
     });
 }
 
@@ -563,11 +569,13 @@ fn what_is_used_asks_the_application() {
         let said = [0, 1].map(|window| {
             let mut said = Vec::new();
             let mut note = |what: &str, result: Result<()>| {
-                let request = reader.asked.recv_timeout(Duration::from_millis(300));
-                said.push(format!(
-                    "{what}: {:?} {request:?}",
-                    result.map_err(|e| e.code())
-                ));
+                // Windows asks for the focus first, by itself.
+                let mut requests = Vec::new();
+                while let Ok(asked) = reader.asked.recv_timeout(Duration::from_millis(100)) {
+                    requests.push(asked);
+                }
+                let result = result.map_err(|e| e.code());
+                said.push(format!("{what}: {result:?} {requests:?}"));
             };
             let at = |id| reader.find(window, id);
             // SAFETY: only COM calls on objects that live.
@@ -626,7 +634,7 @@ struct Listener(Heard);
 impl Listener {
     fn hear(&self, sender: Ref<IUIAutomationElement>, what: &str) {
         // SAFETY: only COM calls on objects that live.
-        let id = unsafe { sender.unwrap().CachedAutomationId() }.map(|id| id.to_string());
+        let id = unsafe { sender.unwrap().CachedAutomationId() }.map(|id| String::from_utf16_lossy(&id));
         if let Ok(id) = id {
             self.0.lock().unwrap().push(format!("{id} {what}"));
         }
@@ -652,6 +660,12 @@ impl IUIAutomationPropertyChangedEventHandler_Impl for Listener_Impl {
         value: &VARIANT,
     ) -> Result<()> {
         self.hear(sender, &format!("property {} {}", property.0, text(value)));
+        // `windows` clears the value after this, which is the caller's to clear.
+        // SAFETY: a copy of the value, passed for this call alone.
+        unsafe {
+            let copy = std::ptr::from_ref(value) as usize as *mut VARIANT;
+            copy.write(VARIANT::default());
+        }
         Ok(())
     }
 }
