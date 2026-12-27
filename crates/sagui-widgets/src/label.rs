@@ -113,11 +113,7 @@ macro_rules! signal_text_sources {
 
 signal_text_sources!(RwSignal, ReadSignal, Memo);
 
-pub struct Label(Box<LabelParts>);
-boxed_builder!(Label, LabelParts);
-
-#[doc(hidden)]
-pub struct LabelParts {
+pub struct Label {
     modifiers: sagui_core::tree::Modifiers,
     source: TextSource,
     role: TextRole,
@@ -152,7 +148,7 @@ pub(crate) fn localized_label(message: sagui_core::localization::Message) -> Lab
 /// Creates a `Label` from static text or a reactive closure (`move || format!(...)`).
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn label(text: impl IntoTextSource) -> Label {
-    Label(Box::new(LabelParts {
+    Label {
         modifiers: Default::default(),
         source: text.into_text_source(),
         role: TextRole::Body,
@@ -170,7 +166,7 @@ pub fn label(text: impl IntoTextSource) -> Label {
         level: None,
         tip: None,
         message: None,
-    }))
+    }
 }
 
 impl Label {
@@ -325,8 +321,7 @@ impl View for Label {
         let mut font = FontSpec::default();
         font.italic = self.italic;
         font.tabular = self.tabular;
-        let tip = self.tip;
-        let (report, attach) = tip.map(|make| make()).unzip();
+        let (report, attach) = self.tip.map(|make| make()).unzip();
         let id = {
             tree.insert_widget(
                 LabelWidget {
