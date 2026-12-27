@@ -32,7 +32,7 @@ line_chart(times)
 - `area()` fills below the lines, and the axis then starts at zero unless a value is negative.
 - `legend()` names the lines above the plot; `legend_values()` adds the latest value of each.
 - `color(..)` sets the colour of the series added last. The others get colours that suit the theme.
-- Times are written in UTC. `utc_offset(minutes)` moves them.
+- Times are written in UTC. `local_time()` writes them as the clock of the user shows them, and `clock(|at| ..)` as another one does, given how many seconds it is ahead at a moment. Both follow a change to or from daylight saving time within the chart: the marks stay on round times. `utc_offset(minutes)` is for a clock that never changes.
 
 Resting the pointer on the chart shows the values of the nearest time. They follow the pointer, while the line and its dots glide from one time to the next. Where the system asks for reduced motion the line jumps and nothing fades. With the focus, Left and Right move along the times, Page Up and Page Down jump, Home and End go to the ends and Esc hides the line.
 

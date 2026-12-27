@@ -40,6 +40,8 @@ What people write before reading the guides now does what they meant, and progra
 - `PaintCx::faded` paints something at a part of its strength, for a widget of your own in which something comes or goes.
 - `router.set_current(route)` changes the address of the page on show, which stays: for a tab, a filter or a selected row.
 - `sagui::utc_offset(at)` says how far the user's clock is from UTC at a moment, on every platform. Calendars on Android mark the day of the user, not that of UTC.
+- `load.error_as::<E>()` and the same of a `task` give the error itself, to tell errors apart. The text of an error is made when it is read, so one worded by the messages of the application changes with the language while it is on screen.
+- A `line_chart` writes the times of the user's clock with `.local_time()`, and those of any other with `.clock(..)`, also across a change to or from daylight saving time.
 - `.await_children(has, |key| async { .. })` loads the children of a tree's branch with a future.
 - `expect_no_overflow` and the overflow count of the developer tools notice text that is cut off without an ellipsis or a tooltip to say so, in a label, text block, button, badge, checkbox, radio button or switch. A test that passed may fail for it.
 - `assert_accessible` in headless tests fails for a radio button or segment without a name.

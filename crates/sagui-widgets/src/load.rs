@@ -17,6 +17,7 @@ use sagui_core::{
 };
 use smallvec::SmallVec;
 use std::{
+    any::Any,
     cell::{Cell, RefCell},
     fmt::Display,
     future::Future,
@@ -52,6 +53,58 @@ struct Flight {
     quiet: bool,
 }
 
+/// The error of a request, as it came. Its text is made when it is read, so that one that
+/// is worded by a signal, such as the language, changes with it.
+#[derive(Clone)]
+struct Failure {
+    /// `None` where the future panicked.
+    error: Option<Rc<dyn Any>>,
+    text: fn(&dyn Any) -> String,
+    #[cfg(debug_assertions)]
+    kind: &'static str,
+}
+
+impl Failure {
+    fn new<E: Display + 'static>(error: Option<E>) -> Self {
+        Self {
+            error: error.map(|error| Rc::new(error) as Rc<dyn Any>),
+            text: |error| (error.downcast_ref::<E>()).map_or_else(String::new, E::to_string),
+            #[cfg(debug_assertions)]
+            kind: std::any::type_name::<E>(),
+        }
+    }
+
+    fn text(&self) -> String {
+        let error = self.error.as_deref();
+        error.map_or_else(String::new, |error| (self.text)(error))
+    }
+
+    fn of<E: 'static>(&self) -> Option<Rc<E>> {
+        let found = self.error.clone()?.downcast().ok();
+        #[cfg(debug_assertions)]
+        if found.is_none() {
+            let asked = std::any::type_name::<E>();
+            eprintln!(
+                "sagui: error_as::<{asked}>() of a request whose error is {}",
+                self.kind
+            );
+        }
+        found
+    }
+}
+
+/// The text of the error in `signal`. The error is taken out first: its text may read
+/// other signals.
+fn text_of(signal: RwSignal<Option<Failure>>) -> Option<String> {
+    signal.get().map(|failure| failure.text())
+}
+
+fn clear(signal: RwSignal<Option<Failure>>) {
+    if signal.with_untracked(Option::is_some) {
+        signal.set(None);
+    }
+}
+
 type FailedView = RcFn<dyn Fn(String, std::rc::Rc<dyn Fn()>) -> AnyView>;
 
 #[derive(Default, Clone)]
@@ -79,7 +132,7 @@ struct Shared {
 /// it.
 pub struct Load<T: 'static> {
     value: RwSignal<Option<T>>,
-    error: RwSignal<Option<String>>,
+    error: RwSignal<Option<Failure>>,
     flight: RwSignal<Flight>,
     looks: RwSignal<Looks>,
     shared: RwSignal<Rc<Shared>>,
@@ -200,16 +253,14 @@ where
             batch(|| {
                 match answer {
                     Some(Ok(answer)) => {
-                        error.set_if_changed(None);
+                        clear(error);
                         value.set(Some(answer));
                     }
                     failed => {
                         if fresh {
                             forget(value);
                         }
-                        // Empty where the future panicked.
-                        let message = failed.and_then(Result::err);
-                        error.set(Some(message.map_or_else(String::new, |e| e.to_string())));
+                        error.set(Some(Failure::new(failed.and_then(Result::err))));
                     }
                 }
                 flight.set_if_changed(Flight::default());
@@ -231,7 +282,7 @@ where
                 forget(value);
             }
             if fresh || !(has_value || timed) {
-                error.set_if_changed(None);
+                clear(error);
             }
             flight.set_if_changed(Flight {
                 busy: true,
@@ -280,9 +331,44 @@ impl<T: 'static> Load<T> {
     }
 
     /// Why the last request failed. It stays while a refresh is on its way, and
-    /// is empty where the future panicked.
+    /// is empty where the future panicked. The text is made here: an error worded by
+    /// a signal, such as the language in use, is followed too.
     pub fn error(self) -> Option<String> {
-        self.error.get()
+        text_of(self.error)
+    }
+
+    /// The error itself, of the type that the request gives, to tell errors apart or to
+    /// word them where they are shown:
+    ///
+    /// ```
+    /// use sagui_core::tree::View;
+    /// use sagui_widgets::{button, label, load, vstack};
+    /// #[derive(Debug, PartialEq)]
+    /// enum ApiError {
+    ///     Offline,
+    ///     Denied(String),
+    /// }
+    /// # impl std::fmt::Display for ApiError {
+    /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "{self:?}") }
+    /// # }
+    /// fn server() -> impl View {
+    ///     let server = load(|| async { Err::<String, _>(ApiError::Offline) });
+    ///     server
+    ///         .error_view(move |text, retry| {
+    ///             let text = match server.error_as::<ApiError>().as_deref() {
+    ///                 Some(ApiError::Offline) => "You are offline".to_owned(),
+    ///                 _ => text,
+    ///             };
+    ///             vstack((label(text), button("Retry").on_click(move || retry())))
+    ///         })
+    ///         .view(|name| label(name))
+    /// }
+    /// ```
+    ///
+    /// `None` without an error, and where the future panicked. Debug builds say on
+    /// standard error when `E` is not the type of the request.
+    pub fn error_as<E: 'static>(self) -> Option<Rc<E>> {
+        self.error.get().and_then(|failure| failure.of())
     }
 
     /// Whether the first value is on its way.
@@ -394,12 +480,12 @@ impl<T: 'static> Load<T> {
         let shared = self.shared.get_untracked();
         let due = shared.due;
         let flight = self.flight;
-        let error = self.error;
+        let failure = self.error;
         LoadView {
             modifiers: Default::default(),
             key: BoxFn::new(Box::new(move || {
                 let value = seen.with(Option::is_some);
-                let error = error.get();
+                let error = text_of(failure);
                 let flight = flight.get();
                 Key {
                     body: if value {
@@ -689,7 +775,7 @@ fn default_loading(gap: f64) -> impl View {
         .padding(gap)
 }
 
-type Done<T> = Box<dyn FnOnce(Option<Result<T, String>>)>;
+type Done<T> = Box<dyn FnOnce(Result<T, Failure>)>;
 
 /// What is told of an answer, kept to be called once it is there.
 type Then<T> = RefCell<Option<RcFn<dyn Fn(T)>>>;
@@ -706,7 +792,7 @@ struct Acting<A, T: 'static> {
 /// and belongs to the view that made it, like a signal.
 pub struct Action<A: 'static, T: 'static = ()> {
     busy: RwSignal<bool>,
-    error: RwSignal<Option<String>>,
+    error: RwSignal<Option<Failure>>,
     acting: RwSignal<Rc<Acting<A, T>>>,
 }
 
@@ -753,7 +839,10 @@ where
     let acting = Rc::new(Acting {
         start: BoxFn::new(Box::new(move |argument, done: Done<T>| {
             start(&dispatcher, work(argument), move |answer| {
-                done(answer.map(|answer| answer.map_err(|error| error.to_string())));
+                done(match answer {
+                    Some(Ok(value)) => Ok(value),
+                    failed => Err(Failure::new(failed.and_then(Result::err))),
+                });
             })
         })),
         succeeded: RefCell::new(None),
@@ -789,7 +878,7 @@ impl<A: 'static, T: 'static> Action<A, T> {
         }
         batch(|| {
             self.busy.set(true);
-            self.error.set_if_changed(None);
+            clear(self.error);
         });
         let (busy, error) = (self.busy, self.error);
         let after = acting.clone();
@@ -797,8 +886,6 @@ impl<A: 'static, T: 'static> Action<A, T> {
             if !busy.is_alive() {
                 return;
             }
-            // Empty where the future panicked.
-            let answer = answer.unwrap_or_else(|| Err(String::new()));
             match answer {
                 Ok(value) => {
                     busy.set(false);
@@ -807,14 +894,14 @@ impl<A: 'static, T: 'static> Action<A, T> {
                         then(value);
                     }
                 }
-                Err(message) => {
+                Err(failure) => {
                     batch(|| {
                         busy.set(false);
-                        error.set(Some(message.clone()));
+                        error.set(Some(failure.clone()));
                     });
                     let then = after.failed.borrow().clone();
                     if let Some(then) = then {
-                        then(message);
+                        then(untracked(|| failure.text()));
                     }
                 }
             }
@@ -833,9 +920,15 @@ impl<A: 'static, T: 'static> Action<A, T> {
     }
 
     /// Why the last run failed, until the next one. Empty where the future
-    /// panicked.
+    /// panicked. The text follows the language as that of [`Load::error`] does.
     pub fn error(self) -> Option<String> {
-        self.error.get()
+        text_of(self.error)
+    }
+
+    /// The error itself, as [`Load::error_as`] gives it. It is there when
+    /// [`on_error`](Self::on_error) runs.
+    pub fn error_as<E: 'static>(self) -> Option<Rc<E>> {
+        self.error.get().and_then(|failure| failure.of())
     }
 
     /// Runs on the UI thread with what a successful run returned, to close a

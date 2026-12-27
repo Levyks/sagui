@@ -4,7 +4,7 @@ use crate::{
     glide::Glide,
     legend::{FNS, Legend, LegendFns},
     palette::series_color,
-    scale::{Axis, Runs, extent, reduce, time_label, time_ticks},
+    scale::{Axis, Clock, Runs, extent, reduce, time_label, time_ticks},
     strings::{Strings, strings},
 };
 use sagui::core::animation::Transition;
@@ -39,7 +39,7 @@ pub fn line_chart(times: impl IntoReactive<Vec<f64>>) -> LineChart {
         times: times.into_reactive(),
         series: Vec::new(),
         area: false,
-        offset: 0.,
+        clock: Rc::new(|_| 0),
         format: None,
         legend: None,
         legend_values: false,
@@ -51,7 +51,7 @@ pub struct LineChart {
     times: ReactiveProp<Vec<f64>>,
     series: Vec<SeriesSource>,
     area: bool,
-    offset: f64,
+    clock: Rc<Clock>,
     format: Option<Format>,
     legend: Option<LegendFns>,
     legend_values: bool,
@@ -94,10 +94,24 @@ impl LineChart {
         self
     }
 
-    /// How far ahead of UTC the time labels are. Default: UTC.
-    pub fn utc_offset(mut self, minutes: i32) -> Self {
-        self.offset = f64::from(minutes) * 60.;
+    /// Writes the times as the user's clock shows them, daylight saving time included.
+    /// Default: UTC.
+    pub fn local_time(self) -> Self {
+        self.clock(sagui::utc_offset)
+    }
+
+    /// Writes the times of another clock. `offset` tells how many seconds it is ahead of
+    /// UTC at a moment, which is given in seconds since 1970, so that the clock may be
+    /// put forward or back within the chart.
+    pub fn clock(mut self, offset: impl Fn(i64) -> i32 + 'static) -> Self {
+        self.clock = Rc::new(offset);
         self
+    }
+
+    /// Writes the times of a clock that is always as many minutes ahead of UTC. See
+    /// [`local_time`](Self::local_time) for that of the user.
+    pub fn utc_offset(self, minutes: i32) -> Self {
+        self.clock(move |_| minutes * 60)
     }
 
     /// Names the series, each with its colour, above the plot at the end side.
@@ -154,7 +168,7 @@ impl View for LineChart {
                     .collect(),
                 times: Vec::new(),
                 area: self.area,
-                offset: self.offset,
+                clock: self.clock,
                 format: self.format,
                 legend: self.legend.map(|fns| (fns, Legend::default())),
                 legend_values: self.legend_values,
@@ -193,7 +207,7 @@ struct Chart {
     series: Vec<Series>,
     times: Vec<f64>,
     area: bool,
-    offset: f64,
+    clock: Rc<Clock>,
     format: Option<Format>,
     legend: Option<(LegendFns, Legend)>,
     legend_values: bool,
@@ -319,9 +333,9 @@ impl Chart {
         let (from, to) = self.span();
         let close = (to - from) / (self.len().max(2) - 1) as f64;
         let step = if close < 60. { 1. } else { 60. };
-        let clock = time_label(self.times[index], self.offset, step, &self.formats);
+        let clock = time_label(self.times[index], &*self.clock, step, &self.formats);
         if to - from >= 86_400. {
-            let date = time_label(self.times[index], self.offset, 86_400., &self.formats);
+            let date = time_label(self.times[index], &*self.clock, 86_400., &self.formats);
             format!("{date} {clock}")
         } else {
             clock
@@ -628,14 +642,14 @@ impl Widget for Chart {
             let (from, to) = self.span();
             // The widest of the clock's forms.
             let widest = [
-                time_label(86_399., 0., 60., &self.formats),
-                time_label(0., 0., 86_400., &self.formats),
+                time_label(86_399., &|_| 0, 60., &self.formats),
+                time_label(0., &|_| 0, 86_400., &self.formats),
             ]
             .map(|t| cx.measure_text_styled(&t, size, &font).width);
             let most = (plot.width() / (widest[0].max(widest[1]) + 24.)) as usize;
-            let (step, ticks) = time_ticks(from, to, self.offset, most);
+            let (step, ticks) = time_ticks(from, to, &*self.clock, most);
             for tick in ticks {
-                let label = time_label(tick, self.offset, step, &self.formats);
+                let label = time_label(tick, &*self.clock, step, &self.formats);
                 let width = cx.measure_text_styled(&label, size, &font).width;
                 let x = (self.x_of(plot, tick) - width * 0.5)
                     .min(bounds.x1 - width)

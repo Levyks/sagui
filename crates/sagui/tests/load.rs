@@ -387,3 +387,97 @@ fn batches_drop_the_oldest_and_count_them() {
     ui.run_tasks();
     assert_eq!(tx.send(7), Err(SendError::Closed(7)));
 }
+
+thread_local! {
+    static PORTUGUESE: Signal<bool> = signal(false);
+}
+
+/// An error whose text is in the language of the moment, as the messages of an
+/// application are. It may cross threads.
+#[derive(Clone, Debug, PartialEq)]
+struct Denied {
+    code: u16,
+}
+
+impl std::fmt::Display for Denied {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if PORTUGUESE.with(|p| p.get()) {
+            "Negado"
+        } else {
+            "Denied"
+        })
+    }
+}
+
+#[test]
+fn the_text_of_an_error_follows_the_language() {
+    PORTUGUESE.with(|p| p.set(false));
+    let error = Denied { code: 403 };
+    let kept = Rc::new(Cell::new(None));
+    let out = kept.clone();
+    let mut ui = TestApp::builder().size(400, 300).mount(move || {
+        let failing = error.clone();
+        let load = load(move || {
+            let error = failing.clone();
+            async move { Err::<String, _>(error) }
+        });
+        let action = task(move |()| {
+            let error = error.clone();
+            async move { Err::<(), _>(error) }
+        });
+        action.run(());
+        out.set(Some((load, action)));
+        col![
+            load.view(|value: String| label(value)),
+            label(move || format!("Task: {}", action.error().unwrap_or_default())),
+        ]
+    });
+    let (load, action) = kept.get().unwrap();
+    assert_eq!(count(&mut ui, "Denied"), 1);
+    assert_eq!(count(&mut ui, "Task: Denied"), 1);
+    PORTUGUESE.with(|p| p.set(true));
+    ui.pump_frame();
+    assert_eq!(count(&mut ui, "Negado"), 1);
+    assert_eq!(count(&mut ui, "Denied"), 0);
+    assert_eq!(count(&mut ui, "Task: Negado"), 1);
+    // And the error itself is there, to tell it from others.
+    assert_eq!(load.error_as::<Denied>().unwrap().code, 403);
+    assert_eq!(action.error_as::<Denied>().unwrap().code, 403);
+    assert!(load.error_as::<String>().is_none(), "of another type");
+}
+
+#[test]
+fn an_error_is_told_apart_where_it_is_shown() {
+    let kept = Rc::new(Cell::new(0));
+    let seen = kept.clone();
+    PORTUGUESE.with(|p| p.set(false));
+    let mut ui = TestApp::builder().size(400, 300).mount(move || {
+        let load = load(move || async move { Err::<String, _>(Denied { code: 403 }) });
+        let action = task(move |()| async move { Err::<(), _>(Denied { code: 401 }) });
+        action.on_error(move |_| {
+            seen.set(action.error_as::<Denied>().map_or(0, |error| error.code));
+        });
+        action.run(());
+        load.error_view(move |text, _| {
+            let code = load.error_as::<Denied>().map_or(0, |error| error.code);
+            label(format!("{text} ({code})"))
+        })
+        .view(|value| label(value))
+    });
+    assert_eq!(count(&mut ui, "Denied (403)"), 1);
+    assert_eq!(kept.get(), 401);
+}
+
+#[test]
+fn a_panic_has_no_error_to_give() {
+    let kept = Rc::new(Cell::new(None));
+    let out = kept.clone();
+    let _ui = TestApp::builder().size(400, 300).mount(move || {
+        let load = load(|| async { panic!("broken") as Result<String, String> });
+        out.set(Some(load));
+        load.view(|value: String| label(value))
+    });
+    let load = kept.get().unwrap();
+    assert_eq!(load.error().as_deref(), Some(""));
+    assert!(load.error_as::<String>().is_none());
+}

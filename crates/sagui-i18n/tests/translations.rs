@@ -272,3 +272,29 @@ fn placeholders_and_busy_messages_follow_the_language() {
         "{now}"
     );
 }
+
+/// An error of an application, worded by its messages.
+#[derive(Debug)]
+struct Offline;
+
+impl std::fmt::Display for Offline {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&translations().greetings.hello.get())
+    }
+}
+
+#[test]
+fn a_failure_on_screen_changes_with_the_language() {
+    let locale = signal(packs::english());
+    let mut app = TestApp::with_localization_signal(
+        sagui::core::tree::scoped_view(|_| {
+            load(|| async { Err::<String, _>(Offline) }).view(|name| text(name))
+        }),
+        locale,
+    );
+    app.expect_text("Hello!");
+    locale.set(packs::brazilian_portuguese());
+    app.pump_frame();
+    app.expect_text(&translations().greetings.hello.get());
+    assert_ne!(translations().greetings.hello.get(), "Hello!");
+}

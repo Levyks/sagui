@@ -104,20 +104,56 @@ const TIME_STEPS: [f64; 22] = [
     30. * DAY,
 ];
 
+/// How many seconds a clock is ahead of UTC at a moment.
+pub(crate) type Clock = dyn Fn(i64) -> i32;
+
+/// What the clock shows at `time`, in seconds as if it were UTC.
+fn shown(time: f64, clock: &Clock) -> f64 {
+    time + f64::from(clock(time.floor() as i64))
+}
+
 /// The step and the times of at most `most` ticks between `from` and `to`, on
-/// round times of a clock `offset` seconds ahead of UTC.
-pub(crate) fn time_ticks(from: f64, to: f64, offset: f64, most: usize) -> (f64, Vec<f64>) {
+/// round times of `clock`, which may be put forward or back in between.
+pub(crate) fn time_ticks(from: f64, to: f64, clock: &Clock, most: usize) -> (f64, Vec<f64>) {
     let most = most.max(1) as f64;
     let rough = (to - from) / most;
     let step = TIME_STEPS
         .into_iter()
         .find(|&s| s >= rough)
         .unwrap_or_else(|| (rough / (30. * DAY)).ceil() * 30. * DAY);
-    let first = ((from + offset) / step).ceil() * step - offset;
-    let ticks = (0..=most as usize)
-        .map(|i| first + i as f64 * step)
-        .take_while(|&t| t <= to)
-        .collect();
+    let first = (shown(from, clock) / step).ceil() * step;
+    let ahead = shown(from, clock) - from;
+    let change = shown(to, clock) - to - ahead;
+    // By the hour or less a change of the clock leaves the ticks on round times, and an
+    // hour that comes twice has its ticks twice.
+    let even = step <= 3600. && change % step == 0.;
+    let (mut ticks, mut offset) = (Vec::new(), ahead);
+    for i in 0..=most as usize + 1 {
+        let wanted = first + i as f64 * step;
+        let time = if even {
+            wanted - ahead
+        } else {
+            // The offset at the tick itself: the one before may be of the other side.
+            let before = wanted - offset;
+            offset = shown(before, clock) - before;
+            let time = wanted - offset;
+            if shown(time, clock) == wanted {
+                time
+            } else if step >= DAY {
+                // A day without a midnight starts when the clock is put forward.
+                before
+            } else {
+                // An hour that was left out has no tick.
+                continue;
+            }
+        };
+        if time > to || ticks.len() > most as usize {
+            break;
+        }
+        if time >= from {
+            ticks.push(time);
+        }
+    }
     (step, ticks)
 }
 
@@ -137,8 +173,8 @@ fn civil(days: i64) -> (i32, u8, u8) {
 
 /// A time of day, with seconds if asked, or the date for a step of days and for
 /// midnight.
-pub(crate) fn time_label(time: f64, offset: f64, step: f64, formats: &LocaleFormats) -> String {
-    let local = (time + offset).floor() as i64;
+pub(crate) fn time_label(time: f64, clock: &Clock, step: f64, formats: &LocaleFormats) -> String {
+    let local = shown(time, clock).floor() as i64;
     let (days, second) = (local.div_euclid(86_400), local.rem_euclid(86_400));
     if step >= DAY || (second == 0 && step >= 3600.) {
         let (year, month, day) = civil(days);
@@ -236,16 +272,59 @@ mod tests {
             "5k"
         );
         assert_eq!(
-            time_label(3600. * 14. + 120., 0., 60., &formats),
+            time_label(3600. * 14. + 120., &|_| 0, 60., &formats),
             "02:02 PM"
         );
-        assert_eq!(time_label(0., 0., DAY, &formats), "01/01/1970");
+        assert_eq!(time_label(0., &|_| 0, DAY, &formats), "01/01/1970");
         assert_eq!(civil(19_782), (2024, 2, 29));
     }
 
     #[test]
+    fn time_ticks_stay_round_when_the_clock_changes() {
+        // Three hours behind UTC, two from noon UTC of the 10th day on, or the other way.
+        const NOON: i64 = 10 * 86_400 + 43_200;
+        const HOUR: f64 = 3600.;
+        let forward = |t: i64| if t < NOON { -10_800 } else { -7200 };
+        let back = |t: i64| if t < NOON { -7200 } else { -10_800 };
+        let hours = |from: f64, to: f64, clock: &Clock, most| {
+            let (step, ticks) = time_ticks(from, to, clock, most);
+            assert!(ticks.windows(2).all(|t| t[0] < t[1]), "{ticks:?}");
+            let shown = ticks.iter().map(|&t| shown(t, clock) / HOUR % 24.);
+            (step / HOUR, shown.collect::<Vec<_>>())
+        };
+        let noon = NOON as f64;
+        // 9 is left out, or comes twice.
+        let around = (noon - 3. * HOUR, noon + 3. * HOUR);
+        let (step, seen) = hours(around.0, around.1, &forward, 6);
+        assert_eq!(
+            (step, &seen[..]),
+            (1., &[6., 7., 8., 10., 11., 12., 13.][..])
+        );
+        let (step, seen) = hours(around.0, around.1, &back, 6);
+        assert_eq!(
+            (step, &seen[..]),
+            (1., &[7., 8., 9., 9., 10., 11., 12.][..])
+        );
+        // By two hours they stay even on both sides.
+        for clock in [&forward as &Clock, &back] {
+            let (step, seen) = hours(noon - 9. * HOUR, noon + 9. * HOUR, clock, 9);
+            assert_eq!(step, 2.);
+            assert!(seen.iter().all(|hour| hour % 2. == 0.), "{seen:?}");
+            assert!(seen.len() >= 8, "{seen:?}");
+        }
+        // Every day has its midnight.
+        let (step, seen) = hours(noon - 4. * DAY, noon + 4. * DAY, &forward, 8);
+        assert_eq!((step, &seen[..]), (24., &[0.; 8][..]));
+        // Also the one that starts at one, as in countries that change at midnight.
+        let midnight = 10 * 86_400 + 10_800;
+        let late = move |t: i64| if t < midnight { -10_800 } else { -7200 };
+        let (_, seen) = hours(noon - 2. * DAY, noon + 2. * DAY, &late, 4);
+        assert_eq!(seen, [0., 1., 0., 0.]);
+    }
+
+    #[test]
     fn time_ticks_fall_on_the_local_clock() {
-        let (step, ticks) = time_ticks(1000., 1000. + 3600., 1800., 4);
+        let (step, ticks) = time_ticks(1000., 1000. + 3600., &|_| 1800, 4);
         assert_eq!(step, 900.);
         assert!(ticks.iter().all(|t| (t + 1800.) % 900. == 0.));
         assert!(ticks.len() >= 3);

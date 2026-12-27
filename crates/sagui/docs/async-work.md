@@ -19,14 +19,16 @@ server.view(|info: Server| server_details(info))
 - A change drops the request under way, so a late answer of an older one never arrives.
 - The request stops when the view that called `load` goes away.
 - A request that writes a signal it read panics: it would load again for ever.
-- The error is the `Display` of the future's error. A future that panics counts as failed, with an empty error.
+- `error()` is the `Display` of the future's error, made each time it is read. An error whose `Display` uses the messages of [`sagui-i18n`](translations.md) changes with the language while it is on screen. A future that panics counts as failed, with an empty error.
+- `error_as::<ApiError>()` is the error itself, to tell one from another, also inside `error_view` and `on_error`. Name the type that the future gives.
 
 The handle is `Copy`:
 
 | Call | What it gives or does |
 | :--- | :--- |
 | `state()` | `Loading`, `Ready`, `Refreshing` or `Failed` |
-| `value()`, `error()` | the last value, and why the last request failed |
+| `value()`, `error()` | the last value, and why the last request failed, as text |
+| `error_as::<E>()` | the error itself |
 | `is_loading()`, `is_refreshing()` | the first value is on its way, or a newer one is |
 | `refresh()`, `retry()` | ask again; a value that is there stays, also if this fails |
 | `every(duration)` | refresh on a timer |

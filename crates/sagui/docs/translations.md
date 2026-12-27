@@ -90,6 +90,8 @@ Then comes the user's next language. Traditional and Simplified Chinese count as
 - Keys are lower case letters, digits and `_`.
 - For a plain brace, write it twice: `{{` and `}}`.
 
+An error type can be worded by messages too: write `f.write_str(&t.errors.offline.get())` in its `Display`. What [`load` and `task`](async-work.md) show of it then changes with the language.
+
 A parameter takes a text, a number, or a signal, memo or closure of one, and the text on screen follows it. Parameters come in the order the default language first uses them. A translation may use them in another order.
 
 Decimal numbers get the decimal separator of the language. Wrap a number, a signal or a closure in `sagui_i18n::grouped` to write its thousands apart, as in `t.cart.items(grouped(count))`. Nothing limits decimals. To choose, pass a text you formatted yourself.

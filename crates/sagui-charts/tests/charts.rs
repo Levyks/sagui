@@ -286,3 +286,53 @@ fn the_values_follow_the_pointer_and_fade() {
     frame(&mut ui);
     assert_eq!(ui.frames_rendered(), frames);
 }
+
+#[test]
+fn local_time_is_that_of_each_moment() {
+    // One hour more from the second time on.
+    let clock = |t: i64| if t < 7200 { 3600 } else { 7200 };
+    let mut ui = TestApp::builder().size(400, 240).mount(move || {
+        line_chart(vec![0., 7200., 14_400.])
+            .series("In", vec![1., 2., 3.])
+            .clock(clock)
+            .accessible_label("Messages")
+            .height(200)
+    });
+    ui.press_key(Key::Tab, Modifiers::empty());
+    let mut seen = Vec::new();
+    for key in [Key::Home, Key::Right, Key::Right] {
+        ui.press_key(key, Modifiers::empty());
+        ui.pump_frame();
+        seen.push(
+            ui.text_runs()
+                .iter()
+                .map(|run| run.text.clone())
+                .collect::<Vec<_>>(),
+        );
+    }
+    for (texts, time) in seen.iter().zip(["01:00 AM", "04:00 AM", "06:00 AM"]) {
+        // The line of the values comes after the axis.
+        assert!(
+            texts.iter().rev().take(2).any(|text| text == time),
+            "{time}: {texts:?}"
+        );
+    }
+}
+
+#[test]
+fn local_time_asks_the_clock_of_the_user() {
+    let mut ui = TestApp::builder()
+        .size(400, 240)
+        .utc_offset(-3 * 3600)
+        .mount(|| {
+            line_chart(vec![43_200., 43_260.])
+                .series("In", vec![1., 2.])
+                .local_time()
+                .accessible_label("Messages")
+                .height(200)
+        });
+    ui.press_key(Key::Tab, Modifiers::empty());
+    ui.press_key(Key::Home, Modifiers::empty());
+    ui.pump_frame();
+    ui.expect_text("09:00 AM");
+}
