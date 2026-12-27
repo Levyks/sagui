@@ -284,6 +284,7 @@ impl MenuItem {
     /// Shows a check mark on an action while `checked` is true. A click runs the
     /// item's own action, which may change it. See also
     /// [`checkable`](Self::checkable). A submenu and a separator have no mark.
+    #[inline(never)]
     pub fn checked(mut self, checked: impl Bind<bool>) -> Self {
         if let Self::Action { checked: c, .. } = &mut self {
             *c = Some(checked.bind());
@@ -291,6 +292,7 @@ impl MenuItem {
         self
     }
 
+    #[inline(never)]
     pub fn shortcut(mut self, shortcut: impl IntoTextSource) -> Self {
         if let Self::Action { shortcut: s, .. } = &mut self {
             *s = Some(shortcut.into_text_source());
@@ -299,6 +301,7 @@ impl MenuItem {
     }
 
     /// The icon column appears only when some item of the menu has one.
+    #[inline(never)]
     pub fn icon(mut self, icon: impl IntoItemIcon) -> Self {
         if let Self::Action { icon: i, .. } | Self::Submenu { icon: i, .. } = &mut self {
             *i = Some(icon.into_item_icon());
@@ -307,6 +310,7 @@ impl MenuItem {
     }
 
     /// Marks an item that destroys something, such as "Delete".
+    #[inline(never)]
     pub fn danger(mut self) -> Self {
         if let Self::Action { danger, .. } = &mut self {
             *danger = true;
@@ -314,6 +318,7 @@ impl MenuItem {
         self
     }
 
+    #[inline(never)]
     pub fn enabled(mut self, enabled: impl IntoBoolSource) -> Self {
         match &mut self {
             Self::Action { enabled: e, .. } | Self::Submenu { enabled: e, .. } => {
@@ -474,6 +479,7 @@ impl PopupMenu {
     }
 
     /// The narrowest the menu gets. Default: five control heights.
+    #[inline(never)]
     pub fn min_width(mut self, w: f64) -> Self {
         self.min_width = Some(w);
         self
@@ -481,6 +487,7 @@ impl PopupMenu {
 
     /// Sets the overlay stack depth (`0` when hosted as the root of its own popup window,
     /// `1` when hosted as the first overlay inside a main window).
+    #[inline(never)]
     pub fn overlay_depth(mut self, depth: usize) -> Self {
         self.depth = depth;
         self

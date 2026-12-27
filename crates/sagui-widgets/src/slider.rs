@@ -384,6 +384,7 @@ impl Slider {
     /// returns the style to paint. The thumbs are painted with the style of the
     /// hovered and of the resting state, blended while the pointer comes over.
     /// A disabled slider keeps the disabled colours.
+    #[inline(never)]
     pub fn style(
         mut self,
         f: impl Fn(SliderStyle, &Theme, NodeFlags) -> SliderStyle + 'static,
@@ -392,31 +393,37 @@ impl Slider {
         self
     }
 
+    #[inline(never)]
     pub fn step(mut self, step: impl IntoReactive<f64>) -> Self {
         self.step = step.into_reactive().map(|step| step.max(0.0));
         self
     }
 
     /// Length of the track, not counting the value text.
+    #[inline(never)]
     pub fn width(mut self, width: impl IntoReactive<f64>) -> Self {
         self.width = width.into_reactive().map(|width| width.max(0.0));
         self.hug_width()
     }
 
+    #[inline(never)]
     pub fn vertical(self) -> Self {
         self.vertical_when(true)
     }
 
+    #[inline(never)]
     pub fn vertical_when(mut self, vertical: impl IntoReactive<bool>) -> Self {
         self.vertical = vertical.into_reactive();
         self
     }
 
+    #[inline(never)]
     pub fn tick_frequency(mut self, frequency: impl IntoReactive<f64>) -> Self {
         self.tick_frequency = frequency.into_reactive().map(|f| (f > 0.0).then_some(f));
         self
     }
 
+    #[inline(never)]
     pub fn snap_to_ticks(mut self, snap: impl IntoReactive<bool>) -> Self {
         self.snap_to_ticks = snap.into_reactive();
         self
@@ -425,6 +432,7 @@ impl Slider {
     /// Shows the value as text, at the end of a horizontal slider and under a
     /// vertical one, where it neither covers the track nor moves with the
     /// pointer. Assistive technology reads the same text.
+    #[inline(never)]
     pub fn show_value(mut self, text: impl Fn(f64) -> String + 'static) -> Self {
         self.value_text = Some(Rc::new(text));
         self
@@ -783,6 +791,7 @@ impl RangeSlider {
     /// returns the style to paint. The thumbs are painted with the style of the
     /// hovered and of the resting state, blended while the pointer comes over.
     /// A disabled slider keeps the disabled colours.
+    #[inline(never)]
     pub fn style(
         mut self,
         f: impl Fn(SliderStyle, &Theme, NodeFlags) -> SliderStyle + 'static,
@@ -791,12 +800,14 @@ impl RangeSlider {
         self
     }
 
+    #[inline(never)]
     pub fn step(mut self, step: impl IntoReactive<f64>) -> Self {
         self.step = step.into_reactive().map(|step| step.max(0.0));
         self
     }
 
     /// Length of the track, not counting the value text.
+    #[inline(never)]
     pub fn width(mut self, width: impl IntoReactive<f64>) -> Self {
         self.width = width.into_reactive().map(|width| width.max(0.0));
         self.hug_width()
@@ -804,6 +815,7 @@ impl RangeSlider {
 
     /// Shows both values as text at the end of the slider, and gives each handle
     /// that text to assistive technology.
+    #[inline(never)]
     pub fn show_value(mut self, text: impl Fn(f64) -> String + 'static) -> Self {
         self.value_text = Some(Rc::new(text));
         self

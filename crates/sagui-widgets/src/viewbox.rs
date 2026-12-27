@@ -56,11 +56,13 @@ pub fn viewbox<C: View>(child: C) -> Viewbox {
 }
 
 impl Viewbox {
+    #[inline(never)]
     pub fn stretch(mut self, stretch: impl IntoReactive<Stretch>) -> Self {
         self.stretch = stretch.into_reactive();
         self
     }
 
+    #[inline(never)]
     pub fn direction(mut self, direction: impl IntoReactive<StretchDirection>) -> Self {
         self.direction = direction.into_reactive();
         self

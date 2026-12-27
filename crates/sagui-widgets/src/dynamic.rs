@@ -372,6 +372,7 @@ pub fn transition_content<K: PartialEq + 'static, V: View + 'static>(
 }
 
 impl<K, V> TransitionContent<K, V> {
+    #[inline(never)]
     pub fn duration(mut self, duration: Duration) -> Self {
         self.duration = duration;
         self
@@ -664,11 +665,13 @@ pub fn items_control<T: Clone + 'static, V: View + 'static>(
 }
 
 impl<T, V> ItemsControl<T, V> {
+    #[inline(never)]
     pub fn presenter(mut self, presenter: impl IntoReactive<ItemsPresenterMode>) -> Self {
         self.presenter = presenter.into_reactive();
         self
     }
 
+    #[inline(never)]
     pub fn horizontal(self, spacing: impl IntoReactive<f64>) -> Self {
         self.presenter(
             spacing
@@ -680,6 +683,7 @@ impl<T, V> ItemsControl<T, V> {
         )
     }
 
+    #[inline(never)]
     pub fn spacing(self, spacing: impl IntoReactive<f64>) -> Self {
         self.presenter(
             spacing
@@ -693,6 +697,7 @@ impl<T, V> ItemsControl<T, V> {
 
     /// The space between items, keeping the way they are laid out (a column by
     /// default, 6 apart).
+    #[inline(never)]
     pub fn gap(self, gap: impl IntoReactive<f64>) -> Self {
         let gap = gap.into_reactive();
         let presenter = self.presenter.clone();
@@ -711,6 +716,7 @@ impl<T, V> ItemsControl<T, V> {
         })
     }
 
+    #[inline(never)]
     pub fn wrap(
         self,
         h_spacing: impl IntoReactive<f64>,
@@ -1066,6 +1072,7 @@ impl BusyIndicator {
     /// let saving = signal("Saving".to_owned());
     /// let view = busy_indicator(busy, label("Form")).message(saving);
     /// ```
+    #[inline(never)]
     pub fn message(mut self, msg: impl IntoTextSource) -> Self {
         self.message = Some(msg.into_text_source());
         self

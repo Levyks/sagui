@@ -31,6 +31,7 @@ pub fn group_box<V: View>(title: impl IntoTextSource, child: V) -> GroupBox {
 }
 
 impl GroupBox {
+    #[inline(never)]
     pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
         self.padding = Some(padding.into_reactive());
         self

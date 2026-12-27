@@ -60,12 +60,14 @@ pub fn metric_card(name: impl IntoTextSource, value: impl IntoTextSource) -> Met
 
 impl MetricCard {
     /// A picture before the name. It says nothing to assistive technology.
+    #[inline(never)]
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
         self
     }
 
     /// A muted line under the value. Call it once for each.
+    #[inline(never)]
     pub fn line(mut self, text: impl IntoTextSource) -> Self {
         self.lines.push(text.into_text_source());
         self.tones.push(None);
@@ -82,6 +84,7 @@ impl MetricCard {
     ///     .line("1 at its limit")
     ///     .line_tone(BadgeTone::Warning);
     /// ```
+    #[inline(never)]
     pub fn line_tone(mut self, tone: BadgeTone) -> Self {
         if let Some(last) = self.tones.last_mut() {
             *last = Some(tone);
@@ -91,6 +94,7 @@ impl MetricCard {
 
     /// A small chart at the foot of the card, as wide as the card's content.
     /// Give it a height.
+    #[inline(never)]
     pub fn chart(mut self, view: impl View + 'static) -> Self {
         self.chart = Some(Box::new(move |tree| view.build(tree)));
         self.beside = false;
@@ -105,6 +109,7 @@ impl MetricCard {
     ///
     /// metric_card("Disk", "71%").chart_beside(progress_bar(0.71).height(8.0));
     /// ```
+    #[inline(never)]
     pub fn chart_beside(mut self, view: impl View + 'static) -> Self {
         self = self.chart(view);
         self.beside = true;
@@ -112,11 +117,13 @@ impl MetricCard {
     }
 
     /// Makes the card a button, for the pointer, the keyboard and screen readers.
+    #[inline(never)]
     pub fn on_click(self, mut on_click: impl FnMut() + 'static) -> Self {
         self.on_click_with(move |_| on_click())
     }
 
     /// Like [`on_click`](Self::on_click), with the event context.
+    #[inline(never)]
     pub fn on_click_with(mut self, on_click: impl FnMut(&mut Cx<'_>) + 'static) -> Self {
         self.click = Some(Box::new(on_click));
         self

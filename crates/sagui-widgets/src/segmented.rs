@@ -46,6 +46,7 @@ impl<T: Clone + PartialEq + 'static> Segmented<T> {
     choice_methods!();
 
     /// An icon before the text of each segment.
+    #[inline(never)]
     pub fn icon(mut self, f: impl Fn(&T) -> Option<Icon> + 'static) -> Self {
         self.choices.icon = Some(Box::new(f));
         self

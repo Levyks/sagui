@@ -85,6 +85,7 @@ impl DetailView {
     /// ```ignore
     /// detail_view("State", badge("Online")).copy_text("Online")
     /// ```
+    #[inline(never)]
     pub fn copy_text(self, text: impl IntoTextSource) -> Self {
         Self(self.0.copy_text(text))
     }
@@ -98,6 +99,7 @@ impl From<DetailView> for Detail {
 
 impl Detail {
     /// Puts a text value in the fixed-width font.
+    #[inline(never)]
     pub fn monospace(mut self) -> Self {
         self.mono = true;
         self
@@ -111,6 +113,7 @@ impl Detail {
     /// ```ignore
     /// detail("Key", key).monospace().trimming(TextTrimming::MiddleEllipsis)
     /// ```
+    #[inline(never)]
     pub fn trimming(mut self, trimming: TextTrimming) -> Self {
         self.cut = (trimming != TextTrimming::None).then_some((trimming, mount_cut as MountCut));
         self
@@ -118,6 +121,7 @@ impl Detail {
 
     /// Adds a button that copies the text of the value. It shows while the
     /// pointer is over the row and is always a Tab stop.
+    #[inline(never)]
     pub fn copyable(mut self) -> Self {
         let text = self.copy.take().and_then(|(text, _)| text);
         self.copy = Some((text, mount_copy));
@@ -126,6 +130,7 @@ impl Detail {
 
     /// Like [`copyable`](Self::copyable), copying `text` instead of what is
     /// shown, such as the whole number behind a rounded one.
+    #[inline(never)]
     pub fn copy_text(mut self, text: impl IntoTextSource) -> Self {
         self.copy = Some((Some(text.into_text_source()), mount_copy));
         self
@@ -222,12 +227,14 @@ pub fn details() -> Details {
 
 impl Details {
     /// Adds a row.
+    #[inline(never)]
     pub fn item(mut self, item: impl Into<Detail>) -> Self {
         self.entries.push(Entry::Row(Box::new(item.into())));
         self
     }
 
     /// Adds many rows.
+    #[inline(never)]
     pub fn items(mut self, items: impl IntoIterator<Item = impl Into<Detail>>) -> Self {
         for item in items {
             self = self.item(item);
@@ -236,12 +243,14 @@ impl Details {
     }
 
     /// A title over the rows that follow.
+    #[inline(never)]
     pub fn section(mut self, title: impl IntoTextSource) -> Self {
         self.entries.push(Entry::Section(title.into_text_source()));
         self
     }
 
     /// The widest the column of names may be, in DIPs. A longer name wraps.
+    #[inline(never)]
     pub fn name_width(mut self, max: f64) -> Self {
         self.name_width = Some(max.max(0.0));
         self
@@ -249,12 +258,14 @@ impl Details {
 
     /// Below this width, in DIPs, names go over their values. 0 keeps them
     /// beside.
+    #[inline(never)]
     pub fn stack_below(mut self, width: f64) -> Self {
         self.stack_below = Some(width.max(0.0));
         self
     }
 
     /// Draws a line between rows.
+    #[inline(never)]
     pub fn lines(mut self) -> Self {
         self.lines = true;
         self

@@ -32,11 +32,13 @@ impl MultiLineTextBox {
 
     /// Called for user edits, including accessibility writes. Application writes
     /// and transient input method composition are excluded.
+    #[inline(never)]
     pub fn on_change(self, mut handler: impl FnMut(String) + 'static) -> Self {
         self.on_change_with(move |value, _| handler(value))
     }
 
     /// Like [`on_change`](Self::on_change), with the context.
+    #[inline(never)]
     pub fn on_change_with(
         mut self,
         handler: impl FnMut(String, &mut sagui_core::tree::Cx<'_>) + 'static,

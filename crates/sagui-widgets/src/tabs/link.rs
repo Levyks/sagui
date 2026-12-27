@@ -184,6 +184,7 @@ impl<K: Clone + 'static> TabControl<K> {
     /// come from [`keyed_tabs`](super::keyed_tabs) or
     /// [`tab_factory_item`](super::tab_factory_item). Signals of your own are kept;
     /// what lives in the page's widgets, such as a scroll position, starts over.
+    #[inline(never)]
     pub fn linked<S: Clone + PartialEq + 'static>(
         mut self,
         link: &TabLink<K, S>,

@@ -11,6 +11,7 @@ mod text_tools;
 // at build time preserves their inherent methods regardless of modifier order.
 macro_rules! common_size {
     () => {
+        #[inline(never)]
         pub fn size(
             self,
             w: impl sagui_core::reactive::IntoReactive<f64>,
@@ -22,6 +23,7 @@ macro_rules! common_size {
 }
 macro_rules! common_width {
     () => {
+        #[inline(never)]
         pub fn width(self, w: impl sagui_core::reactive::IntoReactive<f64>) -> Self {
             self.frame_width(w)
         }
@@ -29,6 +31,7 @@ macro_rules! common_width {
 }
 macro_rules! common_height {
     () => {
+        #[inline(never)]
         pub fn height(self, h: impl sagui_core::reactive::IntoReactive<f64>) -> Self {
             self.frame_height(h)
         }
@@ -44,6 +47,26 @@ macro_rules! common_limit {
             self
         }
     )*};
+}
+/// Makes `$name` hold its fields, `$parts`, in one box. A chain of modifiers then moves
+/// a pointer, and what a panic in the middle of it has to clean up is one call: with the
+/// fields by value both are repeated in the application for each builder it writes.
+///
+/// For the same reason modifiers are not inlined: an application calls them everywhere.
+macro_rules! boxed_builder {
+    ($name:ident, $parts:ident) => {
+        impl std::ops::Deref for $name {
+            type Target = $parts;
+            fn deref(&self) -> &$parts {
+                &self.0
+            }
+        }
+        impl std::ops::DerefMut for $name {
+            fn deref_mut(&mut self) -> &mut $parts {
+                &mut self.0
+            }
+        }
+    };
 }
 macro_rules! common_modifiers {
     () => {
@@ -61,11 +84,13 @@ macro_rules! common_modifiers {
     };
     (without min_width max_height) => {
         common_limit!(max_width min_height);
+        #[inline(never)]
         pub fn visible(mut self, value: impl sagui_core::reactive::IntoReactive<bool>) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::visible((), value));
             self
         }
+        #[inline(never)]
         pub fn clip_to_bounds(
             mut self,
             value: impl sagui_core::reactive::IntoReactive<bool>,
@@ -74,14 +99,17 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::clip_to_bounds((), value));
             self
         }
+        #[inline(never)]
         pub fn enabled(mut self, value: impl sagui_core::reactive::IntoReactive<bool>) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::enabled((), value));
             self
         }
+        #[inline(never)]
         pub fn disabled(self, value: impl sagui_core::reactive::IntoReactive<bool>) -> Self {
             self.disabled_when(value)
         }
+        #[inline(never)]
         pub fn disabled_when(
             mut self,
             value: impl sagui_core::reactive::IntoReactive<bool>,
@@ -90,6 +118,7 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::disabled_when((), value));
             self
         }
+        #[inline(never)]
         pub fn margin(
             mut self,
             value: impl sagui_core::reactive::IntoReactive<sagui_core::geometry::Insets>,
@@ -98,6 +127,7 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::margin((), value));
             self
         }
+        #[inline(never)]
         pub fn align_self(
             mut self,
             first: impl sagui_core::reactive::IntoReactive<sagui_core::style::Alignment>,
@@ -107,6 +137,7 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::align_self((), first, second));
             self
         }
+        #[inline(never)]
         pub fn h_align(
             mut self,
             value: impl sagui_core::reactive::IntoReactive<sagui_core::style::Alignment>,
@@ -115,6 +146,7 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::h_align((), value));
             self
         }
+        #[inline(never)]
         pub fn v_align(
             mut self,
             value: impl sagui_core::reactive::IntoReactive<sagui_core::style::Alignment>,
@@ -123,16 +155,19 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::v_align((), value));
             self
         }
+        #[inline(never)]
         pub fn frame_width(mut self, value: impl sagui_core::reactive::IntoReactive<f64>) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::frame_width((), value));
             self
         }
+        #[inline(never)]
         pub fn frame_height(mut self, value: impl sagui_core::reactive::IntoReactive<f64>) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::frame_height((), value));
             self
         }
+        #[inline(never)]
         pub fn frame_width_auto(
             mut self,
             value: impl sagui_core::reactive::IntoReactive<Option<f64>>,
@@ -141,6 +176,7 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::frame_width_auto((), value));
             self
         }
+        #[inline(never)]
         pub fn frame_height_auto(
             mut self,
             value: impl sagui_core::reactive::IntoReactive<Option<f64>>,
@@ -149,6 +185,7 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::frame_height_auto((), value));
             self
         }
+        #[inline(never)]
         pub fn frame_size(
             mut self,
             first: impl sagui_core::reactive::IntoReactive<f64>,
@@ -158,6 +195,7 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::frame_size((), first, second));
             self
         }
+        #[inline(never)]
         pub fn min_size(
             mut self,
             first: impl sagui_core::reactive::IntoReactive<f64>,
@@ -167,6 +205,7 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::min_size((), first, second));
             self
         }
+        #[inline(never)]
         pub fn max_size(
             mut self,
             first: impl sagui_core::reactive::IntoReactive<f64>,
@@ -176,6 +215,7 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::max_size((), first, second));
             self
         }
+        #[inline(never)]
         pub fn cursor(
             mut self,
             value: impl sagui_core::reactive::IntoReactive<sagui_core::tree::CursorType>,
@@ -184,9 +224,11 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::cursor((), value));
             self
         }
+        #[inline(never)]
         pub fn tooltip(self, text: impl sagui_core::reactive::IntoReactive<String>) -> Self {
             self.with_tooltip(text)
         }
+        #[inline(never)]
         pub fn with_tooltip(
             mut self,
             value: impl sagui_core::reactive::IntoReactive<String>,
@@ -195,32 +237,38 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::with_tooltip((), value));
             self
         }
+        #[inline(never)]
         pub fn accessible_label(mut self, label: impl crate::label::IntoTextSource) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::accessible_label((), label.into_text_source()));
             self
         }
+        #[inline(never)]
         pub fn test_id(mut self, id: impl Into<String>) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::test_id((), id));
             self
         }
+        #[inline(never)]
         pub fn flex(mut self, weight: impl sagui_core::reactive::IntoReactive<f64>) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::flex((), weight));
             self
         }
+        #[inline(never)]
         pub fn bind_ref(mut self, node_ref: sagui_core::tree::NodeRef) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::bind_ref((), node_ref));
             self
         }
+        #[inline(never)]
         pub fn fill_width(mut self) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::fill_width(()));
             self
         }
         /// The width of the parent up to `max_width`, in the middle of it.
+        #[inline(never)]
         pub fn centered(
             mut self,
             max_width: impl sagui_core::reactive::IntoReactive<f64>,
@@ -229,12 +277,14 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::centered((), max_width));
             self
         }
+        #[inline(never)]
         pub fn hug_width(mut self) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::hug_width(()));
             self
         }
         /// Lets the view be dragged, carrying what `payload` returns when the drag starts.
+        #[inline(never)]
         pub fn draggable<Payload: 'static>(
             mut self,
             payload: impl Fn() -> Payload + 'static,
@@ -244,12 +294,14 @@ macro_rules! common_modifiers {
             self
         }
         /// Which effects, such as copying or moving, a drag of this view offers.
+        #[inline(never)]
         pub fn drag_effects(mut self, effects: sagui_core::event::DragDropEffects) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::drag_effects((), effects));
             self
         }
         /// What follows the pointer while this view is dragged.
+        #[inline(never)]
         pub fn drag_preview<Preview: sagui_core::tree::View + 'static>(
             mut self,
             view: impl Fn() -> Preview + 'static,
@@ -259,6 +311,7 @@ macro_rules! common_modifiers {
             self
         }
         /// Called when a drag of this view ends, with what the target did or `None`.
+        #[inline(never)]
         pub fn on_drag_end(
             mut self,
             f: impl FnMut(Option<sagui_core::event::DragDropEffects>) + 'static,
@@ -268,6 +321,7 @@ macro_rules! common_modifiers {
             self
         }
         /// Takes values of type `Payload` dropped on this view.
+        #[inline(never)]
         pub fn on_drop<Payload: 'static>(
             mut self,
             f: impl FnMut(Payload, sagui_core::event::DropInfo) + 'static,
@@ -277,6 +331,7 @@ macro_rules! common_modifiers {
             self
         }
         /// Refuses the dropped values for which `f` says `false`.
+        #[inline(never)]
         pub fn accept_drop<Payload: 'static>(
             mut self,
             f: impl Fn(&Payload) -> bool + 'static,
@@ -286,18 +341,21 @@ macro_rules! common_modifiers {
             self
         }
         /// Which effects a drop on this view may have.
+        #[inline(never)]
         pub fn drop_effects(mut self, effects: sagui_core::event::DragDropEffects) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::drop_effects((), effects));
             self
         }
         /// Called with `true` when a drag this view would take is over it, and `false` when not.
+        #[inline(never)]
         pub fn on_drag_over(mut self, f: impl FnMut(bool) + 'static) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::on_drag_over((), f));
             self
         }
         /// Whether the view is outlined while a drag it would take is over it.
+        #[inline(never)]
         pub fn drop_highlight(mut self, highlight: bool) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::drop_highlight((), highlight));

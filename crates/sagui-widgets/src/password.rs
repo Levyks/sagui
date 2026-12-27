@@ -32,6 +32,7 @@ impl PasswordBox {
     crate::textbox::input_style_method!(field.style);
 
     /// The character shown for every character of the password.
+    #[inline(never)]
     pub fn mask_char(mut self, ch: char) -> Self {
         self.mask_char = ch;
         self

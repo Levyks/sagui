@@ -40,18 +40,21 @@ pub fn empty_state(title: impl IntoTextSource) -> EmptyState {
 
 impl EmptyState {
     /// A large muted picture above the title. It says nothing to assistive technology.
+    #[inline(never)]
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
         self
     }
 
     /// A sentence or two under the title.
+    #[inline(never)]
     pub fn description(mut self, text: impl IntoTextSource) -> Self {
         self.description = Some(text.into_text_source());
         self
     }
 
     /// Usually a button.
+    #[inline(never)]
     pub fn action(mut self, view: impl View + 'static) -> Self {
         self.action = Some(Box::new(move |tree| view.build(tree)));
         self

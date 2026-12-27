@@ -22,7 +22,11 @@ impl IntoReactive<Orientation> for Orientation {
     }
 }
 
-pub struct StackPanel {
+pub struct StackPanel(Box<StackPanelParts>);
+boxed_builder!(StackPanel, StackPanelParts);
+
+#[doc(hidden)]
+pub struct StackPanelParts {
     modifiers: sagui_core::tree::Modifiers,
     orientation: ReactiveProp<Orientation>,
     spacing: ReactiveProp<f64>,
@@ -40,26 +44,22 @@ pub struct StackPanel {
 /// Creates a vertical `StackPanel` from a tuple or `Vec` of child views.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn vstack<C: ViewTuple>(children: C) -> StackPanel {
-    StackPanel {
-        modifiers: Default::default(),
-        orientation: ReactiveProp::Static(Orientation::Vertical),
-        spacing: ReactiveProp::Static(0.0),
-        padding: ReactiveProp::Static(Insets::ZERO),
-        explicit_alignment: false,
-        align: ReactiveProp::Static(Alignment::Start),
-        line_up: None,
-        control_child: None,
-        background: ReactiveProp::Static(None),
-        children: children.into_children(),
-    }
+    panel(Orientation::Vertical, children.into_children())
 }
 
 /// Creates a horizontal `StackPanel` from a tuple or `Vec` of child views.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn hstack<C: ViewTuple>(children: C) -> StackPanel {
-    StackPanel {
+    panel(Orientation::Horizontal, children.into_children())
+}
+
+/// Once, and not for each kind of children.
+#[inline(never)]
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
+fn panel(orientation: Orientation, children: Vec<sagui_core::tree::AnyView>) -> StackPanel {
+    StackPanel(Box::new(StackPanelParts {
         modifiers: Default::default(),
-        orientation: ReactiveProp::Static(Orientation::Horizontal),
+        orientation: ReactiveProp::Static(orientation),
         spacing: ReactiveProp::Static(0.0),
         padding: ReactiveProp::Static(Insets::ZERO),
         explicit_alignment: false,
@@ -67,39 +67,46 @@ pub fn hstack<C: ViewTuple>(children: C) -> StackPanel {
         line_up: None,
         control_child: None,
         background: ReactiveProp::Static(None),
-        children: children.into_children(),
-    }
+        children,
+    }))
 }
 
 impl StackPanel {
+    #[inline(never)]
     pub fn orientation(mut self, orientation: impl IntoReactive<Orientation>) -> Self {
         self.orientation = orientation.into_reactive();
         self
     }
 
+    #[inline(never)]
     pub fn gap(self, gap: impl IntoReactive<f64>) -> Self {
         self.spacing(gap)
     }
+    #[inline(never)]
     pub fn stretch(self) -> Self {
         self.align(Alignment::Stretch)
     }
+    #[inline(never)]
     pub fn spacing(mut self, spacing: impl IntoReactive<f64>) -> Self {
         self.spacing = spacing.into_reactive();
         self
     }
 
+    #[inline(never)]
     pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
         self.padding = padding.into_reactive();
         self
     }
 
     /// Sets cross-axis alignment (`Start`, `Center`, `End`, or `Stretch`).
+    #[inline(never)]
     pub fn align(mut self, align: impl IntoReactive<Alignment>) -> Self {
         self.explicit_alignment = true;
         self.align = align.into_reactive();
         self
     }
 
+    #[inline(never)]
     pub fn background(mut self, color: impl IntoReactive<Color>) -> Self {
         self.background = color.into_reactive().map(Some);
         self
@@ -112,6 +119,7 @@ impl StackPanel {
     /// it. A view without a control of its own counts as a whole. Takes the place
     /// of [`align`](Self::align); a view with its own `v_align` is placed by that
     /// instead. A column is not affected.
+    #[inline(never)]
     pub fn align_controls(mut self) -> Self {
         self.line_up = Some(LineUp {
             measure: StackPanelWidget::measure_controls,
@@ -198,23 +206,24 @@ impl StackPanel {
 }
 impl View for StackPanel {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        let child_ids = sagui_core::tree::build_children(self.children, tree);
+        let parts = *self.0;
+        let child_ids = sagui_core::tree::build_children(parts.children, tree);
         let id = tree.insert_widget(
             StackPanelWidget {
-                source_orientation: self.orientation,
-                source_spacing: self.spacing,
-                source_padding: self.padding,
-                source_align: self.align,
-                source_background: self.background,
+                source_orientation: parts.orientation,
+                source_spacing: parts.spacing,
+                source_padding: parts.padding,
+                source_align: parts.align,
+                source_background: parts.background,
                 orientation: Orientation::Vertical,
                 spacing: 0.0,
                 padding: Insets::ZERO,
-                explicit_alignment: self.explicit_alignment,
+                explicit_alignment: parts.explicit_alignment,
                 align: Alignment::Start,
                 background: None,
                 child_sizes: Vec::new(),
-                line_up: self.line_up,
-                control_child: self.control_child,
+                line_up: parts.line_up,
+                control_child: parts.control_child,
                 controls: Vec::new(),
                 line: ControlLine::default(),
                 middle: 0.0,
@@ -222,7 +231,7 @@ impl View for StackPanel {
             },
             child_ids,
         );
-        self.modifiers.apply(tree, id)
+        parts.modifiers.apply(tree, id)
     }
 }
 

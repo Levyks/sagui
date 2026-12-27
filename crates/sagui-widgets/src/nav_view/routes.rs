@@ -61,6 +61,7 @@ impl NavItem {
     /// # Panics
     ///
     /// On an item that `nav_route` did not make.
+    #[inline(never)]
     pub fn covers<R: 'static>(mut self, covers: impl Fn(&R) -> bool + 'static) -> Self {
         let target = self
             .route

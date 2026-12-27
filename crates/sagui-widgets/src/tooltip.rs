@@ -43,12 +43,14 @@ pub fn tooltip_view<C: View, V: View + 'static>(
 }
 
 impl ToolTip {
+    #[inline(never)]
     pub fn placement(mut self, placement: ToolTipPlacement) -> Self {
         self.tooltip = self.tooltip.placement(placement);
         self
     }
 
     /// How long the pointer rests before the card appears. Default 500 ms.
+    #[inline(never)]
     pub fn delay(mut self, delay: Duration) -> Self {
         self.tooltip = self.tooltip.delay(delay);
         self

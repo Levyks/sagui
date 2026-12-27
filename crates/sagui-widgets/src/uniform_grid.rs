@@ -38,11 +38,13 @@ pub fn uniform_grid<C: ViewTuple>(children: C) -> UniformGrid {
 }
 
 impl UniformGrid {
+    #[inline(never)]
     pub fn rows(mut self, rows: impl IntoReactive<usize>) -> Self {
         self.rows = rows.into_reactive();
         self
     }
 
+    #[inline(never)]
     pub fn columns(mut self, columns: impl IntoReactive<usize>) -> Self {
         self.columns = columns.into_reactive();
         self
@@ -64,6 +66,7 @@ impl UniformGrid {
     ///     .min_column_width(280.0)
     ///     .gap(16.0);
     /// ```
+    #[inline(never)]
     pub fn min_column_width(mut self, width: impl IntoReactive<f64>) -> Self {
         self.fit = Some(Box::new(Fit {
             source: width.into_reactive().map(|v| v.max(0.0)),
@@ -74,9 +77,11 @@ impl UniformGrid {
         self
     }
 
+    #[inline(never)]
     pub fn gap(self, gap: impl IntoReactive<f64> + Clone) -> Self {
         self.spacing(gap)
     }
+    #[inline(never)]
     pub fn spacing(mut self, spacing: impl IntoReactive<f64>) -> Self {
         self.spacing = spacing.into_reactive().map(|v| v.max(0.0));
         self

@@ -217,6 +217,7 @@ pub fn breakpoints<V: View + 'static>(base: impl Fn() -> V + 'static) -> Breakpo
 impl Breakpoints {
     /// Shows `view` when the offered width is `min_width` or more, up to the next
     /// breakpoint. The order of the calls does not matter.
+    #[inline(never)]
     pub fn at<V: View + 'static>(mut self, min_width: f64, view: impl Fn() -> V + 'static) -> Self {
         let index = self.bands.partition_point(|band| band.0 <= min_width);
         self.bands

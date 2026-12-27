@@ -75,18 +75,21 @@ impl CodeMark {
     }
 
     /// What the mark says.
+    #[inline(never)]
     pub fn tooltip(mut self, text: impl Into<String>) -> Self {
         self.tooltip = Some(text.into());
         self
     }
 
     /// Draws a background behind the text.
+    #[inline(never)]
     pub fn background(mut self) -> Self {
         self.background = true;
         self
     }
 
     /// Draws a line under the text.
+    #[inline(never)]
     pub fn underline(mut self) -> Self {
         self.background = false;
         self

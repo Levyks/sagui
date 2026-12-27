@@ -32,6 +32,7 @@ impl Counts {
             CheckState::Mixed
         }
     }
+    #[inline(never)]
     pub fn uniform(self, on: bool) -> Self {
         let total = self.on + self.off;
         if on {

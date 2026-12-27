@@ -24,14 +24,17 @@ pub fn tool_bar<T: ViewTuple>(children: T) -> ToolBar {
 }
 
 impl ToolBar {
+    #[inline(never)]
     pub fn gap(self, gap: impl Into<f64>) -> Self {
         self.spacing(gap)
     }
+    #[inline(never)]
     pub fn spacing(mut self, spacing: impl Into<f64>) -> Self {
         self.spacing = Some(spacing.into());
         self
     }
 
+    #[inline(never)]
     pub fn padding(mut self, padding: Insets) -> Self {
         self.padding = Some(padding);
         self

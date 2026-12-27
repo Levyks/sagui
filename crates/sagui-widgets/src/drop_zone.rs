@@ -57,6 +57,7 @@ impl DropZone {
     /// Runs once for each drop, with all the files that were accepted. Read one with
     /// [`PickedFile::read`]; on a desktop it also has a [`path`](PickedFile::path). A
     /// browser gives no path, and reads the files into memory before this runs.
+    #[inline(never)]
     pub fn on_files(mut self, f: impl FnMut(Vec<PickedFile>, DropInfo) + 'static) -> Self {
         self.on_files = Some(Box::new(f));
         self
@@ -65,6 +66,7 @@ impl DropZone {
     /// Takes only files whose names end in one of these, ignoring case: `"png"`,
     /// `".tar.gz"`. Other files of a mixed drop are left out, and a drop with none
     /// that fits passes through to whatever is behind.
+    #[inline(never)]
     pub fn accept_extensions<S: AsRef<str>>(
         mut self,
         extensions: impl IntoIterator<Item = S>,

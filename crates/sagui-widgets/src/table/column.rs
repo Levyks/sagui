@@ -320,6 +320,7 @@ impl<T: 'static> Column<T> {
     ///
     /// let code: Column<u32> = Column::computed("Code", |n| format!("#{n}")).tabular_digits();
     /// ```
+    #[inline(never)]
     pub fn tabular_digits(mut self) -> Self {
         self.spec.font.tabular = true;
         self
@@ -333,6 +334,7 @@ impl<T: 'static> Column<T> {
     ///
     /// let code: Column<String> = Column::text("Code", |code: &String| code).letter_spacing(40);
     /// ```
+    #[inline(never)]
     pub fn letter_spacing(mut self, spacing: i16) -> Self {
         self.spec.font.spacing = spacing;
         self
@@ -340,6 +342,7 @@ impl<T: 'static> Column<T> {
 
     /// How a [`date`](Self::date) column writes its dates. Other columns ignore
     /// it.
+    #[inline(never)]
     pub fn format_date(mut self, format: impl Fn(SimpleDate) -> String + 'static) -> Self {
         if let Value::Date(date, text) = &mut self.data.value {
             let date = date.clone();
@@ -392,12 +395,14 @@ impl<T: 'static> Column<T> {
 
     /// Names the column in saved state and in remote sort requests. Defaults to
     /// the title.
+    #[inline(never)]
     pub fn id(mut self, id: impl Into<String>) -> Self {
         self.spec.id = Some(id.into());
         self
     }
 
     /// A fixed width. The user can still resize the column.
+    #[inline(never)]
     pub fn width(mut self, width: impl Into<f64>) -> Self {
         self.spec.width = Width::Fixed(width.into().max(0.));
         self
@@ -405,6 +410,7 @@ impl<T: 'static> Column<T> {
 
     /// The share of the free space this column takes, relative to the other
     /// flexible columns. Default 1.
+    #[inline(never)]
     pub fn flex(mut self, weight: impl Into<f64>) -> Self {
         self.spec.width = Width::Flex(weight.into().max(0.));
         self
@@ -412,18 +418,21 @@ impl<T: 'static> Column<T> {
 
     /// As wide as its header and the rows shown first need. A double click on
     /// the divider measures again, for any column.
+    #[inline(never)]
     pub fn auto_width(mut self) -> Self {
         self.spec.width = Width::Auto;
         self
     }
 
     /// The narrowest the column gets, also while resizing.
+    #[inline(never)]
     pub fn min_width(mut self, width: impl Into<f64>) -> Self {
         self.spec.min = Some(width.into().max(0.));
         self
     }
 
     /// The widest the column gets, also while resizing.
+    #[inline(never)]
     pub fn max_width(mut self, width: impl Into<f64>) -> Self {
         self.spec.max = Some(width.into().max(0.));
         self
@@ -433,6 +442,7 @@ impl<T: 'static> Column<T> {
     /// boxes to `Center`, the rest to `Start`. With `Start`, `Center` and `End` a
     /// view in a cell is as wide as its content, except one that fills the width
     /// by nature, such as a text field. `Stretch` gives any view the whole cell.
+    #[inline(never)]
     pub fn align(mut self, align: Alignment) -> Self {
         self.spec.align = align;
         self
@@ -448,6 +458,7 @@ impl<T: 'static> Column<T> {
     ///
     /// let size: Column<u64> = Column::number("Size", |n| *n as f64).hide_below(520);
     /// ```
+    #[inline(never)]
     pub fn hide_below(mut self, width: impl Into<f64>) -> Self {
         self.spec.hide_below = Some(width.into());
         self.hiding = Some(super::narrow::plugin);
@@ -457,6 +468,7 @@ impl<T: 'static> Column<T> {
     /// Keeps the column at the left or right edge while the others scroll.
     /// `Side::Top` and `Side::Bottom` do nothing. Pins are ignored while the
     /// pinned columns would leave no room for the others.
+    #[inline(never)]
     pub fn pin(mut self, side: Side) -> Self {
         self.spec.pin = matches!(side, Side::Left | Side::Right).then_some(side);
         self
@@ -464,12 +476,14 @@ impl<T: 'static> Column<T> {
 
     /// Hidden until shown from the column menu or through
     /// [`TableState`](crate::TableState).
+    #[inline(never)]
     pub fn hidden(mut self) -> Self {
         self.spec.hidden = true;
         self
     }
 
     /// Text that does not fit goes to more lines, and the row grows with it.
+    #[inline(never)]
     pub fn wrap(mut self) -> Self {
         self.spec.wrap = true;
         self
@@ -484,6 +498,7 @@ impl<T: 'static> Column<T> {
     /// let topic = Column::text("Topic", |topic: &String| topic)
     ///     .trimming(TextTrimming::MiddleEllipsis);
     /// ```
+    #[inline(never)]
     pub fn trimming(mut self, trimming: TextTrimming) -> Self {
         self.spec.cut = Some((trimming, crate::rich_text::shorten));
         self
@@ -491,6 +506,7 @@ impl<T: 'static> Column<T> {
 
     /// How a [`number`](Self::number) column writes its values, footer not
     /// included. Other columns ignore it.
+    #[inline(never)]
     pub fn format(mut self, format: impl Fn(f64) -> String + 'static) -> Self {
         if let Value::Number(_, slot) = &mut self.data.value {
             *slot = Some(Rc::new(format));
@@ -500,6 +516,7 @@ impl<T: 'static> Column<T> {
 
     /// The text of a [`view`](Self::view) cell, used for sorting, copying, the
     /// row name and accessibility. Other columns ignore it.
+    #[inline(never)]
     pub fn as_text(mut self, text: impl Fn(&T) -> String + 'static) -> Self {
         if let Value::View(_, slot) = &mut self.data.value {
             let text: Text<T> = Rc::new(text);
@@ -514,12 +531,14 @@ impl<T: 'static> Column<T> {
     }
 
     /// Sorts by comparing items.
+    #[inline(never)]
     pub fn sort_by(mut self, compare: impl Fn(&T, &T) -> Ordering + 'static) -> Self {
         self.data.compare = Some(Comparer::new(Rc::new(compare)));
         self
     }
 
     /// Sorts by a value taken from each item.
+    #[inline(never)]
     pub fn sort_key<S: Ord>(self, key: impl Fn(&T) -> S + 'static) -> Self {
         self.sort_by(move |a, b| key(a).cmp(&key(b)))
     }
@@ -527,6 +546,7 @@ impl<T: 'static> Column<T> {
     /// Whether a click on the header sorts. On by default for columns that have
     /// something to sort by. A remote source only needs the id, so a view
     /// column may turn it on there.
+    #[inline(never)]
     pub fn sortable(mut self, sortable: bool) -> Self {
         self.spec.sortable = Some(sortable);
         self
@@ -536,6 +556,7 @@ impl<T: 'static> Column<T> {
     /// [`configurable_columns`](crate::Table::configurable_columns): the user
     /// cannot drag it, and no other column can be dragged across it. The order
     /// set through [`TableState`](crate::TableState) still applies.
+    #[inline(never)]
     pub fn movable(mut self, movable: bool) -> Self {
         self.spec.movable = movable;
         self
@@ -543,6 +564,7 @@ impl<T: 'static> Column<T> {
 
     /// With `false`, the user cannot change the width: the divider does not
     /// drag and a double click on it does nothing.
+    #[inline(never)]
     pub fn resizable(mut self, resizable: bool) -> Self {
         self.spec.resizable = resizable;
         self
@@ -551,6 +573,7 @@ impl<T: 'static> Column<T> {
     /// A text under the column, computed from the rows that pass the filter. In
     /// a grouped table, also shown in each group header for that group. A
     /// remote source only has the rows it loaded.
+    #[inline(never)]
     pub fn footer(
         mut self,
         footer: impl Fn(&mut dyn Iterator<Item = &T>) -> String + 'static,
@@ -561,6 +584,7 @@ impl<T: 'static> Column<T> {
 
     /// Makes the cells editable: Enter, F2 or a double click builds an editor
     /// for the item. See [`CellEditor`].
+    #[inline(never)]
     pub fn editor(mut self, editor: impl Fn(&T) -> CellEditor + 'static) -> Self {
         self.data.editor = Some(Rc::new(editor));
         self.editing = Some(Editing::plugin);

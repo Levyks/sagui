@@ -113,7 +113,11 @@ macro_rules! signal_text_sources {
 
 signal_text_sources!(RwSignal, ReadSignal, Memo);
 
-pub struct Label {
+pub struct Label(Box<LabelParts>);
+boxed_builder!(Label, LabelParts);
+
+#[doc(hidden)]
+pub struct LabelParts {
     modifiers: sagui_core::tree::Modifiers,
     source: TextSource,
     role: TextRole,
@@ -148,9 +152,14 @@ pub(crate) fn localized_label(message: sagui_core::localization::Message) -> Lab
 /// Creates a `Label` from static text or a reactive closure (`move || format!(...)`).
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn label(text: impl IntoTextSource) -> Label {
-    Label {
+    make(text.into_text_source())
+}
+#[inline(never)]
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
+fn make(source: TextSource) -> Label {
+    Label(Box::new(LabelParts {
         modifiers: Default::default(),
-        source: text.into_text_source(),
+        source,
         role: TextRole::Body,
         tone: Tone::Plain,
         font_size: None,
@@ -166,27 +175,31 @@ pub fn label(text: impl IntoTextSource) -> Label {
         level: None,
         tip: None,
         message: None,
-    }
+    }))
 }
 
 impl Label {
     text_presets!();
 
+    #[inline(never)]
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
         self.font_size = Some(size.into_reactive().map(|size| size.max(0.0)));
         self
     }
 
+    #[inline(never)]
     pub fn bold(self) -> Self {
         self.font_weight(FontWeight::Bold)
     }
 
+    #[inline(never)]
     pub fn font_weight(mut self, weight: impl IntoReactive<FontWeight>) -> Self {
         self.font_weight = Some(weight.into_reactive());
         self
     }
 
     /// Slanted text, in the family's italic face if it has one.
+    #[inline(never)]
     pub fn italic(mut self) -> Self {
         self.italic = true;
         self
@@ -199,6 +212,7 @@ impl Label {
     ///
     /// let total = label("1,204.50").tabular_digits();
     /// ```
+    #[inline(never)]
     pub fn tabular_digits(mut self) -> Self {
         self.tabular = true;
         self
@@ -213,34 +227,41 @@ impl Label {
     ///
     /// let kicker = label("OVERVIEW").letter_spacing(80);
     /// ```
+    #[inline(never)]
     pub fn letter_spacing(mut self, spacing: impl IntoReactive<i16>) -> Self {
         self.letter_spacing = spacing.into_reactive();
         self
     }
 
+    #[inline(never)]
     pub fn monospace(self) -> Self {
         self.family(FontFamily::Monospace)
     }
 
+    #[inline(never)]
     pub fn font_family(self, family: impl Into<std::borrow::Cow<'static, str>>) -> Self {
         self.family(FontFamily::named(family))
     }
 
+    #[inline(never)]
     pub fn family(mut self, family: impl IntoReactive<FontFamily>) -> Self {
         self.font_family = family.into_reactive();
         self.level = Some(level);
         self
     }
 
+    #[inline(never)]
     pub fn color(mut self, color: impl IntoReactive<Color>) -> Self {
         self.color = color.into_reactive().map(Some);
         self
     }
 
+    #[inline(never)]
     pub fn muted(self) -> Self {
         self.muted_when(true)
     }
 
+    #[inline(never)]
     pub fn muted_when(mut self, muted: impl IntoReactive<bool>) -> Self {
         self.muted = muted.into_reactive();
         self
@@ -251,6 +272,7 @@ impl Label {
     /// with an ellipsis instead of a hard clip, and `MiddleEllipsis` keeps the
     /// start and the end. Default `None`, clipping only. Screen readers are always
     /// told the whole text.
+    #[inline(never)]
     pub fn trimming(mut self, trimming: impl IntoReactive<crate::rich_text::TextTrimming>) -> Self {
         self.trimming = trimming.into_reactive();
         self.cutter = Some(crate::rich_text::shorten);
@@ -267,6 +289,7 @@ impl Label {
     ///     .trimming(TextTrimming::MiddleEllipsis)
     ///     .tooltip_when_cut();
     /// ```
+    #[inline(never)]
     pub fn tooltip_when_cut(mut self) -> Self {
         self.tip = Some(crate::cut_tip::cut_tip);
         self
@@ -321,7 +344,8 @@ impl View for Label {
         let mut font = FontSpec::default();
         font.italic = self.italic;
         font.tabular = self.tabular;
-        let (report, attach) = self.tip.map(|make| make()).unzip();
+        let tip = self.tip;
+        let (report, attach) = tip.map(|make| make()).unzip();
         let id = {
             tree.insert_widget(
                 LabelWidget {

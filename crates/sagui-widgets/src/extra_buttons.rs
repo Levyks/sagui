@@ -44,26 +44,31 @@ pub fn repeat_button(text: impl IntoTextSource) -> RepeatButton {
 }
 
 impl RepeatButton {
+    #[inline(never)]
     pub fn on_click(self, mut handler: impl FnMut() + 'static) -> Self {
         self.on_click_with(move |_| handler())
     }
 
+    #[inline(never)]
     pub fn on_click_with(mut self, f: impl FnMut(&mut Cx<'_>) + 'static) -> Self {
         self.on_click = Some(Box::new(f));
         self
     }
 
     /// The main button look. A repeat button is neutral without it.
+    #[inline(never)]
     pub fn primary(mut self) -> Self {
         self.variant = ButtonVariant::Primary;
         self
     }
 
+    #[inline(never)]
     pub fn delay(mut self, delay: Duration) -> Self {
         self.delay = delay;
         self
     }
 
+    #[inline(never)]
     pub fn interval(mut self, interval: Duration) -> Self {
         self.interval = interval.max(Duration::from_millis(16));
         self
@@ -327,6 +332,7 @@ pub fn button_group<C: ViewTuple>(children: C) -> ButtonGroup {
 }
 
 impl ButtonGroup {
+    #[inline(never)]
     pub fn vertical(mut self) -> Self {
         self.vertical = true;
         self

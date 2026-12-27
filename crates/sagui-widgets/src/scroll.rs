@@ -766,12 +766,14 @@ pub fn scroll_viewer<C: View>(child: C) -> ScrollViewer {
 }
 
 impl ScrollViewer {
+    #[inline(never)]
     pub fn background(mut self, color: Color) -> Self {
         self.background = Some(color);
         self
     }
 
     /// Lets the app read and move the position. See [`ScrollHandle`].
+    #[inline(never)]
     pub fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
         self.handle = Some(handle);
         self
@@ -779,16 +781,19 @@ impl ScrollViewer {
 
     /// Draws the scrollbars over the content, which then takes the whole view. For
     /// pictures and other content that runs to the edges. Default `false`.
+    #[inline(never)]
     pub fn overlay_scrollbars(mut self, overlay: bool) -> Self {
         self.overlay = overlay;
         self
     }
 
+    #[inline(never)]
     pub fn scroll_step(mut self, px_per_notch: f64) -> Self {
         self.scroll_step = px_per_notch;
         self
     }
 
+    #[inline(never)]
     pub fn size(mut self, width: impl Into<f64>, height: impl Into<f64>) -> Self {
         let (width, height) = (width.into(), height.into());
         self.fixed_width = Some(width);
@@ -796,26 +801,31 @@ impl ScrollViewer {
         self.hug_width()
     }
 
+    #[inline(never)]
     pub fn height(mut self, height: impl Into<f64>) -> Self {
         let height = height.into();
         self.fixed_height = Some(height);
         self
     }
 
+    #[inline(never)]
     pub fn horizontal(self) -> Self {
         self.horizontal_scrollbar(ScrollBarVisibility::Auto)
             .vertical_scrollbar(ScrollBarVisibility::Disabled)
     }
+    #[inline(never)]
     pub fn both_axes(self) -> Self {
         self.horizontal_scrollbar(ScrollBarVisibility::Auto)
             .vertical_scrollbar(ScrollBarVisibility::Auto)
     }
 
+    #[inline(never)]
     pub fn horizontal_scrollbar(mut self, vis: ScrollBarVisibility) -> Self {
         self.h_vis = vis;
         self
     }
 
+    #[inline(never)]
     pub fn vertical_scrollbar(mut self, vis: ScrollBarVisibility) -> Self {
         self.v_vis = vis;
         self

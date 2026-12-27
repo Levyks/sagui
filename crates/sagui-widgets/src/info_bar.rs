@@ -54,6 +54,7 @@ pub fn info_bar(text: impl IntoTextSource) -> InfoBar {
 
 impl InfoBar {
     /// A short line in bold before the text.
+    #[inline(never)]
     pub fn title(mut self, title: impl IntoTextSource) -> Self {
         self.title = Some(title.into_text_source());
         self
@@ -61,27 +62,32 @@ impl InfoBar {
 
     /// The colours and the mark, as a value or a signal. `Neutral`, the
     /// default, and `Accent` both look like information.
+    #[inline(never)]
     pub fn tone(mut self, tone: impl IntoReactive<BadgeTone>) -> Self {
         self.tone = tone.into_reactive();
         self
     }
 
     /// Something worked.
+    #[inline(never)]
     pub fn success(self) -> Self {
         self.tone(BadgeTone::Success)
     }
 
     /// Something needs attention.
+    #[inline(never)]
     pub fn warning(self) -> Self {
         self.tone(BadgeTone::Warning)
     }
 
     /// Something failed. Screen readers announce it at once.
+    #[inline(never)]
     pub fn danger(self) -> Self {
         self.tone(BadgeTone::Danger)
     }
 
     /// Adds something to do about it, usually a button. Call it once for each.
+    #[inline(never)]
     pub fn action(mut self, view: impl View + 'static) -> Self {
         self.actions.push(Box::new(move |tree| view.build(tree)));
         self
@@ -94,6 +100,7 @@ impl InfoBar {
     /// ```ignore
     /// show(move || !closed.get(), info_bar("Saved").on_close(move || closed.set(true)))
     /// ```
+    #[inline(never)]
     pub fn on_close(mut self, on_close: impl FnMut() + 'static) -> Self {
         self.close = Some((Box::new(on_close), |tree, asked| {
             let button = IconPress::new(Message::Close, close_mark, move |_| {

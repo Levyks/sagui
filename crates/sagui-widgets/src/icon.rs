@@ -65,42 +65,49 @@ pub fn icon(icon: Icon) -> IconView {
 
 impl IconView {
     /// Width and height in DIP. The stroke scales with it.
+    #[inline(never)]
     pub fn size(mut self, size: impl IntoReactive<f64>) -> Self {
         self.size = size.into_reactive().map(|size| Some(size.max(0.0)));
         self
     }
 
     /// A fixed or reactive colour, in place of the theme's.
+    #[inline(never)]
     pub fn color(mut self, color: impl IntoReactive<Color>) -> Self {
         self.color = color.into_reactive().map(Some);
         self
     }
 
     /// The theme's muted text colour.
+    #[inline(never)]
     pub fn muted(mut self) -> Self {
         self.tone = Tone::Muted;
         self
     }
 
     /// The theme's accent colour, as used for text.
+    #[inline(never)]
     pub fn accent(mut self) -> Self {
         self.tone = Tone::Accent;
         self
     }
 
     /// The theme's danger colour.
+    #[inline(never)]
     pub fn danger(mut self) -> Self {
         self.tone = Tone::Danger;
         self
     }
 
     /// The theme's success colour.
+    #[inline(never)]
     pub fn success(mut self) -> Self {
         self.tone = Tone::Success;
         self
     }
 
     /// The theme's warning colour.
+    #[inline(never)]
     pub fn warning(mut self) -> Self {
         self.tone = Tone::Warning;
         self

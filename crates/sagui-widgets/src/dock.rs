@@ -111,21 +111,25 @@ pub fn dock_panel<C: DockTuple>(children: C) -> DockPanel {
 }
 
 impl DockPanel {
+    #[inline(never)]
     pub fn last_child_fill(mut self, fill: impl IntoReactive<bool>) -> Self {
         self.last_child_fill = fill.into_reactive();
         self
     }
 
+    #[inline(never)]
     pub fn spacing(mut self, spacing: impl IntoReactive<f64>) -> Self {
         self.spacing = spacing.into_reactive();
         self
     }
 
+    #[inline(never)]
     pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
         self.padding = padding.into_reactive();
         self
     }
 
+    #[inline(never)]
     pub fn background(mut self, color: impl IntoReactive<Color>) -> Self {
         self.background = color.into_reactive().map(Some);
         self

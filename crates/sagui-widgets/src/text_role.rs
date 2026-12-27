@@ -62,26 +62,32 @@ pub(crate) fn text_color(theme: &Theme, color: Option<Color>, tone: Tone, muted:
 macro_rules! text_presets {
     () => {
         /// Page title (`typography.title`).
+        #[inline(never)]
         pub fn title(self) -> Self {
             self.role(crate::text_role::TextRole::Title)
         }
         /// Section heading (`typography.heading`).
+        #[inline(never)]
         pub fn heading(self) -> Self {
             self.role(crate::text_role::TextRole::Heading)
         }
         /// Field or group label (`typography.label`).
+        #[inline(never)]
         pub fn field_label(self) -> Self {
             self.role(crate::text_role::TextRole::FieldLabel)
         }
         /// Explanatory text: smaller and muted.
+        #[inline(never)]
         pub fn description(self) -> Self {
             self.role(crate::text_role::TextRole::Description).muted()
         }
         /// Caption, badge or count (`typography.caption`).
+        #[inline(never)]
         pub fn caption(self) -> Self {
             self.role(crate::text_role::TextRole::Caption)
         }
         /// Monospace text (`typography.code`).
+        #[inline(never)]
         pub fn code(self) -> Self {
             self.role(crate::text_role::TextRole::Code).monospace()
         }
@@ -90,16 +96,19 @@ macro_rules! text_presets {
             self
         }
         /// The theme's error colour.
+        #[inline(never)]
         pub fn danger(mut self) -> Self {
             self.tone = crate::text_role::Tone::Danger;
             self
         }
         /// The theme's warning colour.
+        #[inline(never)]
         pub fn warning(mut self) -> Self {
             self.tone = crate::text_role::Tone::Warning;
             self
         }
         /// The theme's success colour.
+        #[inline(never)]
         pub fn success(mut self) -> Self {
             self.tone = crate::text_role::Tone::Success;
             self

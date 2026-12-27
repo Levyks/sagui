@@ -71,6 +71,7 @@ impl CheckBox {
     /// the style to paint. Under the pointer it is called for the hovered and
     /// the resting state and the two are blended. A disabled box keeps the
     /// disabled colours.
+    #[inline(never)]
     pub fn style(
         mut self,
         f: impl Fn(CheckStyle, &sagui_core::style::Theme, NodeFlags, CheckState) -> CheckStyle + 'static,
@@ -87,12 +88,14 @@ impl CheckBox {
         self
     }
 
+    #[inline(never)]
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
         self.font_size = Some(size.into_reactive());
         self
     }
 
     /// Enables tri-state indeterminate mode (displays a horizontal dash while `indeterminate` is `true`).
+    #[inline(never)]
     pub fn indeterminate(mut self, indeterminate: impl Bind<bool>) -> Self {
         self.indeterminate = Some(indeterminate.bind());
         self

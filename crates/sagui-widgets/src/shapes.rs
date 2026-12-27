@@ -77,6 +77,7 @@ pub fn path_shape(path: PathGeometry) -> Shape {
 }
 
 impl Shape {
+    #[inline(never)]
     pub fn radius(mut self, r: f64) -> Self {
         if let ShapeKind::Rectangle { ref mut radius } = self.kind {
             *radius = r.max(0.0);
@@ -84,11 +85,13 @@ impl Shape {
         self
     }
 
+    #[inline(never)]
     pub fn fill(mut self, brush: impl Into<Brush>) -> Self {
         self.fill = Some(brush.into());
         self
     }
 
+    #[inline(never)]
     pub fn stroke(mut self, brush: impl Into<Brush>, style: StrokeStyle) -> Self {
         self.stroke = Some((brush.into(), style));
         self

@@ -25,6 +25,7 @@ pub fn window_drag_area<C: View>(child: C) -> WindowDragArea {
 }
 
 impl WindowDragArea {
+    #[inline(never)]
     pub fn double_click_maximize(mut self, enabled: bool) -> Self {
         self.double_click_maximize = enabled;
         self

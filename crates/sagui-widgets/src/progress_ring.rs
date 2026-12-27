@@ -68,12 +68,14 @@ pub fn progress_ring() -> ProgressRing {
 }
 
 impl ProgressRing {
+    #[inline(never)]
     pub fn size(mut self, diameter: impl Into<f64>) -> Self {
         let diameter = diameter.into();
         self.diameter = Some(diameter.max(12.0));
         self
     }
 
+    #[inline(never)]
     pub fn active(mut self, active: RwSignal<bool>) -> Self {
         self.active = Some(active);
         self

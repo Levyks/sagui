@@ -39,6 +39,7 @@ pub fn expander<C: View>(
 }
 
 impl Expander {
+    #[inline(never)]
     pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
         self.padding = Some(padding.into_reactive());
         self
@@ -46,12 +47,14 @@ impl Expander {
 
     /// Called when the user opens or closes it, with whether it is open now. Writing
     /// the bound value from the application does not call it.
+    #[inline(never)]
     pub fn on_change(self, mut f: impl FnMut(bool) + 'static) -> Self {
         self.on_change_with(move |open, _| f(open))
     }
 
     /// [`on_change`](Self::on_change), with the context to move focus or command
     /// the window.
+    #[inline(never)]
     pub fn on_change_with(mut self, f: impl FnMut(bool, &mut Cx<'_>) + 'static) -> Self {
         self.on_change = Some(Box::new(f));
         self

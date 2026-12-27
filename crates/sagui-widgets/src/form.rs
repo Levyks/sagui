@@ -313,22 +313,27 @@ impl Form {
     common_width!();
     common_height!();
     common_size!();
+    #[inline(never)]
     pub fn state(mut self, state: FormState) -> Self {
         self.state = state;
         self
     }
+    #[inline(never)]
     pub fn gap(mut self, gap: impl IntoReactive<f64>) -> Self {
         self.gap = Some(gap.into_reactive());
         self
     }
     /// Space around the fields, as on a stack. Default: none.
+    #[inline(never)]
     pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
         self.padding = Some(padding.into_reactive());
         self
     }
+    #[inline(never)]
     pub fn on_submit(self, mut submit: impl FnMut() + 'static) -> Self {
         self.on_submit_with(move |_| submit())
     }
+    #[inline(never)]
     pub fn on_submit_with(mut self, submit: impl FnMut(&mut Cx<'_>) + 'static) -> Self {
         self.submit = Some(Box::new(submit));
         self
@@ -421,6 +426,7 @@ impl FormButton {
     common_size!();
     /// While `true`, a spinner shows and the button does not respond, as with
     /// [`Button::busy`](crate::button::Button::busy). Default: false.
+    #[inline(never)]
     pub fn busy(mut self, busy: impl IntoReactive<bool>) -> Self {
         self.busy = busy.into_reactive();
         self
@@ -590,11 +596,13 @@ impl<T: Clone + PartialEq + 'static, V: View> FormControl<T, V> {
     }
     /// Marks the field as required and shows the localized message while
     /// `missing` returns true.
+    #[inline(never)]
     pub fn required_when(mut self, missing: impl Fn(&T) -> bool + 'static) -> Self {
         self.options.require(missing);
         self
     }
     /// The view to focus when a submission finds this field invalid.
+    #[inline(never)]
     pub fn focus_target(mut self, target: NodeRef) -> Self {
         self.options.focus = Some(target);
         self
@@ -762,10 +770,12 @@ thread_local! {
 /// Label, hint and validation, shared by built-in inputs and [`form_field`].
 macro_rules! field_methods {
     ($ty:ty) => {
+        #[inline(never)]
         pub fn label(mut self, text: impl crate::label::IntoTextSource) -> Self {
             self.options.label = Some(crate::stack::caption(text));
             self
         }
+        #[inline(never)]
         pub fn hint(mut self, text: impl crate::label::IntoTextSource) -> Self {
             self.options.hint = Some(text.into_text_source());
             self
@@ -773,6 +783,7 @@ macro_rules! field_methods {
         /// Rejects the values for which `f` returns an error: a `String`, a `&str`,
         /// a locale `Message` or a `ValidationError`. Rules run in the order they
         /// are added and the first error is shown.
+        #[inline(never)]
         pub fn validate<E: Into<sagui_core::reactive::ValidationError>>(
             mut self,
             f: impl Fn(&$ty) -> Result<(), E> + 'static,
@@ -789,6 +800,7 @@ macro_rules! field_methods {
         /// [`ValidationReply`](crate::form::ValidationReply) later, from any
         /// thread. The field shows that it is checking and cannot be submitted
         /// meanwhile. The value at mount counts as valid and is not checked.
+        #[inline(never)]
         pub fn validate_async(
             mut self,
             check: impl Fn(&$ty, crate::form::ValidationReply) + 'static,
@@ -796,6 +808,7 @@ macro_rules! field_methods {
             self.options.check_later(check);
             self
         }
+        #[inline(never)]
         pub fn validation_error(
             mut self,
             error: impl sagui_core::reactive::IntoReactive<
@@ -813,9 +826,11 @@ macro_rules! input_methods {
     ($ty:ty) => {
         crate::form::field_methods!($ty);
         /// Runs on unmodified Enter after committing the current editor value.
+        #[inline(never)]
         pub fn on_submit(self, mut handler: impl FnMut() + 'static) -> Self {
             self.on_submit_with(move |_| handler())
         }
+        #[inline(never)]
         pub fn on_submit_with(
             mut self,
             handler: impl FnMut(&mut sagui_core::tree::Cx<'_>) + 'static,
@@ -825,9 +840,11 @@ macro_rules! input_methods {
         }
         /// Called for user edits, including accessibility writes. Application writes
         /// and transient input method composition are excluded.
+        #[inline(never)]
         pub fn on_change(self, mut handler: impl FnMut($ty) + 'static) -> Self {
             self.on_change_with(move |value, _| handler(value))
         }
+        #[inline(never)]
         pub fn on_change_with(
             mut self,
             handler: impl FnMut($ty, &mut sagui_core::tree::Cx<'_>) + 'static,
@@ -843,6 +860,7 @@ macro_rules! string_methods {
     () => {
         /// Rejects blank text and marks the label and the accessible node as required.
         /// The message follows the tree's locale. Rules run in the order they are added.
+        #[inline(never)]
         pub fn required(mut self) -> Self {
             self.options.require(|value| value.trim().is_empty());
             self

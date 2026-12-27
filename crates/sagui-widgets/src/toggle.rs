@@ -59,6 +59,7 @@ impl ToggleSwitch {
     /// While the knob moves or the pointer comes over, it is called for both
     /// ends and the two are blended, so it never sees a state in between. A
     /// disabled switch keeps the disabled colours.
+    #[inline(never)]
     pub fn style(
         mut self,
         f: impl Fn(ToggleStyle, &Theme, NodeFlags, bool) -> ToggleStyle + 'static,
@@ -79,6 +80,7 @@ impl ToggleSwitch {
         self
     }
 
+    #[inline(never)]
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
         self.font_size = Some(size.into_reactive());
         self

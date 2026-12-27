@@ -39,21 +39,25 @@ pub fn wrap_panel<C: ViewTuple>(children: C) -> WrapPanel {
 }
 
 impl WrapPanel {
+    #[inline(never)]
     pub fn gap(self, gap: impl IntoReactive<f64> + Clone) -> Self {
         self.spacing(gap)
     }
+    #[inline(never)]
     pub fn spacing(mut self, spacing: impl IntoReactive<f64> + Clone) -> Self {
         self.h_spacing = spacing.clone().into_reactive();
         self.v_spacing = spacing.into_reactive();
         self
     }
 
+    #[inline(never)]
     pub fn spacing_xy(mut self, h: impl IntoReactive<f64>, v: impl IntoReactive<f64>) -> Self {
         self.h_spacing = h.into_reactive();
         self.v_spacing = v.into_reactive();
         self
     }
 
+    #[inline(never)]
     pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
         self.padding = padding.into_reactive();
         self
@@ -62,6 +66,7 @@ impl WrapPanel {
     /// Places the views of each line so that the middles of their controls line up,
     /// as [`align_controls`](crate::stack::StackPanel::align_controls) does for a
     /// row. Takes the place of [`align`](Self::align).
+    #[inline(never)]
     pub fn align_controls(mut self) -> Self {
         self.line_up = Some(LineUp {
             measure: WrapPanelWidget::measure_controls,
@@ -72,11 +77,13 @@ impl WrapPanel {
 
     /// Where the items of a line stand across it, as in a stack. Default
     /// [`Alignment::Start`], at its top.
+    #[inline(never)]
     pub fn align(mut self, align: impl IntoReactive<Alignment>) -> Self {
         self.align = align.into_reactive();
         self
     }
 
+    #[inline(never)]
     pub fn background(mut self, color: impl IntoReactive<Color>) -> Self {
         self.background = color.into_reactive().map(Some);
         self

@@ -113,6 +113,7 @@ impl PaletteItem {
     /// ```ignore
     /// palette_item(open).description("Last changed yesterday")
     /// ```
+    #[inline(never)]
     pub fn description(mut self, text: impl IntoTextSource) -> Self {
         self.description = Some(text.into_text_source());
         self
@@ -123,6 +124,7 @@ impl PaletteItem {
     /// ```ignore
     /// palette_item(open).trailing("2.1M messages")
     /// ```
+    #[inline(never)]
     pub fn trailing(mut self, text: impl IntoTextSource) -> Self {
         self.trailing = Some(text.into_text_source());
         self
@@ -135,6 +137,7 @@ impl PaletteItem {
     /// ```ignore
     /// palette_item(open).key(order.id)
     /// ```
+    #[inline(never)]
     pub fn key(mut self, key: impl Hash) -> Self {
         self.key = Some(key_id(&key));
         self
@@ -293,12 +296,14 @@ fn items_of(
 
 impl CommandPalette {
     /// Adds commands without a group.
+    #[inline(never)]
     pub fn actions(self, actions: impl IntoIterator<Item = impl Into<PaletteItem>>) -> Self {
         self.fixed(None, actions)
     }
 
     /// Adds commands shown with the name of their group, which the search also
     /// looks in.
+    #[inline(never)]
     pub fn group(
         self,
         title: impl IntoTextSource,
@@ -349,6 +354,7 @@ impl CommandPalette {
     ///     })
     /// })
     /// ```
+    #[inline(never)]
     pub fn results<I>(
         mut self,
         title: impl IntoTextSource,
@@ -399,6 +405,7 @@ impl CommandPalette {
     ///     palette_item(action(order.name.clone()).run(open(order.id))).key(order.id)
     /// })
     /// ```
+    #[inline(never)]
     pub fn remote_results<T: 'static, E: Into<PaletteItem>>(
         mut self,
         title: impl IntoTextSource,
@@ -438,12 +445,14 @@ impl CommandPalette {
     /// ```ignore
     /// command_palette().group_limit(5)
     /// ```
+    #[inline(never)]
     pub fn group_limit(mut self, rows: usize) -> Self {
         self.limit = Some((rows.max(1), limit));
         self
     }
 
     /// The keys that open the palette from anywhere in its window.
+    #[inline(never)]
     pub fn shortcut(mut self, chord: KeyChord) -> Self {
         self.shortcut = Some(chord);
         self
@@ -451,6 +460,7 @@ impl CommandPalette {
 
     /// Opens the palette while `open` is true, for a button or menu item. The
     /// palette sets it back to false when it closes.
+    #[inline(never)]
     pub fn open(mut self, open: impl Bind<bool>) -> Self {
         self.open = Some(open.bind());
         self

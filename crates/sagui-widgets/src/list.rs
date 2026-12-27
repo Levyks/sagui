@@ -1943,11 +1943,13 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// The text of a row, borrowed from the item. It is also the row's
     /// accessible name and what typing searches, so set it with
     /// [`item`](Self::item) too.
+    #[inline(never)]
     pub fn label(self, f: impl Fn(&T) -> &str + 'static) -> Self {
         self.format_label(move |item| f(item).to_owned())
     }
 
     /// Like [`label`](Self::label) for computed text.
+    #[inline(never)]
     pub fn format_label(mut self, f: impl Fn(&T) -> String + 'static) -> Self {
         self.label = Some(Rc::new(f));
         self
@@ -1962,6 +1964,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// last in your model, by key.
     ///
     /// Rows take the height of their view, at least the theme's row height.
+    #[inline(never)]
     pub fn item<V: View + 'static>(mut self, f: impl Fn(Row<T>) -> V + 'static) -> Self {
         self.view = Some(Box::new(move |engine, data, disabled| {
             let make: ItemView<T, K> = Rc::new(move |row, _: &K| f(row).boxed());
@@ -1973,6 +1976,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// The height of each row. Default: the theme's row height, or the height
     /// of the [`item`](Self::item) view. Called for every item, not only the
     /// visible ones, when the data changes.
+    #[inline(never)]
     pub fn row_height(mut self, f: impl Fn(&T) -> f64 + 'static) -> Self {
         self.heights = Some(Box::new(move |engine, data, _| {
             data.set_heights(engine, Rc::new(f));
@@ -1982,6 +1986,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
 
     /// The chosen key. Removing the item from a local source clears it; a
     /// filter does not.
+    #[inline(never)]
     pub fn selected(mut self, value: impl Bind<Option<K>>) -> Self {
         self.selected = Some(value.bind());
         self
@@ -1990,6 +1995,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// Several chosen keys: a `Vec` keeps the order they were chosen in, a
     /// `HashSet` does not. With
     /// [`selected`](Self::selected) too, that one follows the last chosen row.
+    #[inline(never)]
     pub fn selected_many<C: SelectedKeys<K>>(mut self, value: impl Bind<C>) -> Self {
         self.many = Some(C::selection(value.bind()));
         self
@@ -1999,6 +2005,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// a click, a tap or Space ticks or unticks the row without a modifier, and
     /// Shift adds a range. The keyboard moves without changing the selection.
     /// Without `selected_many` there are no boxes.
+    #[inline(never)]
     pub fn checkboxes(mut self) -> Self {
         self.checkboxes = true;
         self
@@ -2025,6 +2032,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     ///     .label(|line| &line.1)
     ///     .immutable_rows();
     /// ```
+    #[inline(never)]
     pub fn immutable_rows(mut self) -> Self {
         self.immutable = Some(Engine::set_immutable);
         self
@@ -2044,12 +2052,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     ///     .label(|city| city)
     ///     .shown_into(shown);
     /// ```
+    #[inline(never)]
     pub fn shown_into(mut self, count: RwSignal<usize>) -> Self {
         self.shown = Some((count, crate::engine::count_into));
         self
     }
 
     /// Rows that cannot be chosen. The keyboard skips them.
+    #[inline(never)]
     pub fn disabled_if(mut self, f: impl Fn(&T) -> bool + 'static) -> Self {
         self.disabled = Some(Rc::new(f));
         self
@@ -2058,6 +2068,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// Puts items with the same text under a heading that stays at the top while
     /// they scroll. A remote source is not reordered: it gets a heading wherever
     /// the text changes.
+    #[inline(never)]
     pub fn group_by<S: Into<String>>(mut self, f: impl Fn(&T) -> S + 'static) -> Self {
         self.group = Some(Grouping::new(Rc::new(move |item| f(item).into())));
         self
@@ -2070,12 +2081,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// selected. Ctrl+A and Shift leave closed rows out. A remote source hides
     /// the loaded rows of a closed group; rows still to come show until they
     /// arrive.
+    #[inline(never)]
     pub fn collapsible_groups(mut self) -> Self {
         self.collapsible = Some(list_fold::install::<K>);
         self
     }
 
     /// Hairlines between rows.
+    #[inline(never)]
     pub fn separators(mut self) -> Self {
         self.separators = true;
         self
@@ -2083,6 +2096,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
 
     /// Hides local items the function rejects. Signals it reads are tracked. A
     /// remote source is not filtered.
+    #[inline(never)]
     pub fn filter(mut self, f: impl Fn(&T) -> bool + 'static) -> Self {
         self.filter = Some(Rc::new(f));
         self
@@ -2096,12 +2110,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// Rows do not move while the list is filtered to fewer rows, grouped or
     /// remote, since what it shows is then not the order being changed. See
     /// [`List::reorder_in_any_view`].
+    #[inline(never)]
     pub fn on_reorder(mut self, report: impl Fn(crate::Reorder<K>) + 'static) -> Self {
         self.reorder = Some(list_reorder::plugin(Rc::new(report)));
         self
     }
     /// Lets `on_reorder` move rows while filtered, grouped or remote too. The
     /// target and side are then those on screen.
+    #[inline(never)]
     pub fn reorder_in_any_view(mut self, any: bool) -> Self {
         self.reorder_any_view = any;
         self
@@ -2123,6 +2139,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     ///     .label(|city| city)
     ///     .filter_text(typed);
     /// ```
+    #[inline(never)]
     pub fn filter_text(mut self, text: impl IntoReactive<String>) -> Self {
         let text = text.into_reactive();
         self.search = Some(Box::new(move |engine, label, data| {
@@ -2132,6 +2149,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     }
 
     /// Enter or a double click on a row.
+    #[inline(never)]
     pub fn on_activate(mut self, f: impl Fn(&K) + 'static) -> Self {
         self.on_activate = Some(Rc::new(f));
         self
@@ -2151,6 +2169,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     ///     .on_activate(|name| println!("open {name}"))
     ///     .activate_on_click();
     /// ```
+    #[inline(never)]
     pub fn activate_on_click(mut self) -> Self {
         self.open = Some(click_open);
         self
@@ -2158,6 +2177,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
 
     /// A context menu for a row, on right click, the menu key or Shift+F10. The
     /// row is selected first if it was not.
+    #[inline(never)]
     pub fn row_menu(mut self, f: impl Fn(&T) -> Vec<MenuItem> + 'static) -> Self {
         self.menu = Some(Box::new(move |engine, data, _| {
             let menu: Menu<T> = Rc::new(move |cx, item, at| {
@@ -2172,6 +2192,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     }
 
     /// Shown when there are no rows. Default: a localized "No items".
+    #[inline(never)]
     pub fn empty<V: View + 'static>(mut self, f: impl Fn() -> V + 'static) -> Self {
         self.status.empty = Some(Rc::new(move || f().boxed()));
         self
@@ -2179,6 +2200,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
 
     /// Shown while a [`remote`](crate::remote) source loads, in place of the
     /// rows or after them. Default: a localized "Loading".
+    #[inline(never)]
     pub fn loading<V: View + 'static>(mut self, f: impl Fn() -> V + 'static) -> Self {
         self.status.loading = Some(Rc::new(move || f().boxed()));
         self
@@ -2187,6 +2209,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// Shown when loading failed, with the message (localized when the loader
     /// gave none) and a function that tries again. Default: the message and a
     /// Retry button.
+    #[inline(never)]
     pub fn failed<V: View + 'static>(
         mut self,
         f: impl Fn(String, Rc<dyn Fn()>) -> V + 'static,
@@ -2207,6 +2230,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     ///     .label(|line| &line.1)
     ///     .follow_end(true);
     /// ```
+    #[inline(never)]
     pub fn follow_end(mut self, follow: bool) -> Self {
         self.follow_end = follow;
         self
@@ -2223,6 +2247,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// let few = signal(vec![1u32, 2]);
     /// let view = list(few, |n| *n).format_label(u32::to_string).max_rows(8);
     /// ```
+    #[inline(never)]
     pub fn max_rows(mut self, rows: usize) -> Self {
         self.max_rows = Some(rows);
         self
@@ -2237,6 +2262,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// let few = signal(vec![1u32, 2]);
     /// let view = list(few, |n| *n).format_label(u32::to_string).frameless();
     /// ```
+    #[inline(never)]
     pub fn frameless(mut self) -> Self {
         self.frameless = true;
         self
@@ -2244,6 +2270,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
 
     /// Lets the app read and move the position, and
     /// [`scroll_to_key`](ScrollHandle::scroll_to_key).
+    #[inline(never)]
     pub fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
         self.handle = Some(handle);
         self

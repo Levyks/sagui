@@ -120,7 +120,11 @@ static_text_reactive!(TextWrapping, TextTrimming, TextAlignment);
 
 /// Multi-line capable text display with wrapping, ellipsis trimming, alignment, optional
 /// `_` mnemonic underlining (`AccessText`), and click-to-copy selection.
-pub struct TextBlock {
+pub struct TextBlock(Box<TextBlockParts>);
+boxed_builder!(TextBlock, TextBlockParts);
+
+#[doc(hidden)]
+pub struct TextBlockParts {
     muted: ReactiveProp<bool>,
     role: TextRole,
     tone: Tone,
@@ -159,13 +163,18 @@ type MountSelectable = fn(&mut UiTree, TextBlockWidget, ReactiveProp<bool>) -> N
 
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn text_block(text: impl IntoTextSource) -> TextBlock {
-    TextBlock {
+    make(text.into_text_source())
+}
+#[inline(never)]
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
+fn make(source: TextSource) -> TextBlock {
+    TextBlock(Box::new(TextBlockParts {
         muted: false.into_reactive(),
         role: TextRole::Body,
         tone: Tone::Plain,
         padding: ReactiveProp::Static(Insets::ZERO),
         modifiers: Default::default(),
-        text: text.into_text_source(),
+        text: source,
         font_size: None,
         font_family: ReactiveProp::Static(FontFamily::System),
         font_weight: None,
@@ -185,7 +194,7 @@ pub fn text_block(text: impl IntoTextSource) -> TextBlock {
         underline: ReactiveProp::Static(false),
         strikethrough: ReactiveProp::Static(false),
         selectable: None,
-    }
+    }))
 }
 
 /// Shorthand for a mnemonic-enabled `AccessText` (`"_File"` underlines `'F'`).
@@ -195,61 +204,74 @@ pub fn access_text(text: impl IntoTextSource) -> TextBlock {
 }
 
 impl TextBlock {
+    #[inline(never)]
     pub fn muted(self) -> Self {
         self.muted_when(true)
     }
+    #[inline(never)]
     pub fn muted_when(mut self, muted: impl IntoReactive<bool>) -> Self {
         self.muted = muted.into_reactive();
         self
     }
+    #[inline(never)]
     pub fn font_family(self, family: impl Into<std::borrow::Cow<'static, str>>) -> Self {
         self.family(FontFamily::named(family))
     }
+    #[inline(never)]
     pub fn wrap(self) -> Self {
         self.wrapping(TextWrapping::Wrap)
     }
     text_presets!();
 
     /// Space between the block's edge and its text. Zero by default.
+    #[inline(never)]
     pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
         self.padding = padding.into_reactive();
         self
     }
+    #[inline(never)]
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
         self.font_size = Some(size.into_reactive().map(|size| size.max(1.0)));
         self
     }
 
+    #[inline(never)]
     pub fn bold(self) -> Self {
         self.font_weight(FontWeight::Bold)
     }
 
+    #[inline(never)]
     pub fn font_weight(mut self, weight: impl IntoReactive<FontWeight>) -> Self {
         self.font_weight = Some(weight.into_reactive());
         self
     }
 
     /// Slanted text, in the family's italic face if it has one.
+    #[inline(never)]
     pub fn italic(mut self) -> Self {
         self.italic = true;
         self
     }
 
+    #[inline(never)]
     pub fn monospace(self) -> Self {
         self.family(FontFamily::Monospace)
     }
 
+    #[inline(never)]
     pub fn family(mut self, family: impl IntoReactive<FontFamily>) -> Self {
         self.font_family = family.into_reactive();
         self.level = Some(crate::label::level);
         self
     }
 
+    #[inline(never)]
     pub fn color(mut self, color: impl IntoReactive<Color>) -> Self {
         self.color = color.into_reactive().map(Some);
         self
     }
 
+    #[inline(never)]
     pub fn wrapping(mut self, wrapping: impl IntoReactive<TextWrapping>) -> Self {
         self.wrapping = wrapping.into_reactive();
         self.breaker = Some(broken);
@@ -257,6 +279,7 @@ impl TextBlock {
     }
 
     /// How a line that does not fit is cut. Each line is cut on its own.
+    #[inline(never)]
     pub fn trimming(mut self, trimming: impl IntoReactive<TextTrimming>) -> Self {
         self.trimming = trimming.into_reactive();
         self.cutter = Some(shorten);
@@ -273,6 +296,7 @@ impl TextBlock {
     ///     .trimming(TextTrimming::MiddleEllipsis)
     ///     .tooltip_when_cut();
     /// ```
+    #[inline(never)]
     pub fn tooltip_when_cut(mut self) -> Self {
         self.tip = Some(crate::cut_tip::cut_tip);
         self
@@ -285,16 +309,19 @@ impl TextBlock {
     ///
     /// let notes = text_block("Two lines\nwith room to breathe").line_height(24.0);
     /// ```
+    #[inline(never)]
     pub fn line_height(mut self, height: impl IntoReactive<f64>) -> Self {
         self.line_height = Some(height.into_reactive().map(|height| height.max(1.0)));
         self
     }
 
+    #[inline(never)]
     pub fn alignment(mut self, alignment: impl IntoReactive<TextAlignment>) -> Self {
         self.alignment = alignment.into_reactive();
         self
     }
 
+    #[inline(never)]
     pub fn mnemonic(mut self, enabled: impl IntoReactive<bool>) -> Self {
         self.mnemonic = enabled.into_reactive();
         self
@@ -307,6 +334,7 @@ impl TextBlock {
     ///
     /// let total = text_block("1,204.50").tabular_digits();
     /// ```
+    #[inline(never)]
     pub fn tabular_digits(mut self) -> Self {
         self.tabular = true;
         self
@@ -321,16 +349,19 @@ impl TextBlock {
     ///
     /// let kicker = text_block("OVERVIEW").letter_spacing(80);
     /// ```
+    #[inline(never)]
     pub fn letter_spacing(mut self, spacing: impl IntoReactive<i16>) -> Self {
         self.letter_spacing = spacing.into_reactive();
         self
     }
 
+    #[inline(never)]
     pub fn underline(mut self, enabled: impl IntoReactive<bool>) -> Self {
         self.underline = enabled.into_reactive();
         self
     }
 
+    #[inline(never)]
     pub fn strikethrough(mut self, enabled: impl IntoReactive<bool>) -> Self {
         self.strikethrough = enabled.into_reactive();
         self
@@ -340,6 +371,7 @@ impl TextBlock {
     /// marks it, a second click removes the mark, and from the keyboard the block
     /// is a Tab stop where Ctrl+C (Cmd+C) copies. Screen readers are offered a
     /// Copy action. Parts of the text cannot be selected. Off by default.
+    #[inline(never)]
     pub fn selectable(mut self, enabled: impl IntoReactive<bool>) -> Self {
         self.selectable = Some((enabled.into_reactive(), |tree, text, on| {
             tree.insert_widget(
@@ -544,7 +576,8 @@ impl View for TextBlock {
         font.italic = self.italic;
         font.tabular = self.tabular;
         let selectable = self.selectable.take();
-        let (report, attach) = self.tip.map(|make| make()).unzip();
+        let tip = self.tip;
+        let (report, attach) = tip.map(|make| make()).unzip();
         let id = {
             let widget = TextBlockWidget {
                 muted: false,
@@ -967,32 +1000,38 @@ impl Run {
         }
     }
 
+    #[inline(never)]
     pub fn bold(mut self) -> Self {
         self.font.weight = FontWeight::Bold;
         self
     }
 
+    #[inline(never)]
     pub fn monospace(mut self) -> Self {
         self.font.family = FontFamily::Monospace;
         self
     }
 
     /// Slants the run, in the family's italic face if it has one.
+    #[inline(never)]
     pub fn italic(mut self) -> Self {
         self.font.italic = true;
         self
     }
 
+    #[inline(never)]
     pub fn color(mut self, color: Color) -> Self {
         self.color = Some(color);
         self
     }
 
+    #[inline(never)]
     pub fn underline(mut self) -> Self {
         self.underline = true;
         self
     }
 
+    #[inline(never)]
     pub fn strikethrough(mut self) -> Self {
         self.strikethrough = true;
         self
@@ -1002,6 +1041,7 @@ impl Run {
     /// a link to screen readers, named by its text. `on_click` runs on Enter, on
     /// the screen reader's click, and when the mouse is released over the link it
     /// was pressed on.
+    #[inline(never)]
     pub fn link(mut self, on_click: impl FnMut(&mut Cx<'_>) + 'static) -> Self {
         self.underline = true;
         self.link = Some(crate::markup_link::Link::new(Box::new(on_click)));
@@ -1049,11 +1089,13 @@ pub fn markup_text_block(runs: impl IntoMarkupSource) -> MarkupTextBlock {
 
 impl MarkupTextBlock {
     /// Font size of every run. Defaults to the theme's body size.
+    #[inline(never)]
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
         self.font_size = Some(size.into_reactive().map(|size| size.max(1.0)));
         self
     }
     /// Space between the block's edge and its text. Zero by default.
+    #[inline(never)]
     pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
         self.padding = padding.into_reactive();
         self

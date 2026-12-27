@@ -123,6 +123,7 @@ pub fn nav_factory_item(
 impl NavItem {
     /// A picture before the title, shown alone when the pane is collapsed: a vector
     /// icon, or a short text. Without one a collapsed pane shows the first letter.
+    #[inline(never)]
     pub fn icon(mut self, icon: impl IntoItemIcon) -> Self {
         self.icon = Some(icon.into_item_icon());
         self
@@ -130,6 +131,7 @@ impl NavItem {
 
     /// A short note at the end of the row, such as a count. Nothing is shown while it is
     /// empty or the pane is collapsed.
+    #[inline(never)]
     pub fn badge(mut self, badge: impl IntoTextSource) -> Self {
         self.badge = Some(badge.into_text_source());
         self
@@ -143,12 +145,14 @@ impl NavItem {
     /// use sagui_widgets::{BadgeTone, label, nav_item};
     /// nav_item("Queue", label("...")).badge("12 late").badge_tone(BadgeTone::Warning);
     /// ```
+    #[inline(never)]
     pub fn badge_tone(mut self, tone: impl IntoReactive<BadgeTone>) -> Self {
         self.tone = Some((tone.into_reactive(), BadgeTone::colors));
         self
     }
 
     /// Controls whether this destination can be selected interactively.
+    #[inline(never)]
     pub fn enabled(mut self, enabled: impl IntoReactive<bool>) -> Self {
         self.enabled = enabled.into_reactive();
         self
@@ -312,6 +316,7 @@ impl NavigationView {
 impl NavigationView {
     /// Width of the pane when it shows names, in DIP. At least 80. Default: 5.5
     /// times the control height of the theme.
+    #[inline(never)]
     pub fn pane_width(mut self, width: f64) -> Self {
         self.pane_width = Some(width.max(80.0));
         self
@@ -325,6 +330,7 @@ impl NavigationView {
     /// use sagui_core::reactive::signal;
     /// navigation_view(signal(0), vec![nav_item("Home", label("..."))]).compact_width(64.0);
     /// ```
+    #[inline(never)]
     pub fn compact_width(mut self, width: f64) -> Self {
         self.compact_width = Some(width.max(32.0));
         self
@@ -342,6 +348,7 @@ impl NavigationView {
     /// navigation_view(signal(0), vec![nav_item("Home", label("..."))])
     ///     .header(|folded| either(move || folded.get(), label("M"), label("Meters")));
     /// ```
+    #[inline(never)]
     pub fn header<V: View + 'static>(
         mut self,
         view: impl FnOnce(Memo<bool>) -> V + 'static,
@@ -353,6 +360,7 @@ impl NavigationView {
 
     /// A view at the bottom of the pane, below the footer items, such as the
     /// state of a connection. It is built and behaves like the [`header`](Self::header).
+    #[inline(never)]
     pub fn footer<V: View + 'static>(
         mut self,
         view: impl FnOnce(Memo<bool>) -> V + 'static,
@@ -372,6 +380,7 @@ impl NavigationView {
     /// navigation_view(signal(0), vec![nav_item("Home", label("..."))])
     ///     .footer_items(vec![nav_item("Settings", label("..."))]);
     /// ```
+    #[inline(never)]
     pub fn footer_items(mut self, items: impl IntoReactive<Vec<NavItem>>) -> Self {
         self.footer_items = Some(items.into_reactive());
         self
@@ -379,6 +388,7 @@ impl NavigationView {
 
     /// Starts folded to icons, where the pane is beside the page. The user can
     /// open it with the pane button. Default: false.
+    #[inline(never)]
     pub fn collapsed(mut self, collapsed: bool) -> Self {
         self.collapsed = collapsed;
         self
@@ -391,12 +401,14 @@ impl NavigationView {
     ///
     /// Above the bar a page has the whole width and height, so that it scrolls up to
     /// the bar. Give its content padding of its own.
+    #[inline(never)]
     pub fn bottom_bar(mut self) -> Self {
         self.bottom_bar = true;
         self
     }
 
     /// Default: `PaneDisplayMode::Left`.
+    #[inline(never)]
     pub fn display_mode(mut self, mode: PaneDisplayMode) -> Self {
         self.display_mode = mode;
         if mode == PaneDisplayMode::LeftCompact {

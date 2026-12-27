@@ -73,18 +73,21 @@ impl CellEditor {
 
     /// Checked before committing. An error keeps the editor open and shows the
     /// message.
+    #[inline(never)]
     pub fn validate(mut self, check: impl Fn() -> Result<(), String> + 'static) -> Self {
         self.validate = Some(Box::new(check));
         self
     }
 
     /// Runs when the edit is accepted.
+    #[inline(never)]
     pub fn on_commit(mut self, commit: impl FnOnce() + 'static) -> Self {
         self.commit = Some(Box::new(commit));
         self
     }
 
     /// Runs when the edit is dropped: Escape, or the row went away.
+    #[inline(never)]
     pub fn on_cancel(mut self, cancel: impl FnOnce() + 'static) -> Self {
         self.cancel = Some(Box::new(cancel));
         self

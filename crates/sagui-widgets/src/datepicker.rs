@@ -54,6 +54,7 @@ macro_rules! date_methods {
         crate::textbox::input_style_method!(setup.style);
 
         /// Shown while the field is empty.
+        #[inline(never)]
         pub fn placeholder(mut self, text: impl crate::label::IntoTextSource) -> Self {
             self.setup.placeholder = text.into_text_source();
             self
@@ -61,6 +62,7 @@ macro_rules! date_methods {
 
         /// Shows a button that empties the field. A value that cannot be empty
         /// gets none.
+        #[inline(never)]
         pub fn clearable(mut self) -> Self {
             self.setup.clearable = true.into_reactive();
             self
@@ -68,6 +70,7 @@ macro_rules! date_methods {
 
         /// The date can be focused, selected and copied, but not changed. No
         /// button is shown and the calendar does not open.
+        #[inline(never)]
         pub fn read_only(
             mut self,
             read_only: impl sagui_core::reactive::IntoReactive<bool>,
@@ -77,6 +80,7 @@ macro_rules! date_methods {
         }
 
         /// The default is as wide as the field's text and buttons need.
+        #[inline(never)]
         pub fn width(mut self, width: impl sagui_core::reactive::IntoReactive<f64>) -> Self {
             self.setup.width = Some(width.into_reactive());
             self.hug_width()
@@ -131,6 +135,7 @@ impl<T: DateValue> DatePicker<T> {
 
     /// Marks an optional value as required, with the localized message while it
     /// is empty. A value that cannot be empty always passes.
+    #[inline(never)]
     pub fn required(mut self) -> Self {
         self.options.require(|value| value.date().is_none());
         self

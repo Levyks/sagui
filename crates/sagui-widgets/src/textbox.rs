@@ -236,6 +236,7 @@ impl FieldSetup {
 macro_rules! text_field_methods {
     () => {
         /// A hint shown while the field is empty.
+        #[inline(never)]
         pub fn placeholder(mut self, text: impl crate::label::IntoTextSource) -> Self {
             self.field.placeholder = text.into_text_source();
             self.field.placeholder_key = None;
@@ -243,18 +244,21 @@ macro_rules! text_field_methods {
         }
 
         /// The text size in DIP. The default is the body size of the theme.
+        #[inline(never)]
         pub fn font_size(mut self, size: impl Into<f64>) -> Self {
             self.field.font_size = Some(size.into());
             self
         }
 
         /// The default is 240 DIP.
+        #[inline(never)]
         pub fn width(mut self, width: impl sagui_core::reactive::IntoReactive<f64>) -> Self {
             self.field.width = width.into_reactive();
             self.hug_width()
         }
 
         /// The text can be focused, selected and copied, but not changed.
+        #[inline(never)]
         pub fn read_only(
             mut self,
             read_only: impl sagui_core::reactive::IntoReactive<bool>,
@@ -266,6 +270,7 @@ macro_rules! text_field_methods {
         /// The longest text that can be typed or pasted, counted in grapheme
         /// clusters (what a user sees as one character). Longer text written by
         /// the application is shown whole.
+        #[inline(never)]
         pub fn max_length(mut self, max: usize) -> Self {
             self.field.max_length = Some(max);
             self
@@ -273,6 +278,7 @@ macro_rules! text_field_methods {
 
         /// Shows the number of characters under the field, with the limit of
         /// [`max_length`](Self::max_length) if there is one.
+        #[inline(never)]
         pub fn show_count(mut self) -> Self {
             self.field.show_count = true;
             self
@@ -280,6 +286,7 @@ macro_rules! text_field_methods {
 
         /// Drops typed and pasted characters for which `accept` returns false.
         /// Text composed with an input method appears only once committed.
+        #[inline(never)]
         pub fn accept(mut self, accept: impl Fn(char) -> bool + 'static) -> Self {
             self.field.accept = Some(std::rc::Rc::new(accept));
             self
@@ -317,6 +324,7 @@ impl TextBox {
     input_style_method!(field.style);
 
     /// Sets placeholder text that follows the tree's active locale.
+    #[inline(never)]
     pub fn localized_placeholder(mut self, message: Message) -> Self {
         self.field.placeholder_key = Some(message);
         self
@@ -344,6 +352,7 @@ impl TextBox {
     /// let city = signal(String::new());
     /// let view = text_box(city).suggestions(signal(vec!["Porto", "Recife"]));
     /// ```
+    #[inline(never)]
     pub fn suggestions<T: crate::Choice>(
         mut self,
         source: impl crate::IntoSource<T> + 'static,
@@ -354,12 +363,14 @@ impl TextBox {
 
     /// Attaches a [`TextHandle`]: the selection, edits and scrolling, from the
     /// application.
+    #[inline(never)]
     pub fn text_handle(mut self, handle: TextHandle) -> Self {
         self.field.link = Some(handle.link());
         self
     }
 
     /// Shows a button that empties the field.
+    #[inline(never)]
     pub fn clearable(mut self, enabled: impl IntoReactive<bool>) -> Self {
         self.clearable = enabled.into_reactive();
         self
@@ -376,6 +387,7 @@ impl TextBox {
     /// text_input(cpf).mask("000.000.000-00")
     ///     .validate(|v| if v.len() == 11 { Ok(()) } else { Err("Incomplete") })
     /// ```
+    #[inline(never)]
     pub fn mask(mut self, pattern: impl Into<String>) -> Self {
         self.mask = Some(pattern.into());
         self

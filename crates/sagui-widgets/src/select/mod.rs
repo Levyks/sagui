@@ -771,6 +771,7 @@ pub fn select_of<T: Choice>(source: impl IntoSource<T> + 'static) -> Select<T, T
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static, R> Select<T, K, Option<K>, R> {
     /// The chosen key.
+    #[inline(never)]
     pub fn selected(mut self, value: impl Bind<Option<K>>) -> Self {
         self.value = Some(value.bind());
         self
@@ -828,17 +829,20 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
     common_height!();
 
     /// The text of an item, borrowed from it. Strings need none.
+    #[inline(never)]
     pub fn label(self, f: impl Fn(&T) -> &str + 'static) -> Self {
         self.format_label(move |item| f(item).to_owned())
     }
 
     /// Like [`label`](Self::label) for computed text.
+    #[inline(never)]
     pub fn format_label(mut self, f: impl Fn(&T) -> String + 'static) -> Self {
         self.config.label = Rc::new(f);
         self
     }
 
     /// Shown muted while nothing is chosen.
+    #[inline(never)]
     pub fn placeholder(mut self, text: impl IntoTextSource) -> Self {
         self.placeholder = text.into_text_source();
         self
@@ -847,12 +851,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
     crate::textbox::input_style_method!(style);
 
     /// Hides local items the function rejects. Signals it reads are tracked.
+    #[inline(never)]
     pub fn filter(mut self, f: impl Fn(&T) -> bool + 'static) -> Self {
         self.filter = Some(Rc::new(f));
         self
     }
 
     /// Items that are listed but cannot be chosen.
+    #[inline(never)]
     pub fn disabled_if(mut self, f: impl Fn(&T) -> bool + 'static) -> Self {
         self.config.disabled = Some(Rc::new(f));
         self
@@ -860,6 +866,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
 
     /// Puts items with the same text under a heading that stays at the top while
     /// they scroll.
+    #[inline(never)]
     pub fn group_by<S: Into<String>>(mut self, f: impl Fn(&T) -> S + 'static) -> Self {
         self.group = Some(Grouping::new(Rc::new(move |item| f(item).into())));
         self
@@ -869,6 +876,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
     /// [`Row`] to read the item through and an [`OptionState`]. Keep
     /// [`label`](Self::label) set: it is the item's accessible name, what typing
     /// matches and what the closed field shows.
+    #[inline(never)]
     pub fn option<W: View + 'static>(
         mut self,
         f: impl Fn(Row<T>, OptionState) -> W + 'static,
@@ -881,6 +889,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
 
     /// Shows the chosen item in the closed field with a view of your own. Only
     /// for one item, and only while the item is among the items.
+    #[inline(never)]
     pub fn value_view<W: View + 'static>(mut self, f: impl Fn(Row<T>) -> W + 'static) -> Self {
         self.config.value_view = Some(value_setup(Rc::new(move |row| f(row).boxed())));
         self
@@ -888,12 +897,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
 
     /// Shown in the dropdown when there is nothing to list, instead of "No
     /// items".
+    #[inline(never)]
     pub fn empty<W: View + 'static>(mut self, f: impl Fn() -> W + 'static) -> Self {
         self.config.rules.empty = Some(Rc::new(move || f().boxed()));
         self
     }
 
     /// Shown in the dropdown while items load, instead of "Loading…".
+    #[inline(never)]
     pub fn loading<W: View + 'static>(mut self, f: impl Fn() -> W + 'static) -> Self {
         self.config.rules.loading = Some(Rc::new(move || f().boxed()));
         self
@@ -903,6 +914,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
     /// when the loader gave none) and a function that tries again. Enter tries
     /// again too while nothing is listed. Default: the message and a Retry
     /// button.
+    #[inline(never)]
     pub fn failed<W: View + 'static>(
         mut self,
         f: impl Fn(String, Rc<dyn Fn()>) -> W + 'static,
@@ -913,6 +925,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
 
     /// The text for a chosen key whose item has not been seen, such as a value
     /// read from a database before its page is loaded. Default: "…".
+    #[inline(never)]
     pub fn missing_label(mut self, f: impl Fn(&K) -> String + 'static) -> Self {
         self.config.rules.missing = Some(Rc::new(f));
         self
@@ -920,6 +933,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
 
     /// Type in the field to search, ignoring case and accents. Local items are
     /// filtered, a remote source gets the text in its query.
+    #[inline(never)]
     pub fn search(mut self) -> Self {
         if self.search.is_none() {
             self.search = Some(Search {
@@ -934,6 +948,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
 
     /// [`search`](Self::search) with your own rule for local items. The text is
     /// in lower case.
+    #[inline(never)]
     pub fn search_by(mut self, f: impl Fn(&T, &str) -> bool + 'static) -> Self {
         self = self.search();
         if let Some(search) = &mut self.search {
@@ -944,6 +959,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
     }
 
     /// A button that removes the choice, also on the Delete key.
+    #[inline(never)]
     pub fn clearable(mut self) -> Self {
         self.clearable = true;
         self
@@ -953,6 +969,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
     /// “text”". The function returns the key for the text, or `None` to refuse
     /// it; add the item to your source from [`on_change`](Self::on_change).
     /// Turns [`search`](Self::search) on.
+    #[inline(never)]
     pub fn allow_custom(mut self, f: impl Fn(&str) -> Option<K> + 'static) -> Self {
         self = self.search();
         self.config.rules.custom = Some(Rc::new(f));
@@ -964,6 +981,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
 
     /// The most items that can be chosen with
     /// [`selected_many`](Self::selected_many). The others are disabled then.
+    #[inline(never)]
     pub fn max_selected(mut self, items: usize) -> Self {
         self.config.rules.max = items;
         self
@@ -972,6 +990,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
     /// With [`selected_many`](Self::selected_many), a first row that chooses or
     /// removes every item the search shows. A remote source only offers the
     /// loaded ones.
+    #[inline(never)]
     pub fn select_all(mut self) -> Self {
         self.config.rules.select_all = Some(select_all_command);
         self.config.rules.wrap = Some(wrap);
@@ -980,24 +999,28 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
 
     /// How many rows of chips the field grows to before it shows "+3"
     /// (default 2).
+    #[inline(never)]
     pub fn max_chip_rows(mut self, rows: usize) -> Self {
         self.chip_rows = rows;
         self
     }
 
     /// The caption of the control. ([`label`](Self::label) names the items.)
+    #[inline(never)]
     pub fn field_label(mut self, text: impl IntoTextSource) -> Self {
         self.options.label = Some(crate::stack::caption(text));
         self
     }
 
     /// Text under the field.
+    #[inline(never)]
     pub fn hint(mut self, text: impl IntoTextSource) -> Self {
         self.options.hint = Some(text.into_text_source());
         self
     }
 
     /// An error from outside, such as from a server.
+    #[inline(never)]
     pub fn validation_error(mut self, error: impl IntoReactive<Option<ValidationError>>) -> Self {
         self.options.error = Some(error.into_reactive());
         self

@@ -177,6 +177,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     common_height!();
 
     /// The columns, in order. Calling it again adds more.
+    #[inline(never)]
     pub fn columns(mut self, columns: impl IntoIterator<Item = Column<T>>) -> Self {
         self.columns.extend(columns);
         self
@@ -184,12 +185,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
 
     /// Keeps sort, widths, order and visibility in a handle the application
     /// can read, set and save.
+    #[inline(never)]
     pub fn state(mut self, state: TableState) -> Self {
         self.plain.parts.state = Some(state);
         self
     }
 
     /// The selected key. Next to `.selected_many`, the key last addressed.
+    #[inline(never)]
     pub fn selected(mut self, value: impl Bind<Option<K>>) -> Self {
         self.plain.single = Some(value.bind());
         self
@@ -197,6 +200,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
 
     /// Any number of rows. Ctrl toggles one, Shift takes a range in the order
     /// shown.
+    #[inline(never)]
     pub fn selected_many<C: SelectedKeys<K>>(mut self, value: impl Bind<C>) -> Self {
         self.plain.multi = Some(C::selection(value.bind()));
         self
@@ -205,6 +209,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// Like `.selected_many`, but "select all" on a remote source also means
     /// the rows that are not loaded. Replaces `.selected` and
     /// `.selected_many`.
+    #[inline(never)]
     pub fn selection(mut self, value: impl Bind<TableSelection<K>>) -> Self {
         let value = value.bind();
         self.plain.matching = Some(Box::new(move || {
@@ -218,6 +223,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
 
     /// Shows only the items the predicate accepts. Signals it reads are
     /// tracked. A remote source is never filtered here.
+    #[inline(never)]
     pub fn filter(mut self, predicate: impl Fn(&T) -> bool + 'static) -> Self {
         self.filter = Some(Rc::new(predicate));
         self
@@ -229,6 +235,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// matched. Empty text shows everything, and [`filter`](Self::filter) still
     /// applies. With a remote source the text is sent to the loader as
     /// [`Query::text`](crate::Query) instead.
+    #[inline(never)]
     pub fn filter_text(mut self, text: impl IntoReactive<String>) -> Self {
         let text = text.into_reactive();
         self.search = Some(Box::new(move |engine, columns, marks| {
@@ -257,6 +264,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     ///     .columns([Column::text("Message", |line: &(u64, String)| &line.1)])
     ///     .immutable_rows();
     /// ```
+    #[inline(never)]
     pub fn immutable_rows(mut self) -> Self {
         self.immutable = Some(Engine::set_immutable);
         self
@@ -276,12 +284,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     ///     .columns([Column::text("Name", |name: &String| name)])
     ///     .shown_into(shown);
     /// ```
+    #[inline(never)]
     pub fn shown_into(mut self, count: RwSignal<usize>) -> Self {
         self.plain.shown = Some((count, crate::engine::count_into));
         self
     }
 
     /// Rows that cannot be selected, activated or edited.
+    #[inline(never)]
     pub fn disabled_if(mut self, predicate: impl Fn(&T) -> bool + 'static) -> Self {
         self.disabled_rows = Some(Rc::new(predicate));
         self
@@ -289,17 +299,20 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
 
     /// The name of a row for accessibility and tests. Default: the first
     /// column.
+    #[inline(never)]
     pub fn label(self, label: impl Fn(&T) -> &str + 'static) -> Self {
         self.format_label(move |item| label(item).to_owned())
     }
 
     /// The name of a row for accessibility and tests, made when needed.
+    #[inline(never)]
     pub fn format_label(mut self, label: impl Fn(&T) -> String + 'static) -> Self {
         self.label = Some(Rc::new(label));
         self
     }
 
     /// The height of every row. Default: the theme's row height.
+    #[inline(never)]
     pub fn row_height(mut self, height: impl Into<f64>) -> Self {
         self.plain.parts.row_height = Some(height.into().max(16.));
         self
@@ -307,12 +320,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
 
     /// A height for each row. It is asked of every row when the data changes,
     /// so it should be cheap.
+    #[inline(never)]
     pub fn row_heights(mut self, height: impl Fn(&T) -> f64 + 'static) -> Self {
         self.height = Some(Rc::new(height));
         self
     }
 
     /// A hairline under each row.
+    #[inline(never)]
     pub fn row_lines(mut self) -> Self {
         self.plain.parts.row_lines = true;
         self
@@ -320,6 +335,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
 
     /// Arrow keys move a cursor over cells instead of rows. Enter edits the
     /// cell or goes into its view, and Escape comes back.
+    #[inline(never)]
     pub fn cell_navigation(mut self) -> Self {
         self.plain.parts.cell_navigation = true;
         self
@@ -333,6 +349,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// Rows do not move while the table is sorted, filtered to fewer rows,
     /// grouped or remote, since what it shows is then not the order being changed.
     /// See [`Table::reorder_in_any_view`].
+    #[inline(never)]
     pub fn on_reorder(mut self, report: impl Fn(crate::Reorder<K>) + 'static) -> Self {
         self.plain.reorder = Some(reorder::plugin(Rc::new(report)));
         self
@@ -340,11 +357,13 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// Lets `on_reorder` move rows while sorted, filtered, grouped or remote too.
     /// The target and side are then those on screen, for the application to make
     /// sense of.
+    #[inline(never)]
     pub fn reorder_in_any_view(mut self, any: bool) -> Self {
         self.plain.reorder_any_view = any;
         self
     }
     /// Runs on a double click or Enter on a row.
+    #[inline(never)]
     pub fn on_activate(mut self, activate: impl Fn(K) + 'static) -> Self {
         self.plain.on_activate = Some(Rc::new(activate));
         self
@@ -369,6 +388,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     ///     .on_activate(|name| println!("open {name}"))
     ///     .activate_on_click();
     /// ```
+    #[inline(never)]
     pub fn activate_on_click(mut self) -> Self {
         self.plain.parts.open = Some(opening::plugin);
         self
@@ -388,6 +408,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     ///     .columns([Column::text("Name", |name: &String| name)])
     ///     .max_rows(8);
     /// ```
+    #[inline(never)]
     pub fn max_rows(mut self, rows: usize) -> Self {
         self.plain.parts.max_rows = Some((rows.max(1), rows_height::plugin));
         self
@@ -404,6 +425,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     ///     .columns([Column::text("Name", |name: &String| name)])
     ///     .frameless();
     /// ```
+    #[inline(never)]
     pub fn frameless(mut self) -> Self {
         self.plain.parts.frameless = true;
         self
@@ -412,6 +434,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// The space between the left and right edge of the table and its columns, in
     /// DIPs. The highlight of a row covers it. Default: none for a
     /// [`frameless`](Self::frameless) table, else the padding of the theme's menus.
+    #[inline(never)]
     pub fn edge_padding(mut self, padding: impl Into<f64>) -> Self {
         self.plain.parts.edge_padding = Some(padding.into().max(0.0));
         self
@@ -438,6 +461,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// )))
     /// .padding(Insets::new(1.0, 1.0, 1.0, 1.0));
     /// ```
+    #[inline(never)]
     pub fn corner_radii(mut self, radii: impl Into<RoundedRectRadii>) -> Self {
         self.plain.parts.corners = Some(radii.into());
         self
@@ -455,6 +479,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     ///     .columns([Column::number("Used", |n: &u32| *n)])
     ///     .row_tone(|n| (*n >= 100).then_some(BadgeTone::Warning));
     /// ```
+    #[inline(never)]
     pub fn row_tone(mut self, tone: impl Fn(&T) -> Option<BadgeTone> + 'static) -> Self {
         self.tone = Some(Box::new(move |engine| tone::paint(engine, tone)));
         self
@@ -476,6 +501,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     ///         weight: FontWeight::Bold,
     ///     });
     /// ```
+    #[inline(never)]
     pub fn header_style(mut self, style: TextStyle) -> Self {
         self.plain.parts.header_style = Some(style);
         self
@@ -492,6 +518,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     ///     .columns([Column::text("Name", |name: &String| name)])
     ///     .cell_padding(6.0);
     /// ```
+    #[inline(never)]
     pub fn cell_padding(mut self, padding: impl Into<f64>) -> Self {
         self.plain.parts.cell_padding = Some(padding.into().max(0.));
         self
@@ -499,6 +526,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
 
     /// The context menu of a row: right click, the menu key or Shift+F10. The
     /// row is selected first, so the menu can act on the selection.
+    #[inline(never)]
     pub fn row_menu(mut self, menu: impl Fn(&T) -> Vec<MenuItem> + 'static) -> Self {
         self.row_menu = Some((Rc::new(menu), menu::RowMenu::plugin));
         self
@@ -506,6 +534,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
 
     /// A view that opens under a row from a chevron column. Its height is the
     /// view's own.
+    #[inline(never)]
     pub fn detail<V: View + 'static>(mut self, detail: impl Fn(Row<T>) -> V + 'static) -> Self {
         self.detail = Some(Rc::new(move |row| detail(row).boxed()));
         self
@@ -515,6 +544,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// column footers of the group. Groups are in order of first appearance. A
     /// remote source keeps its order and gets a header wherever the label
     /// changes.
+    #[inline(never)]
     pub fn group_by(mut self, label: impl Fn(&T) -> String + 'static) -> Self {
         self.group = Some(Grouping::new(Rc::new(label)));
         self
@@ -522,6 +552,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
 
     /// Lets the user drag headers to reorder columns and choose from the
     /// header's context menu which ones show.
+    #[inline(never)]
     pub fn configurable_columns(mut self) -> Self {
         self.plain.parts.configurable =
             Some(|columns| Box::new(configure::Configure::new(columns)));
@@ -530,12 +561,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
 
     /// Ctrl+C copies the selected rows as tab separated text, or the cell
     /// under the cursor with `.cell_navigation()`.
+    #[inline(never)]
     pub fn copyable(mut self) -> Self {
         self.plain.parts.copy = Some(|headers| Box::new(copy::Copy { headers }));
         self
     }
 
     /// Like [`copyable`](Self::copyable), with the column titles as first line.
+    #[inline(never)]
     pub fn copy_headers(mut self) -> Self {
         self.plain.parts.copy_headers = true;
         self.copyable()
@@ -553,12 +586,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     ///     .columns([Column::text("Message", |line: &(u64, String)| &line.1)])
     ///     .follow_end(true);
     /// ```
+    #[inline(never)]
     pub fn follow_end(mut self, follow: bool) -> Self {
         self.plain.parts.follow_end = follow;
         self
     }
 
     /// Lets the application read and move the position, and scroll to a key.
+    #[inline(never)]
     pub fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
         self.plain.parts.scroll = Some(handle);
         // Counting the new rows is only for who holds a handle.
@@ -567,12 +602,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     }
 
     /// Shown instead of rows when there are none. Default: "No items".
+    #[inline(never)]
     pub fn empty<V: View + 'static>(mut self, view: impl Fn() -> V + 'static) -> Self {
         self.plain.parts.slots.empty = Some(Rc::new(move || view().boxed()));
         self
     }
 
     /// Shown while a remote source loads its first rows.
+    #[inline(never)]
     pub fn loading<V: View + 'static>(mut self, view: impl Fn() -> V + 'static) -> Self {
         self.plain.parts.slots.loading = Some(Rc::new(move || view().boxed()));
         self
@@ -581,6 +618,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// Shown when a remote source failed before giving rows. Gets the message
     /// and a function that asks again. A later page that fails is reported in
     /// a strip over the last rows.
+    #[inline(never)]
     pub fn failed<V: View + 'static>(
         mut self,
         view: impl Fn(String, Rc<dyn Fn()>) -> V + 'static,

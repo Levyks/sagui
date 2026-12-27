@@ -131,12 +131,14 @@ impl SimpleDate {
     }
 
     /// The date `days` later, or earlier when negative.
+    #[inline(never)]
     pub fn add_days(self, days: i64) -> Self {
         Self::from_number(self.number() + days)
     }
 
     /// The same day `months` later or earlier. A day the month does not have
     /// becomes its last one: 31 January plus one month is the end of February.
+    #[inline(never)]
     pub fn add_months(self, months: i32) -> Self {
         let total = self.year * 12 + i32::from(self.month) - 1 + months;
         let (year, month) = (total.div_euclid(12), total.rem_euclid(12) as u8 + 1);

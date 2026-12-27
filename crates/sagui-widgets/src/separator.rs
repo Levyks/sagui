@@ -37,11 +37,13 @@ pub fn vseparator() -> Separator {
 }
 
 impl Separator {
+    #[inline(never)]
     pub fn thickness(mut self, px: f64) -> Self {
         self.thickness = px.max(1.0);
         self
     }
 
+    #[inline(never)]
     pub fn line_margin(mut self, px: f64) -> Self {
         self.margin = Some(px.max(0.0));
         self

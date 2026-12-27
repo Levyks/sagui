@@ -46,12 +46,14 @@ pub fn glyph(kind: GlyphKind) -> Glyph {
 }
 
 impl Glyph {
+    #[inline(never)]
     pub fn size(mut self, size: impl Into<f64>) -> Self {
         let size = size.into();
         self.size = Some(size.max(8.0));
         self
     }
 
+    #[inline(never)]
     pub fn color(mut self, color: Color) -> Self {
         self.color = Some(color);
         self
@@ -304,6 +306,7 @@ pub fn prompt_icon(kind: PromptIconKind) -> PromptIcon {
 }
 
 impl PromptIcon {
+    #[inline(never)]
     pub fn size(mut self, size: impl Into<f64>) -> Self {
         let size = size.into();
         self.size = Some(size.max(16.0));

@@ -180,10 +180,12 @@ pub fn radio_button<T: PartialEq + Clone + 'static>(
 impl<T: PartialEq + Clone + 'static> RadioButton<T> {
     /// Called with this button's value when the user chooses it and it was not
     /// chosen already. Application writes are excluded.
+    #[inline(never)]
     pub fn on_change(self, mut handler: impl FnMut(T) + 'static) -> Self {
         self.on_change_with(move |value, _| handler(value))
     }
     /// Like [`on_change`](Self::on_change), with the event context.
+    #[inline(never)]
     pub fn on_change_with(mut self, handler: impl FnMut(T, &mut Cx<'_>) + 'static) -> Self {
         self.change = Some(Box::new(handler));
         self
@@ -193,6 +195,7 @@ impl<T: PartialEq + Clone + 'static> RadioButton<T> {
     /// pointer it is called for the hovered and the resting state and the two
     /// are blended. A disabled radio keeps the disabled colours. A `radius`
     /// below half of `check.size` squares the circle off.
+    #[inline(never)]
     pub fn style(
         mut self,
         f: impl Fn(CheckStyle, &Theme, NodeFlags, bool) -> CheckStyle + 'static,
@@ -200,6 +203,7 @@ impl<T: PartialEq + Clone + 'static> RadioButton<T> {
         self.style = restyle(f);
         self
     }
+    #[inline(never)]
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
         self.font_size = Some(size.into_reactive());
         self
@@ -512,30 +516,36 @@ macro_rules! choice_methods {
     () => {
         /// The text of each option, borrowed from it. It is also its accessible
         /// name. Strings need none.
+        #[inline(never)]
         pub fn label(self, f: impl Fn(&T) -> &str + 'static) -> Self {
             self.format_label(move |item| f(item).to_owned())
         }
         /// Like [`label`](Self::label) for text that has to be built.
+        #[inline(never)]
         pub fn format_label(mut self, f: impl Fn(&T) -> String + 'static) -> Self {
             self.choices.label = std::rc::Rc::new(f);
             self
         }
         /// Options for which this is `true` cannot be chosen. Signals read here
         /// are followed.
+        #[inline(never)]
         pub fn disabled_if(mut self, f: impl Fn(&T) -> bool + 'static) -> Self {
             self.choices.disabled = Some(Box::new(f));
             self
         }
         /// The caption above the control and its accessible name.
+        #[inline(never)]
         pub fn field_label(mut self, text: impl crate::label::IntoTextSource) -> Self {
             self.choices.options.label = Some(crate::stack::caption(text));
             self
         }
+        #[inline(never)]
         pub fn hint(mut self, text: impl crate::label::IntoTextSource) -> Self {
             self.choices.options.hint = Some(text.into_text_source());
             self
         }
         /// Adds a rule for the value chosen; the message of an error is shown under the control.
+        #[inline(never)]
         pub fn validate<E: Into<sagui_core::reactive::ValidationError>>(
             mut self,
             f: impl Fn(&T) -> Result<(), E> + 'static,
@@ -547,6 +557,7 @@ macro_rules! choice_methods {
             self
         }
         /// A check that takes time; see the same method on the inputs.
+        #[inline(never)]
         pub fn validate_async(
             mut self,
             check: impl Fn(&T, crate::form::ValidationReply) + 'static,
@@ -554,6 +565,7 @@ macro_rules! choice_methods {
             self.choices.options.check_later(check);
             self
         }
+        #[inline(never)]
         pub fn validation_error(
             mut self,
             error: impl sagui_core::reactive::IntoReactive<
@@ -565,9 +577,11 @@ macro_rules! choice_methods {
         }
         /// Called when the user chooses another option. Application writes are
         /// excluded.
+        #[inline(never)]
         pub fn on_change(self, mut handler: impl FnMut(T) + 'static) -> Self {
             self.on_change_with(move |value, _| handler(value))
         }
+        #[inline(never)]
         pub fn on_change_with(
             mut self,
             handler: impl FnMut(T, &mut sagui_core::tree::Cx<'_>) + 'static,
@@ -972,6 +986,7 @@ impl<T: Clone + PartialEq + 'static> RadioGroup<T> {
     /// pointer it is called for the hovered and the resting state and the two
     /// are blended. A disabled radio keeps the disabled colours. A `radius`
     /// below half of `check.size` squares the circle off.
+    #[inline(never)]
     pub fn style(
         mut self,
         f: impl Fn(CheckStyle, &Theme, NodeFlags, bool) -> CheckStyle + 'static,
@@ -981,6 +996,7 @@ impl<T: Clone + PartialEq + 'static> RadioGroup<T> {
     }
 
     /// Lays the radios in a row instead of a column.
+    #[inline(never)]
     pub fn horizontal(mut self) -> Self {
         self.horizontal = true;
         self

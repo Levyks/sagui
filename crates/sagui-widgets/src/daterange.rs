@@ -42,6 +42,7 @@ impl DateRangePicker {
     date_methods!();
 
     /// Marks the field as required, with the localized message while it is empty.
+    #[inline(never)]
     pub fn required(mut self) -> Self {
         self.options.require(Option::is_none);
         self
@@ -50,6 +51,7 @@ impl DateRangePicker {
     /// Named ranges offered under the calendar, such as the last seven days:
     /// `[("Last 7 days", (today.add_days(-6), today))]` with
     /// `let today = SimpleDate::today()`.
+    #[inline(never)]
     pub fn presets<L: IntoTextSource>(
         mut self,
         presets: impl IntoIterator<Item = (L, (SimpleDate, SimpleDate))>,

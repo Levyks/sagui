@@ -74,12 +74,14 @@ impl TimeInput {
     crate::form::input_methods!(Option<SimpleTime>);
 
     /// Marks the field as required, with the localized message while it is empty.
+    #[inline(never)]
     pub fn required(mut self) -> Self {
         self.options.require(Option::is_none);
         self
     }
 
     /// Adds a segment for the seconds, which are zero while it is left empty.
+    #[inline(never)]
     pub fn seconds(mut self) -> Self {
         self.seconds = true;
         self
@@ -87,42 +89,49 @@ impl TimeInput {
 
     /// The arrows move the minutes between multiples of `step`, from 1 to 30.
     /// Any minute can still be typed.
+    #[inline(never)]
     pub fn step_minutes(mut self, step: u8) -> Self {
         self.step_minutes = step.clamp(1, 30);
         self
     }
 
     /// The time can be focused and copied, but not changed.
+    #[inline(never)]
     pub fn read_only(mut self, read_only: impl IntoReactive<bool>) -> Self {
         self.read_only = read_only.into_reactive();
         self
     }
 
     /// Shows a button that empties the field.
+    #[inline(never)]
     pub fn clearable(mut self) -> Self {
         self.clearable = true;
         self
     }
 
     /// Shown while the field is empty and not focused.
+    #[inline(never)]
     pub fn placeholder(mut self, text: impl crate::label::IntoTextSource) -> Self {
         self.placeholder = Some(text.into_text_source());
         self
     }
 
     /// The earliest time accepted. An earlier one is kept and shown as an error.
+    #[inline(never)]
     pub fn min(mut self, time: impl IntoReactive<SimpleTime>) -> Self {
         self.min = Some(time.into_reactive());
         self
     }
 
     /// The latest time accepted. A later one is kept and shown as an error.
+    #[inline(never)]
     pub fn max(mut self, time: impl IntoReactive<SimpleTime>) -> Self {
         self.max = Some(time.into_reactive());
         self
     }
 
     /// The default fits the segments.
+    #[inline(never)]
     pub fn width(mut self, width: impl IntoReactive<f64>) -> Self {
         self.width = Some(width.into_reactive());
         self.hug_width()

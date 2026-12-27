@@ -350,6 +350,7 @@ impl<T: NumberValue> NumericUpDown<T> {
 
     /// Marks an optional value as required, with the localized message while it is
     /// empty. A value that cannot be empty always passes.
+    #[inline(never)]
     pub fn required(mut self) -> Self {
         self.options.require(|value| value.number().is_none());
         self
@@ -357,6 +358,7 @@ impl<T: NumberValue> NumericUpDown<T> {
 
     /// Smallest and largest value the field accepts. A maximum below the minimum
     /// counts as the minimum.
+    #[inline(never)]
     pub fn range(
         mut self,
         min: impl IntoReactive<T::Scalar>,
@@ -368,12 +370,14 @@ impl<T: NumberValue> NumericUpDown<T> {
     }
 
     /// What the buttons and keys add or take away. The default is 1.
+    #[inline(never)]
     pub fn step(mut self, step: impl IntoReactive<T::Scalar>) -> Self {
         self.step = scalar(step);
         self
     }
 
     /// Decimal places of a floating point value, at most 6. The default is 0.
+    #[inline(never)]
     pub fn decimals(mut self, decimals: impl IntoReactive<usize>) -> Self {
         self.decimals = decimals.into_reactive().map(|decimals| decimals.min(6));
         self
@@ -381,6 +385,7 @@ impl<T: NumberValue> NumericUpDown<T> {
 
     /// Whether a typed number outside the range is moved to the nearest limit
     /// when the field is left. The default is false: it is kept, with an error.
+    #[inline(never)]
     pub fn clamp(mut self, clamp: bool) -> Self {
         self.clamp = clamp;
         self
@@ -388,24 +393,28 @@ impl<T: NumberValue> NumericUpDown<T> {
 
     /// Whether thousands are separated. The default is true; turn it off for
     /// years, ports and other numbers that are names.
+    #[inline(never)]
     pub fn grouping(mut self, grouping: bool) -> Self {
         self.grouping = grouping;
         self
     }
 
     /// A hint shown while the field is empty.
+    #[inline(never)]
     pub fn placeholder(mut self, text: impl crate::label::IntoTextSource) -> Self {
         self.placeholder = Some(text.into_text_source());
         self
     }
 
     /// The value can be focused, selected and copied, but not changed.
+    #[inline(never)]
     pub fn read_only(mut self, read_only: impl IntoReactive<bool>) -> Self {
         self.read_only = read_only.into_reactive();
         self
     }
 
     /// The default is 130 DIP.
+    #[inline(never)]
     pub fn width(mut self, width: impl IntoReactive<f64>) -> Self {
         self.width = width.into_reactive().map(|width| width.max(64.0));
         self.hug_width()

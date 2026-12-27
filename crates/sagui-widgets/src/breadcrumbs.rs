@@ -43,18 +43,21 @@ pub fn crumb(label: impl IntoTextSource) -> Crumb {
 impl Crumb {
     /// What going to this step does. The last step is where the user already is, and
     /// is never pressed.
+    #[inline(never)]
     pub fn on_click(mut self, f: impl FnMut() + 'static) -> Self {
         self.press = Some(Rc::new(RefCell::new(f)));
         self
     }
 
     /// A step that is off is shown dimmed and cannot be pressed.
+    #[inline(never)]
     pub fn enabled(mut self, enabled: impl IntoReactive<bool>) -> Self {
         self.enabled = enabled.into_reactive();
         self
     }
 
     /// A picture before the name: a vector icon, or a short text.
+    #[inline(never)]
     pub fn icon(mut self, icon: impl IntoItemIcon) -> Self {
         self.icon = Some(icon.into_item_icon());
         self

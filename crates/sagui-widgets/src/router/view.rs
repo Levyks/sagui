@@ -38,6 +38,7 @@ impl<R: Clone + PartialEq + 'static> RouterView<R> {
     /// How many pages stay as they were left, the one on show among them: 10 unless
     /// said otherwise. The ones seen longest ago are built again when they are
     /// returned to.
+    #[inline(never)]
     pub fn keep(mut self, pages: usize) -> Self {
         self.keep = pages.max(1);
         self

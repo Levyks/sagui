@@ -77,11 +77,13 @@ pub struct GridItem<V> {
 }
 
 impl<V> GridItem<V> {
+    #[inline(never)]
     pub fn row_span(mut self, span: usize) -> Self {
         self.placement.row_span = span.max(1);
         self
     }
 
+    #[inline(never)]
     pub fn col_span(mut self, span: usize) -> Self {
         self.placement.col_span = span.max(1);
         self
@@ -180,40 +182,48 @@ pub fn grid<C: GridTuple>(children: C) -> Grid {
 }
 
 impl Grid {
+    #[inline(never)]
     pub fn rows(mut self, rows: impl IntoGridTracks) -> Self {
         self.rows = rows.into_grid_tracks().map(nonempty_tracks);
         self
     }
 
+    #[inline(never)]
     pub fn columns(mut self, cols: impl IntoGridTracks) -> Self {
         self.cols = cols.into_grid_tracks().map(nonempty_tracks);
         self
     }
 
+    #[inline(never)]
     pub fn gap(self, gap: impl IntoReactive<f64> + Clone) -> Self {
         self.spacing(gap)
     }
+    #[inline(never)]
     pub fn spacing(mut self, spacing: impl IntoReactive<f64> + Clone) -> Self {
         self.row_spacing = spacing.clone().into_reactive();
         self.col_spacing = spacing.into_reactive();
         self
     }
 
+    #[inline(never)]
     pub fn row_spacing(mut self, spacing: impl IntoReactive<f64>) -> Self {
         self.row_spacing = spacing.into_reactive();
         self
     }
 
+    #[inline(never)]
     pub fn col_spacing(mut self, spacing: impl IntoReactive<f64>) -> Self {
         self.col_spacing = spacing.into_reactive();
         self
     }
 
+    #[inline(never)]
     pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
         self.padding = padding.into_reactive();
         self
     }
 
+    #[inline(never)]
     pub fn background(mut self, color: impl IntoReactive<Color>) -> Self {
         self.background = color.into_reactive().map(Some);
         self

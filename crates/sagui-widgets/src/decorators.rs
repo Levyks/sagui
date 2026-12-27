@@ -32,21 +32,25 @@ pub fn shadow_decorator<C: View>(child: C) -> ShadowDecorator {
 }
 
 impl ShadowDecorator {
+    #[inline(never)]
     pub fn blur(mut self, radius: f64) -> Self {
         self.blur_radius = radius.max(0.0);
         self
     }
 
+    #[inline(never)]
     pub fn offset(mut self, dx: f64, dy: f64) -> Self {
         self.offset = Point::new(dx, dy);
         self
     }
 
+    #[inline(never)]
     pub fn corner_radius(mut self, radius: f64) -> Self {
         self.corner_radius = Some(radius.max(0.0));
         self
     }
 
+    #[inline(never)]
     pub fn color(mut self, color: Color) -> Self {
         self.color = Some(color);
         self

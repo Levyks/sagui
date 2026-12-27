@@ -181,21 +181,25 @@ pub fn image_view(data: impl IntoReactive<ImageData>) -> Image {
 }
 
 impl Image {
+    #[inline(never)]
     pub fn size(mut self, width: impl IntoReactive<f64>, height: impl IntoReactive<f64>) -> Self {
         self.width = width.into_reactive().map(Some);
         self.height = height.into_reactive().map(Some);
         self
     }
 
+    #[inline(never)]
     pub fn fit(mut self, fit: impl IntoReactive<ImageFit>) -> Self {
         self.fit = fit.into_reactive();
         self
     }
 
+    #[inline(never)]
     pub fn bordered(self) -> Self {
         self.bordered_when(true)
     }
 
+    #[inline(never)]
     pub fn bordered_when(mut self, bordered: impl IntoReactive<bool>) -> Self {
         self.border = bordered.into_reactive();
         self

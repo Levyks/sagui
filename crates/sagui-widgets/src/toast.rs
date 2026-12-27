@@ -158,6 +158,7 @@ impl ToastRef {
     }
 
     /// Adds a button, such as "Undo". Pressing it runs `action` and closes the toast.
+    #[inline(never)]
     pub fn action(self, label: impl Into<String>, action: impl FnMut() + 'static) -> Self {
         let label = label.into();
         let action: Action = Rc::new(RefCell::new(action));
@@ -165,11 +166,13 @@ impl ToastRef {
     }
 
     /// How long it stays. Default 5 seconds.
+    #[inline(never)]
     pub fn duration(self, duration: Duration) -> Self {
         self.edit(|e| e.duration = Some(duration))
     }
 
     /// Stays until the user closes it or [`Toasts::dismiss`] is called.
+    #[inline(never)]
     pub fn persistent(self) -> Self {
         self.edit(|e| e.duration = None)
     }
@@ -248,12 +251,14 @@ pub struct ToastHost {
 
 impl ToastHost {
     /// How many are on screen at once; the rest wait their turn. Default 3.
+    #[inline(never)]
     pub fn max_visible(mut self, count: usize) -> Self {
         self.max_visible = count.max(1);
         self
     }
 
     /// The corner or edge the cards stack at. Default bottom right.
+    #[inline(never)]
     pub fn placement(mut self, placement: ToastPlacement) -> Self {
         self.placement = placement;
         self
@@ -261,6 +266,7 @@ impl ToastHost {
 
     /// Keeps the cards this much further from each edge, for example above the
     /// buttons of a footer.
+    #[inline(never)]
     pub fn inset(mut self, inset: Insets) -> Self {
         self.inset = inset;
         self

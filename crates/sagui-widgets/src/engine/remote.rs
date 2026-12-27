@@ -39,6 +39,7 @@ impl Sort {
     }
 
     /// From the largest value to the smallest.
+    #[inline(never)]
     pub fn descending(mut self) -> Self {
         self.descending = true;
         self
@@ -77,30 +78,35 @@ impl Default for Query {
 
 impl Query {
     /// With this search text.
+    #[inline(never)]
     pub fn text(mut self, text: impl Into<String>) -> Self {
         self.text = text.into();
         self
     }
 
     /// Sorted by `sort` too, after the orders given before.
+    #[inline(never)]
     pub fn sort(mut self, sort: Sort) -> Self {
         self.sort.push(sort);
         self
     }
 
     /// Asking for the rows from `offset` on.
+    #[inline(never)]
     pub fn offset(mut self, offset: usize) -> Self {
         self.offset = offset;
         self
     }
 
     /// Asking for pages of `limit` rows.
+    #[inline(never)]
     pub fn limit(mut self, limit: usize) -> Self {
         self.limit = limit;
         self
     }
 
     /// With the cursor of the page before.
+    #[inline(never)]
     pub fn cursor(mut self, cursor: impl Into<String>) -> Self {
         self.cursor = Some(cursor.into());
         self
@@ -302,12 +308,14 @@ pub fn remote<T>(load: impl Fn(Query, Reply<T>) + 'static) -> Remote<T> {
 
 impl<T> Remote<T> {
     /// Rows asked for at a time (default 50).
+    #[inline(never)]
     pub fn page_size(mut self, rows: usize) -> Self {
         self.page_size = rows.max(1);
         self
     }
 
     /// How long typing must pause before a search is sent (default 250 ms).
+    #[inline(never)]
     pub fn debounce(mut self, delay: Duration) -> Self {
         self.debounce = delay;
         self
@@ -316,6 +324,7 @@ impl<T> Remote<T> {
     /// Asks for the first page as soon as the widget is shown, also in a
     /// `select` or text suggestions, which otherwise wait to be opened. For
     /// short lists: the chosen item then shows its own label from the start.
+    #[inline(never)]
     pub fn preload(mut self) -> Self {
         self.preload = true;
         self
@@ -326,12 +335,14 @@ impl<T> Remote<T> {
     /// the first answer and for a source that answers with
     /// [`page`](Reply::page), which says nothing about it. The old number stays
     /// while a new query is on its way.
+    #[inline(never)]
     pub fn total_into(mut self, total: RwSignal<Option<usize>>) -> Self {
         self.total_into = Some(total);
         self
     }
 
     /// Characters needed before anything is loaded (default 0).
+    #[inline(never)]
     pub fn min_chars(mut self, chars: usize) -> Self {
         self.min_chars = chars;
         self

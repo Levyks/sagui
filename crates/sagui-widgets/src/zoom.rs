@@ -38,6 +38,7 @@ pub struct Zoomable {
 
 impl Zoomable {
     /// The most it is enlarged. Default: 5 times.
+    #[inline(never)]
     pub fn max_zoom(mut self, max: f64) -> Self {
         self.max = max.max(1.0);
         self

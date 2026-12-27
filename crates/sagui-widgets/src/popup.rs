@@ -127,12 +127,14 @@ pub fn popup<A: View, C: View + 'static>(
 }
 
 impl<A, C> Popup<A, C> {
+    #[inline(never)]
     pub fn placement(mut self, placement: PopupPlacement) -> Self {
         self.settings.side = placement;
         self
     }
 
     /// Alignment along the anchor. Default: `Align::Start`.
+    #[inline(never)]
     pub fn align(mut self, align: Align) -> Self {
         self.settings.align = align;
         self
@@ -141,36 +143,42 @@ impl<A, C> Popup<A, C> {
     /// Offset from the placed position. The part pointing away from the anchor is the
     /// gap to it and follows the popup when it flips. Default: the theme's
     /// `gap_label` away from the anchor.
+    #[inline(never)]
     pub fn offset(mut self, dx: f64, dy: f64) -> Self {
         self.settings.offset = Some((dx, dy));
         self
     }
 
     /// Make the popup exactly as wide as its anchor.
+    #[inline(never)]
     pub fn match_width(mut self) -> Self {
         self.settings.match_width = true;
         self
     }
 
     /// The tallest the popup may be. The window always limits it too.
+    #[inline(never)]
     pub fn max_height(mut self, height: f64) -> Self {
         self.settings.max_height = Some(height);
         self
     }
 
     /// Where focus and keys go. Default: `PopupFocus::KeepOwner`.
+    #[inline(never)]
     pub fn focus(mut self, focus: PopupFocus) -> Self {
         self.settings.focus = focus;
         self
     }
 
     /// What closes it. Default: `Dismiss::Light`.
+    #[inline(never)]
     pub fn dismiss(mut self, dismiss: Dismiss) -> Self {
         self.settings.dismiss = dismiss;
         self
     }
 
     /// Block everything behind the popup while it is open.
+    #[inline(never)]
     pub fn modal(mut self) -> Self {
         self.settings.modal = true;
         self
@@ -178,12 +186,14 @@ impl<A, C> Popup<A, C> {
 
     /// The outside press that closes the popup also reaches what is under it.
     /// See `PopupOptions::press_through`.
+    #[inline(never)]
     pub fn press_through(mut self) -> Self {
         self.settings.press_through = true;
         self
     }
 
     /// Runs each time the popup closes, with the reason.
+    #[inline(never)]
     pub fn on_close(mut self, handler: impl Fn(CloseReason) + 'static) -> Self {
         self.settings.on_close = Some(Rc::new(handler));
         self
@@ -191,6 +201,7 @@ impl<A, C> Popup<A, C> {
 
     /// The keys the popup takes while it is the topmost one: return `true` to take a
     /// key. See `PopupOptions::on_key`.
+    #[inline(never)]
     pub fn on_key(
         mut self,
         handler: impl FnMut(&mut Cx<'_>, Key, Modifiers) -> bool + 'static,

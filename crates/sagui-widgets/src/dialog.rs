@@ -109,6 +109,7 @@ pub fn bottom_sheet<V: View + 'static>(
 
 impl<V> Dialog<V> {
     /// Shown above the content and used as the dialog's accessible name.
+    #[inline(never)]
     pub fn title(mut self, title: impl IntoTextSource) -> Self {
         self.title = Some(title.into_text_source());
         self
@@ -116,6 +117,7 @@ impl<V> Dialog<V> {
 
     /// The width of the dialog's surface. Default 360 at the comfortable density,
     /// less in a narrower window.
+    #[inline(never)]
     pub fn width(mut self, width: f64) -> Self {
         self.width = Some(width);
         self
@@ -124,6 +126,7 @@ impl<V> Dialog<V> {
     /// Whether it is a sheet at the bottom of the window. By itself a [`dialog`] is one on
     /// a phone: in a window narrower than 600 DIP with a theme of touch density. The
     /// screen having touch does not matter.
+    #[inline(never)]
     pub fn sheet(mut self, sheet: bool) -> Self {
         self.sheet = Some(sheet);
         self
@@ -132,6 +135,7 @@ impl<V> Dialog<V> {
     /// Asked when the user presses Escape. Return `false` to stay open, for example
     /// to confirm that unsaved changes may be lost. Closing by setting `open` to false
     /// does not ask.
+    #[inline(never)]
     pub fn on_close_request(mut self, guard: impl FnMut() -> bool + 'static) -> Self {
         self.handlers.guard = Some(Rc::new(RefCell::new(guard)));
         self
@@ -139,12 +143,14 @@ impl<V> Dialog<V> {
 
     /// Runs when Enter is pressed and the focused control does not use it. It closes
     /// the dialog only if it sets `open` to false.
+    #[inline(never)]
     pub fn default_action(mut self, action: impl FnMut(&mut Cx<'_>) + 'static) -> Self {
         self.handlers.default_action = Some(Rc::new(RefCell::new(action)));
         self
     }
 
     /// Runs when Escape closes the dialog.
+    #[inline(never)]
     pub fn cancel(mut self, action: impl FnMut(&mut Cx<'_>) + 'static) -> Self {
         self.handlers.cancel = Some(Rc::new(RefCell::new(action)));
         self

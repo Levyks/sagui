@@ -100,18 +100,21 @@ pub fn tab_factory_item(
 
 impl TabItem {
     /// A picture before the title: a vector icon, or a short text.
+    #[inline(never)]
     pub fn icon(mut self, icon: impl IntoItemIcon) -> Self {
         self.icon = Some(icon.into_item_icon());
         self
     }
 
     /// A short note after the title, such as a count. Nothing is shown while it is empty.
+    #[inline(never)]
     pub fn badge(mut self, badge: impl IntoTextSource) -> Self {
         self.badge = Some(badge.into_text_source());
         self
     }
 
     /// Controls whether this tab can be selected interactively or through keyboard navigation.
+    #[inline(never)]
     pub fn enabled(mut self, enabled: impl IntoReactive<bool>) -> Self {
         self.enabled = enabled.into_reactive();
         self
@@ -309,6 +312,7 @@ impl<K: 'static> TabControl<K> {
     /// list, for example with [`Reorder::apply`], and the strip follows. So the tabs
     /// must come from a reactive list, through [`keyed_tabs`] or
     /// [`tab_factory_item`]. A tab moves alone, never [`DropEdge::Into`] another.
+    #[inline(never)]
     pub fn on_reorder(mut self, mut f: impl FnMut(Reorder<K>) + 'static) -> Self {
         let to_key = self.to_key.clone();
         self.report = Some(Box::new(move |moved, target, edge| {
@@ -327,6 +331,7 @@ impl<K: 'static> TabControl<K> {
         self
     }
 
+    #[inline(never)]
     pub fn style(mut self, style: TabStyle) -> Self {
         self.style = style;
         self
@@ -335,6 +340,7 @@ impl<K: 'static> TabControl<K> {
     /// Adjusts the colours and corner of the strip. `f` receives the style the
     /// theme gives and the state of the widget, and returns the style to paint.
     /// The focus ring stays, and disabled tabs keep the disabled colour.
+    #[inline(never)]
     pub fn strip_style(
         mut self,
         f: impl Fn(TabsStyle, &Theme, NodeFlags) -> TabsStyle + 'static,
@@ -349,6 +355,7 @@ impl<K: 'static> TabControl<K> {
         self
     }
 
+    #[inline(never)]
     pub fn placement(mut self, placement: TabPlacement) -> Self {
         self.placement = placement;
         self
@@ -358,12 +365,14 @@ impl<K: 'static> TabControl<K> {
     /// with the middle button anywhere on a header ask [`on_close`](Self::on_close)
     /// to close it. In the menu of the tabs that do not fit, the cross, Delete on the
     /// highlighted entry and a middle click do the same.
+    #[inline(never)]
     pub fn closable(mut self, closable: bool) -> Self {
         self.closable = closable;
         self.from_menu = closable.then(FromMenu::new);
         self
     }
 
+    #[inline(never)]
     pub fn on_close(mut self, f: impl FnMut(usize) + 'static) -> Self {
         self.closable = true;
         self.from_menu = Some(FromMenu::new());
@@ -451,6 +460,7 @@ impl FromMenu {
 
 impl<K> TabControl<K> {
     /// Space around the strip and the page, as on a stack. Default: none.
+    #[inline(never)]
     pub fn padding(mut self, padding: impl sagui_core::reactive::IntoReactive<Insets>) -> Self {
         self.padding = Some(padding.into_reactive());
         self

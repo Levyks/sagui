@@ -332,6 +332,7 @@ impl<T: 'static> Load<T> {
     /// # Panics
     ///
     /// Outside a mounted view.
+    #[inline(never)]
     pub fn every(self, interval: Duration) -> Self {
         let shared = self.shared.get_untracked();
         let (due, hidden) = (shared.due, shared.hidden);
@@ -357,6 +358,7 @@ impl<T: 'static> Load<T> {
 
     /// What to show while the first value is on its way, in place of the muted
     /// "Loading…".
+    #[inline(never)]
     pub fn loading_view<V: View + 'static>(self, make: impl Fn() -> V + 'static) -> Self {
         self.looks
             .update(|looks| looks.loading = Some(Rc::new(move || make().boxed())));
@@ -366,6 +368,7 @@ impl<T: 'static> Load<T> {
     /// What to show for a failure, in place of the message with a Retry button.
     /// `make` gets the message and what Retry does. Above a value that a refresh
     /// could not replace, it is shown with the value below it.
+    #[inline(never)]
     pub fn error_view<V: View + 'static>(
         self,
         make: impl Fn(String, Rc<dyn Fn()>) -> V + 'static,
@@ -834,12 +837,14 @@ impl<A: 'static, T: 'static> Action<A, T> {
 
     /// Runs on the UI thread with what a successful run returned, to close a
     /// dialog or refresh a list.
+    #[inline(never)]
     pub fn on_success(self, then: impl Fn(T) + 'static) -> Self {
         *self.acting.get_untracked().succeeded.borrow_mut() = Some(Rc::new(then));
         self
     }
 
     /// Runs on the UI thread with the message of a failed run, to show a toast.
+    #[inline(never)]
     pub fn on_error(self, then: impl Fn(String) + 'static) -> Self {
         *self.acting.get_untracked().failed.borrow_mut() = Some(Rc::new(then));
         self

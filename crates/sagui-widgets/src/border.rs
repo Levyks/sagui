@@ -53,28 +53,33 @@ pub fn card<C: View>(child: C) -> Border {
 }
 
 impl Border {
+    #[inline(never)]
     pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
         self.padding = Some(padding.into_reactive());
         self
     }
 
+    #[inline(never)]
     pub fn background(mut self, color: Color) -> Self {
         self.background = Some(color);
         self
     }
 
+    #[inline(never)]
     pub fn border_color(mut self, color: Color) -> Self {
         self.border_color = Some(color);
         self
     }
 
     /// The width of the line on every edge.
+    #[inline(never)]
     pub fn border_width(mut self, width: f64) -> Self {
         self.border_width = width.max(0.0);
         self.uneven(|uneven| uneven.widths = None)
     }
 
     /// The same radius at every corner. The content is not clipped to it.
+    #[inline(never)]
     pub fn corner_radius(mut self, radius: f64) -> Self {
         self.corner_radius = Some(radius);
         self.uneven(|uneven| uneven.radii = None)
@@ -93,6 +98,7 @@ impl Border {
     ///     .border_color(Color::from_hex(0x808080))
     ///     .border_widths((0.0, 0.0, 0.0, 1.0));
     /// ```
+    #[inline(never)]
     pub fn border_widths(mut self, widths: impl Into<Insets>) -> Self {
         let w = widths.into();
         let w = Insets::new(w.x0.max(0.0), w.y0.max(0.0), w.x1.max(0.0), w.y1.max(0.0));
@@ -113,6 +119,7 @@ impl Border {
     /// // Round at the top, square where it meets what is below.
     /// let top = card(label("Header")).corner_radii((9.0, 9.0, 0.0, 0.0));
     /// ```
+    #[inline(never)]
     pub fn corner_radii(mut self, radii: impl Into<RoundedRectRadii>) -> Self {
         let r = radii.into();
         if let Some(radius) = r.as_single_radius() {

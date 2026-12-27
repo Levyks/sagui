@@ -66,18 +66,21 @@ impl ColorPicker {
     crate::form::input_methods!(Color);
 
     /// Offers an opacity slider and writes the hex code with alpha.
+    #[inline(never)]
     pub fn alpha(mut self) -> Self {
         self.alpha = true;
         self
     }
 
     /// The preset colours of the popup, eight to a row. None are shown if empty.
+    #[inline(never)]
     pub fn swatches(mut self, colors: impl IntoIterator<Item = Color>) -> Self {
         self.swatches = colors.into_iter().collect();
         self
     }
 
     /// The default is 140 DIP.
+    #[inline(never)]
     pub fn width(mut self, width: impl IntoReactive<f64>) -> Self {
         self.width = width.into_reactive().map(|w| w.max(100.0));
         self.hug_width()

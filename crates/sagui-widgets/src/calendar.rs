@@ -77,6 +77,7 @@ impl Limits {
 macro_rules! limit_methods {
     ($($limits:ident).+) => {
         /// The first date that can be chosen.
+        #[inline(never)]
         pub fn min(
             mut self,
             date: impl sagui_core::reactive::IntoReactive<crate::date::SimpleDate>,
@@ -85,6 +86,7 @@ macro_rules! limit_methods {
             self
         }
         /// The last date that can be chosen.
+        #[inline(never)]
         pub fn max(
             mut self,
             date: impl sagui_core::reactive::IntoReactive<crate::date::SimpleDate>,
@@ -94,6 +96,7 @@ macro_rules! limit_methods {
         }
         /// Days for which `disabled` returns true are dimmed, skipped by the
         /// keyboard and cannot be chosen.
+        #[inline(never)]
         pub fn disabled_if(
             mut self,
             disabled: impl Fn(crate::date::SimpleDate) -> bool + 'static,
@@ -144,17 +147,20 @@ pub fn calendar(selected: impl Bind<SimpleDate>) -> Calendar {
 
 impl Calendar {
     /// What is shown first. The default is the days of a month.
+    #[inline(never)]
     pub fn mode(mut self, mode: CalendarMode) -> Self {
         self.mode = mode;
         self
     }
 
     /// Called when the user chooses another day. Application writes are excluded.
+    #[inline(never)]
     pub fn on_change(self, mut handler: impl FnMut(SimpleDate) + 'static) -> Self {
         self.on_change_with(move |date, _| handler(date))
     }
 
     /// Like [`on_change`](Self::on_change), with the event context.
+    #[inline(never)]
     pub fn on_change_with(
         mut self,
         handler: impl FnMut(SimpleDate, &mut Cx<'_>) + 'static,

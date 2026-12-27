@@ -45,29 +45,35 @@ pub fn status_dot(name: impl IntoTextSource) -> StatusDot {
 
 impl StatusDot {
     /// The colour, as a value or a signal. Default: `BadgeTone::Neutral`, grey.
+    #[inline(never)]
     pub fn tone(mut self, tone: impl IntoReactive<BadgeTone>) -> Self {
         self.tone = tone.into_reactive();
         self
     }
     /// The accent of the theme.
+    #[inline(never)]
     pub fn accent(self) -> Self {
         self.tone(BadgeTone::Accent)
     }
     /// The colour for success.
+    #[inline(never)]
     pub fn success(self) -> Self {
         self.tone(BadgeTone::Success)
     }
     /// The colour for warnings.
+    #[inline(never)]
     pub fn warning(self) -> Self {
         self.tone(BadgeTone::Warning)
     }
     /// The colour for errors.
+    #[inline(never)]
     pub fn danger(self) -> Self {
         self.tone(BadgeTone::Danger)
     }
 
     /// Sends rings out of the dot while true, for something that is going on.
     /// With reduced motion the dot holds still.
+    #[inline(never)]
     pub fn pulse(mut self, pulse: impl IntoReactive<bool>) -> Self {
         self.pulse = pulse.into_reactive();
         self

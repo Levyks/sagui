@@ -54,6 +54,7 @@ impl ToggleButton {
     ///     let view = toggle_button("Live", signal(true)).icon(pause);
     /// }
     /// ```
+    #[inline(never)]
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
         self

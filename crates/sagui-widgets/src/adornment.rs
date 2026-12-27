@@ -87,26 +87,31 @@ macro_rules! adornment_methods {
         /// Puts a view before the text, inside the field. Views are real children:
         /// buttons and other controls take their own clicks and focus, and a
         /// press on anything else goes to the editor. Calls add up in order.
+        #[inline(never)]
         pub fn start(mut self, view: impl sagui_core::tree::View + 'static) -> Self {
             self.$($around).+.start(sagui_core::tree::ViewExt::boxed(view));
             self
         }
         /// Like [`start`](Self::start), after the text.
+        #[inline(never)]
         pub fn end(mut self, view: impl sagui_core::tree::View + 'static) -> Self {
             self.$($around).+.end(sagui_core::tree::ViewExt::boxed(view));
             self
         }
         /// A decorative icon before the text, accented while the field has focus.
+        #[inline(never)]
         pub fn icon(mut self, icon: sagui_core::render::Icon) -> Self {
             self.$($around).+.icon(icon);
             self
         }
         /// Muted text before the value, such as a currency symbol.
+        #[inline(never)]
         pub fn prefix(mut self, text: impl crate::label::IntoTextSource) -> Self {
             self.$($around).+.prefix(text);
             self
         }
         /// Muted text after the value, such as a unit.
+        #[inline(never)]
         pub fn suffix(mut self, text: impl crate::label::IntoTextSource) -> Self {
             self.$($around).+.suffix(text);
             self
@@ -323,6 +328,7 @@ impl FieldButton {
             refocus: None,
         }
     }
+    #[inline(never)]
     pub fn shown_when(mut self, visible: impl IntoReactive<bool>) -> Self {
         self.visible = visible.into_reactive();
         self

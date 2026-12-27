@@ -35,12 +35,14 @@ pub fn swipe_action(title: impl IntoTextSource, run: impl FnMut() + 'static) -> 
 
 impl SwipeAction {
     /// Drawn over the title.
+    #[inline(never)]
     pub fn icon(mut self, icon: impl IntoItemIcon) -> Self {
         self.icon = Some(icon.into_item_icon());
         self
     }
 
     /// Shows that the action removes something.
+    #[inline(never)]
     pub fn danger(mut self) -> Self {
         self.danger = true;
         self
@@ -77,12 +79,14 @@ pub struct SwipeActions {
 
 impl SwipeActions {
     /// Uncovered by swiping to the right. The first is at the edge.
+    #[inline(never)]
     pub fn leading(mut self, actions: impl IntoIterator<Item = SwipeAction>) -> Self {
         self.leading = actions.into_iter().collect();
         self
     }
 
     /// Uncovered by swiping to the left. The last is at the edge.
+    #[inline(never)]
     pub fn trailing(mut self, actions: impl IntoIterator<Item = SwipeAction>) -> Self {
         self.trailing = actions.into_iter().collect();
         self

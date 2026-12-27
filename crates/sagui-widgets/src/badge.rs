@@ -140,27 +140,33 @@ pub fn count_pill(count: impl IntoReactive<usize>) -> Badge {
 impl Badge {
     /// The colours, as a value or a signal, for a status that changes while the
     /// badge is shown. Default: `BadgeTone::Neutral`.
+    #[inline(never)]
     pub fn tone(mut self, tone: impl IntoReactive<BadgeTone>) -> Self {
         self.tone = tone.into_reactive();
         self
     }
     /// Uses the accent colour.
+    #[inline(never)]
     pub fn accent(self) -> Self {
         self.tone(BadgeTone::Accent)
     }
     /// Uses the colour for success.
+    #[inline(never)]
     pub fn success(self) -> Self {
         self.tone(BadgeTone::Success)
     }
     /// Uses the colour for warnings.
+    #[inline(never)]
     pub fn warning(self) -> Self {
         self.tone(BadgeTone::Warning)
     }
     /// Uses the colour for errors and destructive actions.
+    #[inline(never)]
     pub fn danger(self) -> Self {
         self.tone(BadgeTone::Danger)
     }
     /// An icon before the text. It is decorative: the text is what is read.
+    #[inline(never)]
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
         self
@@ -169,6 +175,7 @@ impl Badge {
     /// Adjusts the look. `f` receives the style the theme and the tone give and
     /// the state of the widget, and returns the style to paint. A disabled
     /// badge keeps the disabled colours.
+    #[inline(never)]
     pub fn style(
         mut self,
         f: impl Fn(BadgeStyle, &Theme, NodeFlags) -> BadgeStyle + 'static,

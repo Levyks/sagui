@@ -149,6 +149,7 @@ pub fn vsplitter_lengths<A: View, B: View>(
 }
 
 impl Splitter {
+    #[inline(never)]
     pub fn clamp(mut self, min_ratio: f64, max_ratio: f64) -> Self {
         self.min_ratio = min_ratio.clamp(0.05, 0.95);
         self.max_ratio = max_ratio.clamp(self.min_ratio, 0.95);
@@ -157,6 +158,7 @@ impl Splitter {
 
     /// Width the divider takes between the panes, default 1 DIP. The pointer can
     /// grab it from a few DIPs further on each side.
+    #[inline(never)]
     pub fn bar_thickness(mut self, px: f64) -> Self {
         self.bar_thickness = px.max(1.0);
         self
@@ -165,24 +167,28 @@ impl Splitter {
     /// Minimum size of the first pane in DIPs (MewUI `MinFirst`). When the container
     /// is too small to satisfy both minimums, the first pane's minimum wins and the
     /// second pane is honestly over-constrained — same clamping policy as MewUI.
+    #[inline(never)]
     pub fn min_first(mut self, dips: f64) -> Self {
         self.min_first = dips.max(0.0);
         self
     }
 
     /// Minimum size of the second pane in DIPs (MewUI `MinSecond`).
+    #[inline(never)]
     pub fn min_second(mut self, dips: f64) -> Self {
         self.min_second = dips.max(0.0);
         self
     }
 
     /// Maximum size of the first pane in DIPs (MewUI `MaxFirst`).
+    #[inline(never)]
     pub fn max_first(mut self, dips: f64) -> Self {
         self.max_first = dips.max(0.0);
         self
     }
 
     /// Maximum size of the second pane in DIPs (MewUI `MaxSecond`).
+    #[inline(never)]
     pub fn max_second(mut self, dips: f64) -> Self {
         self.max_second = dips.max(0.0);
         self
@@ -227,17 +233,20 @@ impl Splitter {
     /// Called with the size of the first pane, in DIPs, when the user has resized
     /// it: once when a drag ends, and at each key or screen reader step.
     /// Application writes are excluded.
+    #[inline(never)]
     pub fn on_change(self, mut handler: impl FnMut(f64) + 'static) -> Self {
         self.on_change_with(move |size, _| handler(size))
     }
 
     /// Like [`on_change`](Self::on_change), with the event context.
+    #[inline(never)]
     pub fn on_change_with(mut self, handler: impl FnMut(f64, &mut Cx<'_>) + 'static) -> Self {
         self.change = Some(Box::new(handler));
         self
     }
 
     /// Names the divider for assistive technology, such as "Sidebar width".
+    #[inline(never)]
     pub fn label(mut self, label: impl IntoTextSource) -> Self {
         self.label = Some(label.into_text_source());
         self

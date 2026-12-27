@@ -24,21 +24,25 @@ pub struct CanvasItem {
 }
 
 impl CanvasItem {
+    #[inline(never)]
     pub fn left(mut self, x: f64) -> Self {
         self.slot.left = Some(x);
         self
     }
 
+    #[inline(never)]
     pub fn top(mut self, y: f64) -> Self {
         self.slot.top = Some(y);
         self
     }
 
+    #[inline(never)]
     pub fn right(mut self, r: f64) -> Self {
         self.slot.right = Some(r);
         self
     }
 
+    #[inline(never)]
     pub fn bottom(mut self, b: f64) -> Self {
         self.slot.bottom = Some(b);
         self
@@ -124,6 +128,7 @@ pub fn canvas(items: Vec<CanvasItem>) -> Canvas {
 }
 
 impl Canvas {
+    #[inline(never)]
     pub fn size(mut self, width: impl Into<f64>, height: impl Into<f64>) -> Self {
         let (width, height) = (width.into(), height.into());
         self.width = Some(width.max(0.0));
@@ -131,6 +136,7 @@ impl Canvas {
         self
     }
 
+    #[inline(never)]
     pub fn clip_children(mut self, clip: bool) -> Self {
         self.clip_children = clip;
         self

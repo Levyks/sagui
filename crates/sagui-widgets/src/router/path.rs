@@ -91,6 +91,7 @@ impl PathParts {
     }
 
     /// Adds a query parameter.
+    #[inline(never)]
     pub fn with(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.query.push((name.into(), value.into()));
         self

@@ -722,6 +722,7 @@ impl<S: VirtualItems> VirtualList<S> {
     common_height!();
 
     /// Lays the items side by side and scrolls sideways. Give it a height.
+    #[inline(never)]
     pub fn horizontal(mut self) -> Self {
         self.options.horizontal = true;
         self
@@ -729,12 +730,14 @@ impl<S: VirtualItems> VirtualList<S> {
 
     /// The length of every item along the scroll: its height, or its width when
     /// horizontal. Without it each view is measured as it comes into sight.
+    #[inline(never)]
     pub fn item_size(mut self, length: f64) -> Self {
         self.options.length = Some(length);
         self
     }
 
     /// Space between items (default 0).
+    #[inline(never)]
     pub fn gap(mut self, gap: f64) -> Self {
         self.options.gap = Some(gap);
         self
@@ -742,6 +745,7 @@ impl<S: VirtualItems> VirtualList<S> {
 
     /// Draws the scrollbar over the items, which then take the whole width (the
     /// height when horizontal). By default they end beside it while it is shown.
+    #[inline(never)]
     pub fn overlay_scrollbars(mut self, overlay: bool) -> Self {
         self.options.overlay = overlay;
         self
@@ -749,6 +753,7 @@ impl<S: VirtualItems> VirtualList<S> {
 
     /// Identifies items, so that a view and its state follow its item when
     /// others are inserted or removed. Keys of a source must be unique.
+    #[inline(never)]
     pub fn key<K: Hash + 'static>(mut self, key: impl Fn(&S::Item) -> K + 'static) -> Self {
         self.key = Some(Box::new(move |item| key_id(&key(item))));
         self.options.find = Some(Box::new(|wanted| wanted.get::<K>().map(key_id)));
@@ -757,6 +762,7 @@ impl<S: VirtualItems> VirtualList<S> {
 
     /// Shown when there are no items. A [`remote`](crate::remote) source shows a
     /// localized "No items" by default, other items show nothing.
+    #[inline(never)]
     pub fn empty<V: View + 'static>(mut self, f: impl Fn() -> V + 'static) -> Self {
         self.options.status.empty = Some(Rc::new(move || f().boxed()));
         self
@@ -765,6 +771,7 @@ impl<S: VirtualItems> VirtualList<S> {
     /// Shown while a [`remote`](crate::remote) source loads, in place of the
     /// items or after them. Default: a localized "Loading". A horizontal list
     /// shows it only while there are no items.
+    #[inline(never)]
     pub fn loading<V: View + 'static>(mut self, f: impl Fn() -> V + 'static) -> Self {
         self.options.status.loading = Some(Rc::new(move || f().boxed()));
         self
@@ -772,6 +779,7 @@ impl<S: VirtualItems> VirtualList<S> {
 
     /// Shown when loading failed, with the message and a function that tries
     /// again. Default: the message and a Retry button.
+    #[inline(never)]
     pub fn failed<V: View + 'static>(
         mut self,
         f: impl Fn(String, Rc<dyn Fn()>) -> V + 'static,
@@ -791,6 +799,7 @@ impl<S: VirtualItems> VirtualList<S> {
     /// let view = virtual_list(lines, |line| label(move || line.with(String::clone)))
     ///     .follow_end(true);
     /// ```
+    #[inline(never)]
     pub fn follow_end(mut self, follow: bool) -> Self {
         self.options.follow_end = follow;
         self
@@ -798,6 +807,7 @@ impl<S: VirtualItems> VirtualList<S> {
 
     /// Lets the app read and move the position. With [`key`](Self::key),
     /// [`scroll_to_key`](ScrollHandle::scroll_to_key) reveals an item.
+    #[inline(never)]
     pub fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
         self.options.handle = Some(handle);
         self
@@ -848,36 +858,42 @@ pub fn virtual_grid<S: VirtualItems, V: View + 'static>(
 
 impl<S: VirtualItems> VirtualGrid<S> {
     /// Space between cells, both ways. Default: the theme's small gap.
+    #[inline(never)]
     pub fn gap(mut self, gap: f64) -> Self {
         self.list = self.list.gap(gap);
         self
     }
 
     /// See [`VirtualList::overlay_scrollbars`].
+    #[inline(never)]
     pub fn overlay_scrollbars(mut self, overlay: bool) -> Self {
         self.list = self.list.overlay_scrollbars(overlay);
         self
     }
 
     /// See [`VirtualList::key`].
+    #[inline(never)]
     pub fn key<K: Hash + 'static>(mut self, key: impl Fn(&S::Item) -> K + 'static) -> Self {
         self.list = self.list.key(key);
         self
     }
 
     /// See [`VirtualList::empty`].
+    #[inline(never)]
     pub fn empty<V: View + 'static>(mut self, f: impl Fn() -> V + 'static) -> Self {
         self.list = self.list.empty(f);
         self
     }
 
     /// See [`VirtualList::loading`].
+    #[inline(never)]
     pub fn loading<V: View + 'static>(mut self, f: impl Fn() -> V + 'static) -> Self {
         self.list = self.list.loading(f);
         self
     }
 
     /// See [`VirtualList::failed`].
+    #[inline(never)]
     pub fn failed<V: View + 'static>(
         mut self,
         f: impl Fn(String, Rc<dyn Fn()>) -> V + 'static,
@@ -887,11 +903,13 @@ impl<S: VirtualItems> VirtualGrid<S> {
     }
 
     /// See [`VirtualList::scroll_handle`].
+    #[inline(never)]
     pub fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
         self.list = self.list.scroll_handle(handle);
         self
     }
 
+    #[inline(never)]
     pub fn size(
         mut self,
         w: impl sagui_core::reactive::IntoReactive<f64>,
@@ -902,21 +920,25 @@ impl<S: VirtualItems> VirtualGrid<S> {
     }
 
     /// A fixed height in DIPs, instead of the height the parent gives.
+    #[inline(never)]
     pub fn height(mut self, h: impl sagui_core::reactive::IntoReactive<f64>) -> Self {
         self.list = self.list.height(h);
         self
     }
 
+    #[inline(never)]
     pub fn flex(mut self, weight: impl sagui_core::reactive::IntoReactive<f64>) -> Self {
         self.list = self.list.flex(weight);
         self
     }
 
+    #[inline(never)]
     pub fn accessible_label(mut self, label: impl crate::label::IntoTextSource) -> Self {
         self.list = self.list.accessible_label(label.into_text_source());
         self
     }
 
+    #[inline(never)]
     pub fn test_id(mut self, id: impl Into<String>) -> Self {
         self.list = self.list.test_id(id);
         self

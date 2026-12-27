@@ -354,27 +354,33 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     common_height!();
     common_size!();
 
+    #[inline(never)]
     pub fn children(mut self, get: impl Fn(&T) -> &[T] + 'static) -> Self {
         self.children = Box::new(get);
         self
     }
+    #[inline(never)]
     pub fn label(mut self, get: impl Fn(&T) -> &str + 'static) -> Self {
         self.label = Box::new(move |t| get(t).into());
         self
     }
+    #[inline(never)]
     pub fn format_label(mut self, get: impl Fn(&T) -> String + 'static) -> Self {
         self.label = Box::new(get);
         self
     }
     /// An icon before the label. Rows that get `None` have no room for one.
+    #[inline(never)]
     pub fn icon(mut self, get: impl Fn(&T) -> Option<Icon> + 'static) -> Self {
         self.icon = Some(Box::new(get));
         self
     }
+    #[inline(never)]
     pub fn disabled_if(mut self, get: impl Fn(&T) -> bool + 'static) -> Self {
         self.disabled = Box::new(get);
         self
     }
+    #[inline(never)]
     pub fn checkable_if(mut self, get: impl Fn(&T) -> bool + 'static) -> Self {
         self.checkable = Box::new(get);
         self
@@ -386,6 +392,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     /// open comes back when every item is accepted again. Signals read by `keep` are
     /// tracked. Hidden rows keep their checks and still count for their parents.
     /// Items of a lazy branch that is not loaded are not searched.
+    #[inline(never)]
     pub fn filter(mut self, keep: impl Fn(&T) -> bool + 'static) -> Self {
         self.filter = Some(Box::new(keep));
         self
@@ -394,6 +401,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     /// `text`, in any order, ignoring case and accents. A new text scrolls to the top. Empty text
     /// shows everything. With a remote source the text is sent to the loader
     /// instead.
+    #[inline(never)]
     pub fn filter_text(mut self, text: impl IntoReactive<String>) -> Self {
         self.filter_text = Some(text.into_reactive());
         self
@@ -403,6 +411,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     /// tells which items are branches. Complete the [`TreeLoad`] on the UI
     /// thread. See [`load_children`](Self::load_children) to answer from another
     /// thread.
+    #[inline(never)]
     pub fn lazy(
         mut self,
         has: impl Fn(&T) -> bool + 'static,
@@ -421,6 +430,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     ///
     /// When a branch is opened in a tree whose host has set no dispatcher, as a bare
     /// `UiTree` has none.
+    #[inline(never)]
     pub fn load_children(
         mut self,
         has: impl Fn(&T) -> bool + 'static,
@@ -454,16 +464,19 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     ///
     /// Nodes do not move while a filter hides some, nor in a remote tree. See
     /// [`Tree::reorder_in_any_view`].
+    #[inline(never)]
     pub fn on_reorder(mut self, report: impl Fn(crate::Reorder<K>) + 'static) -> Self {
         self.reorder = Some(reorder::plugin(Rc::new(report)));
         self
     }
     /// Which moves `on_reorder` takes. Asked while dragging, so keep it quick.
+    #[inline(never)]
     pub fn can_drop(mut self, allow: impl Fn(&crate::Reorder<K>) -> bool + 'static) -> Self {
         self.can_drop = Some(Rc::new(allow));
         self
     }
     /// Lets `on_reorder` move nodes while filtered or remote too.
+    #[inline(never)]
     pub fn reorder_in_any_view(mut self, any: bool) -> Self {
         self.reorder_any_view = any;
         self
@@ -471,29 +484,35 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
 
     /// The selected row, or with [`selected_many`](Self::selected_many) the row
     /// chosen last. A key that leaves a local source is dropped.
+    #[inline(never)]
     pub fn selected(mut self, s: RwSignal<Option<K>>) -> Self {
         self.selected = Some(s);
         self
     }
     /// Several selected rows: Ctrl adds or removes one, Shift takes a range of
     /// the rows on screen, by pointer or arrow keys.
+    #[inline(never)]
     pub fn selected_many<C: SelectedKeys<K>>(mut self, s: impl Bind<C>) -> Self {
         self.selected_many = Some(C::many(s.bind()));
         self.several_keys = Some(widget::several_keys);
         self
     }
+    #[inline(never)]
     pub fn expanded(mut self, s: RwSignal<HashSet<K>>) -> Self {
         self.expanded = Some(s);
         self
     }
+    #[inline(never)]
     pub fn checked(mut self, s: RwSignal<CheckSet<K>>) -> Self {
         self.checked = Some(s);
         self
     }
+    #[inline(never)]
     pub fn checkboxes(mut self) -> Self {
         self.local_checks = true;
         self
     }
+    #[inline(never)]
     pub fn check_behavior(mut self, behavior: CheckBehavior) -> Self {
         self.behavior = behavior;
         self
@@ -501,6 +520,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     /// The marks of a [`CheckBehavior::Custom`] tree, mixed included. It is
     /// called for every item, also hidden ones, and signals it reads are
     /// tracked. It replaces the marks of [`checked`](Self::checked).
+    #[inline(never)]
     pub fn check_state(mut self, state: impl Fn(&K) -> CheckState + 'static) -> Self {
         self.check_state = Some(Box::new(state));
         self
@@ -509,54 +529,64 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     /// on screen. By default it changes all descendants, hidden ones included,
     /// because that is what the parent's mark stands for. A matching group with
     /// no matching item under it stands for all of them.
+    #[inline(never)]
     pub fn check_visible_only(mut self) -> Self {
         self.check_visible_only = true;
         self
     }
     /// Keeps the checks of keys that leave the source, so they return with the
     /// item. By default a local source drops them. A remote source never does.
+    #[inline(never)]
     pub fn keep_missing_checks(mut self) -> Self {
         self.keep_missing = true;
         self
     }
+    #[inline(never)]
     pub fn on_check(mut self, f: impl FnMut(&K, bool) + 'static) -> Self {
         self.on_check = Some(Box::new(f));
         self
     }
     /// Runs for Enter and for a double click on a row's label.
+    #[inline(never)]
     pub fn on_activate(mut self, f: impl FnMut(&K) + 'static) -> Self {
         self.on_activate = Some(Box::new(f));
         self
     }
     /// A single click on the label activates, instead of a double click.
+    #[inline(never)]
     pub fn activate_on_click(mut self) -> Self {
         self.activate_on_click = true;
         self
     }
     /// A click on the label also toggles the row's check box.
+    #[inline(never)]
     pub fn toggle_on_label_click(mut self) -> Self {
         self.toggle_on_label_click = true;
         self
     }
     /// A click on a branch's name, or Enter on it, opens or closes it. With or
     /// without a filter. A double click does it once.
+    #[inline(never)]
     pub fn expand_on_click(mut self) -> Self {
         self.expand_on_click = true;
         self
     }
     /// Shown when there are no rows. Default: a row saying "No items".
+    #[inline(never)]
     pub fn empty<V: View + 'static>(mut self, f: impl Fn() -> V + 'static) -> Self {
         self.status.empty = Some(Rc::new(move || f().boxed()));
         self
     }
     /// Shown while a [`remote`](crate::remote) source loads its first rows.
     /// Branches that load keep their own row.
+    #[inline(never)]
     pub fn loading<V: View + 'static>(mut self, f: impl Fn() -> V + 'static) -> Self {
         self.status.loading = Some(Rc::new(move || f().boxed()));
         self
     }
     /// Shown when a remote source failed before giving rows. Gets the message
     /// (localized when the loader gave none) and a function that asks again.
+    #[inline(never)]
     pub fn failed<V: View + 'static>(
         mut self,
         f: impl Fn(String, Rc<dyn Fn()>) -> V + 'static,
@@ -566,38 +596,45 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     }
     /// What the scroll position does when the source's items change (default
     /// [`ScrollBehavior::Keep`]).
+    #[inline(never)]
     pub fn on_source_change(mut self, behavior: ScrollBehavior) -> Self {
         self.on_source_change = behavior;
         self
     }
     /// Lets the app read and move the position. `scroll_to_key` waits until the
     /// row is shown: it does not open its ancestors.
+    #[inline(never)]
     pub fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
         self.scroll_handle = Some(handle);
         self
     }
     /// Height of a row, at least 24 (default: the theme's row height).
+    #[inline(never)]
     pub fn row_height(mut self, h: impl Into<f64>) -> Self {
         self.row_height = Some(h.into().max(24.));
         self
     }
     /// Lines that connect children to their parent (default true).
+    #[inline(never)]
     pub fn lines(mut self, lines: bool) -> Self {
         self.lines = lines;
         self
     }
     /// Sets top rows in semibold, with a line between top-level groups.
+    #[inline(never)]
     pub fn group_roots(mut self) -> Self {
         self.group_roots = true;
         self
     }
     /// Replaces the label with a view. Disclosure, check box and icon remain.
+    #[inline(never)]
     pub fn row<V: View + 'static>(mut self, render: impl Fn(TreeRow<K>) -> V + 'static) -> Self {
         self.render = Some(Box::new(move |r| render(r).boxed()));
         self
     }
     /// A view at the end of each row, such as a count. Return an empty view for
     /// rows that show nothing.
+    #[inline(never)]
     pub fn trailing<V: View + 'static>(
         mut self,
         render: impl Fn(TreeRow<K>) -> V + 'static,

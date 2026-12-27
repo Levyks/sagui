@@ -191,18 +191,21 @@ impl CodeBox {
 
     /// The language that is highlighted, such as [`syntax::JSON`](crate::syntax::JSON)
     /// or one of the application's. The default is [`PLAIN`].
+    #[inline(never)]
     pub fn language(mut self, language: impl IntoReactive<Language>) -> Self {
         self.code.language_prop = language.into_reactive();
         self
     }
 
     /// Shown by default.
+    #[inline(never)]
     pub fn line_numbers(mut self, show: impl IntoReactive<bool>) -> Self {
         self.code.numbers_prop = show.into_reactive();
         self
     }
 
     /// Also colours `{{name}}` template variables, in any language.
+    #[inline(never)]
     pub fn highlight_placeholders(mut self, enabled: impl IntoReactive<bool>) -> Self {
         self.code.overlay_prop = Some((enabled.into_reactive(), mark_placeholders));
         self
@@ -228,6 +231,7 @@ impl CodeBox {
     ///         .collect::<Vec<_>>()
     /// });
     /// ```
+    #[inline(never)]
     pub fn marks(mut self, marks: impl IntoReactive<Vec<CodeMark>>) -> Self {
         let source = marks.into_reactive();
         let returns = self.code.returns.clone();
@@ -243,12 +247,14 @@ impl CodeBox {
     /// use sagui_widgets::code_box;
     /// let view = code_box("{\"id\": 7}").quiet().rows(1, 8);
     /// ```
+    #[inline(never)]
     pub fn quiet(mut self) -> Self {
         self.code.frame = Some(quiet_frame);
         self
     }
 
     /// The columns between two tab stops, counted in spaces. The default is 4.
+    #[inline(never)]
     pub fn tab_width(mut self, columns: usize) -> Self {
         self.area.tab_width = columns.max(1);
         self
@@ -257,6 +263,7 @@ impl CodeBox {
     /// Whether Tab and Shift+Tab indent in an editable box, as they do by default. While
     /// they do, Escape followed by Tab leaves the box, and so does Tab right after the
     /// focus came in by Tab. With `false`, Tab always moves the focus.
+    #[inline(never)]
     pub fn tab_indents(mut self, indents: impl IntoReactive<bool>) -> Self {
         self.code.indents_prop = indents.into_reactive();
         self
@@ -264,11 +271,13 @@ impl CodeBox {
 
     /// Called for user edits, including accessibility writes. Application writes
     /// and transient input method composition are excluded.
+    #[inline(never)]
     pub fn on_change(self, mut handler: impl FnMut(String) + 'static) -> Self {
         self.on_change_with(move |value, _| handler(value))
     }
 
     /// Like [`on_change`](Self::on_change), with the context.
+    #[inline(never)]
     pub fn on_change_with(
         mut self,
         handler: impl FnMut(String, &mut sagui_core::tree::Cx<'_>) + 'static,

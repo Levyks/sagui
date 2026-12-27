@@ -47,7 +47,12 @@ type Spinner = (
     fn(&mut PaintCx<'_>, Point, f64, f64, Color),
 );
 
-pub struct Button {
+/// See [`button`].
+pub struct Button(Box<ButtonParts>);
+boxed_builder!(Button, ButtonParts);
+
+#[doc(hidden)]
+pub struct ButtonParts {
     variant: ButtonVariant,
     destructive: bool,
     style: Option<ButtonPainter>,
@@ -115,14 +120,19 @@ impl IntoButton for sagui_core::command::UiAction {
 }
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 fn plain(text: impl IntoTextSource) -> Button {
-    Button {
+    make(text.into_text_source())
+}
+#[inline(never)]
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
+fn make(source: TextSource) -> Button {
+    Button(Box::new(ButtonParts {
         variant: ButtonVariant::Secondary,
         style: None,
         content: None,
         action: None,
         destructive: false,
         modifiers: Default::default(),
-        text: text.into_text_source(),
+        text: source,
         text_key: None,
         font_size: None,
         padding: None,
@@ -137,7 +147,7 @@ fn plain(text: impl IntoTextSource) -> Button {
         failure: None,
         icon_only: false,
         on_click: None,
-    }
+    }))
 }
 
 /// A square button that shows only `icon`. `name` is required: it is the
@@ -162,30 +172,33 @@ pub fn icon_button(icon: Icon, name: impl IntoTextSource) -> Button {
 /// Creates a button whose label follows a message in the tree's active locale.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn localized_button(message: Message) -> Button {
-    Button {
-        modifiers: Default::default(),
-        text_key: Some(message),
-        ..button("")
-    }
+    let mut button = button("");
+    button.text_key = Some(message);
+    button
 }
 
 impl Button {
+    #[inline(never)]
     pub fn primary(mut self) -> Self {
         self.variant = ButtonVariant::Primary;
         self
     }
+    #[inline(never)]
     pub fn secondary(mut self) -> Self {
         self.variant = ButtonVariant::Secondary;
         self
     }
+    #[inline(never)]
     pub fn quiet(mut self) -> Self {
         self.variant = ButtonVariant::Quiet;
         self
     }
+    #[inline(never)]
     pub fn link(mut self) -> Self {
         self.variant = ButtonVariant::Link;
         self
     }
+    #[inline(never)]
     pub fn danger(mut self) -> Self {
         self.destructive = true;
         self
@@ -194,6 +207,7 @@ impl Button {
     /// the current state and returns the one to paint, so
     /// `.style(|s, _, _| ButtonStyle { radius: 0.0, ..s })` changes one value.
     /// Disabled buttons still get the disabled colours on top.
+    #[inline(never)]
     pub fn style(
         mut self,
         f: impl Fn(ButtonStyle, &sagui_core::style::Theme, NodeFlags) -> ButtonStyle + 'static,
@@ -202,11 +216,13 @@ impl Button {
         self
     }
     /// The button label remains its accessible name. Content is decorative.
+    #[inline(never)]
     pub fn content(mut self, view: impl View + 'static) -> Self {
         self.content = Some(view.boxed());
         self
     }
     /// An icon before the label, in the theme's icon size.
+    #[inline(never)]
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
         self.draw_icon = Some(paint_icon);
@@ -214,6 +230,7 @@ impl Button {
         self
     }
     /// An icon after the label.
+    #[inline(never)]
     pub fn trailing_icon(mut self, icon: Icon) -> Self {
         self.trailing_icon = Some(icon);
         self.draw_icon = Some(paint_icon);
@@ -221,6 +238,7 @@ impl Button {
     }
     /// A keyboard shortcut shown after the label, such as `"Ctrl S"`, and read
     /// by assistive technology. It does not bind the key.
+    #[inline(never)]
     pub fn shortcut_hint(mut self, hint: impl IntoTextSource) -> Self {
         self.shortcut = Some(hint.into_text_source());
         self
@@ -228,6 +246,7 @@ impl Button {
     /// While `true`, a spinner takes the place of the leading icon (or of the
     /// label when there is none), the button does not respond and it is reported
     /// as disabled and busy. Its width does not change.
+    #[inline(never)]
     pub fn busy(mut self, busy: impl IntoReactive<bool>) -> Self {
         self.busy = busy.into_reactive();
         self.spinner = Some((
@@ -247,6 +266,7 @@ impl Button {
     /// let delete = task(move |()| async move { api.delete(id).await });
     /// button("Delete stream").danger().action(delete)
     /// ```
+    #[inline(never)]
     pub fn action<T: 'static>(mut self, action: crate::Action<(), T>) -> Self {
         let name = self.icon_only.then(|| self.text.clone());
         self.modifiers.push(ViewExt::with_tooltip((), move || {
@@ -265,25 +285,30 @@ impl Button {
             .on_click(move || action.run(()))
     }
 
+    #[inline(never)]
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
         self.font_size = Some(size.into_reactive());
         self
     }
 
+    #[inline(never)]
     pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
         self.padding = Some(padding.into_reactive());
         self
     }
 
+    #[inline(never)]
     pub fn corner_radius(mut self, radius: impl IntoReactive<f64>) -> Self {
         self.corner_radius = Some(radius.into_reactive());
         self
     }
 
+    #[inline(never)]
     pub fn on_click(self, mut handler: impl FnMut() + 'static) -> Self {
         self.on_click_with(move |_| handler())
     }
 
+    #[inline(never)]
     pub fn on_click_with(mut self, handler: impl FnMut(&mut Cx<'_>) + 'static) -> Self {
         self.on_click = Some(Box::new(handler));
         self
@@ -422,7 +447,7 @@ impl View for Button {
                 Some(key) => tree.localization().message(key).to_owned(),
                 None => String::new(),
             };
-            let action = self.action;
+            let action = self.action.take();
             let mut children = SmallVec::new();
             if let Some(content) = self.content.take() {
                 children.push(content.build(tree));

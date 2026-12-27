@@ -212,11 +212,13 @@ impl Area {
 macro_rules! area_methods {
     () => {
         /// A hint shown while the box is empty.
+        #[inline(never)]
         pub fn placeholder(mut self, text: impl crate::label::IntoTextSource) -> Self {
             self.area.placeholder = text.into_text_source();
             self
         }
 
+        #[inline(never)]
         pub fn size(mut self, width: impl Into<f64>, height: impl Into<f64>) -> Self {
             self.area.width = width.into();
             self.area.height = height.into();
@@ -224,6 +226,7 @@ macro_rules! area_methods {
         }
 
         /// The text size in DIP. The default is that of the theme.
+        #[inline(never)]
         pub fn font_size(mut self, size: impl Into<f64>) -> Self {
             self.area.font_size = Some(size.into().max(1.0));
             self
@@ -232,6 +235,7 @@ macro_rules! area_methods {
         /// Makes the height follow the text, between `min` and `max` visual rows
         /// (wrapped rows count). Longer text scrolls inside. This replaces the fixed
         /// height of [`size`](Self::size); an explicit `.height(..)` still wins.
+        #[inline(never)]
         pub fn rows(mut self, min: usize, max: usize) -> Self {
             let min = min.max(1);
             self.area.rows = Some((min, max.max(min)));
@@ -240,6 +244,7 @@ macro_rules! area_methods {
 
         /// The longest text that can be typed or pasted, in grapheme clusters; a line
         /// break counts as one. Longer text written by the application is shown whole.
+        #[inline(never)]
         pub fn max_length(mut self, max: usize) -> Self {
             self.area.max_length = Some(max);
             self
@@ -247,6 +252,7 @@ macro_rules! area_methods {
 
         /// Shows the number of characters under the box, with the limit of
         /// [`max_length`](Self::max_length) if there is one.
+        #[inline(never)]
         pub fn show_count(mut self) -> Self {
             self.area.show_count = true;
             self
@@ -254,6 +260,7 @@ macro_rules! area_methods {
 
         /// Wraps long logical lines into visual rows at the available width (breaking at
         /// whitespace, falling back to a char break). Disables horizontal scrolling.
+        #[inline(never)]
         pub fn word_wrap(mut self, enabled: impl sagui_core::reactive::IntoReactive<bool>) -> Self {
             self.area.word_wrap = Some(enabled.into_reactive());
             self
@@ -261,6 +268,7 @@ macro_rules! area_methods {
 
         /// Read-only mode: no caret, typing, paste, cut, or undo. Selection, Ctrl+A,
         /// Ctrl+C, and the context menu's Copy keep working.
+        #[inline(never)]
         pub fn read_only(
             mut self,
             read_only: impl sagui_core::reactive::IntoReactive<bool>,
@@ -271,6 +279,7 @@ macro_rules! area_methods {
 
         /// Attaches a [`TextHandle`](crate::TextHandle): the selection, edits and
         /// scrolling, from the application.
+        #[inline(never)]
         pub fn text_handle(mut self, handle: crate::TextHandle) -> Self {
             self.area.link = Some(handle.link());
             self

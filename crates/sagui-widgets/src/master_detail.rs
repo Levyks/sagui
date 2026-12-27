@@ -86,6 +86,7 @@ pub fn master_detail(
 
 impl MasterDetail {
     /// Shown in place of the details while nothing is chosen.
+    #[inline(never)]
     pub fn empty(mut self, view: impl View + 'static) -> Self {
         self.empty = Some(Box::new(move |tree| view.build(tree)));
         self
@@ -94,18 +95,21 @@ impl MasterDetail {
     /// The width of the list in DIPs, to keep it between runs: a signal, or a
     /// `Binding::new(get, set)`. It is written when the user moves the divider. Without
     /// it the width is 320 and lasts as long as the view.
+    #[inline(never)]
     pub fn list_width(mut self, width: impl Bind<f64>) -> Self {
         self.width = Some(width.bind());
         self
     }
 
     /// The narrowest the list gets. Default 220.
+    #[inline(never)]
     pub fn min_list(mut self, width: f64) -> Self {
         self.min_list = width.max(0.0);
         self
     }
 
     /// The narrowest the details get beside the list. Default 360.
+    #[inline(never)]
     pub fn min_detail(mut self, width: f64) -> Self {
         self.min_detail = width.max(0.0);
         self
@@ -113,12 +117,14 @@ impl MasterDetail {
 
     /// Below this width one side shows at a time. Default: the sum of
     /// [`min_list`](Self::min_list) and [`min_detail`](Self::min_detail).
+    #[inline(never)]
     pub fn narrow_below(mut self, width: f64) -> Self {
         self.narrow_below = Some(width.max(0.0));
         self
     }
 
     /// Names the divider for screen readers.
+    #[inline(never)]
     pub fn label(mut self, label: impl IntoTextSource) -> Self {
         self.label = Some(label.into_text_source());
         self

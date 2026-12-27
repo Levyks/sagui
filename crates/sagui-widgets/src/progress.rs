@@ -55,22 +55,26 @@ pub fn progress_bar(value: impl IntoReactive<f64>) -> ProgressBar {
 }
 
 impl ProgressBar {
+    #[inline(never)]
     pub fn max(mut self, max: impl IntoReactive<f64>) -> Self {
         self.max = max.into_reactive().map(|max| max.max(0.0001));
         self
     }
 
+    #[inline(never)]
     pub fn width(mut self, width: impl IntoReactive<f64>) -> Self {
         self.width = width.into_reactive().map(|width| width.max(0.0));
         self.hug_width()
     }
 
+    #[inline(never)]
     pub fn height(mut self, height: impl IntoReactive<f64>) -> Self {
         self.height = Some(height.into_reactive().map(|height| height.max(0.0)));
         self
     }
 
     /// Enables or disables the animated indeterminate marquee state.
+    #[inline(never)]
     pub fn indeterminate(mut self, indeterminate: impl IntoReactive<bool>) -> Self {
         self.indeterminate = indeterminate.into_reactive();
         self
@@ -78,6 +82,7 @@ impl ProgressBar {
 
     /// Binds indeterminate mode to a reactive signal.
     #[deprecated(since = "0.5.0", note = "use `indeterminate`")]
+    #[inline(never)]
     pub fn indeterminate_signal(self, signal: RwSignal<bool>) -> Self {
         self.indeterminate(signal)
     }
@@ -97,6 +102,7 @@ struct ProgressBarWidget {
 impl ProgressBar {
     /// Adjusts the look. `f` receives the style of the theme and the state of
     /// the widget and returns the style to paint.
+    #[inline(never)]
     pub fn style(
         mut self,
         f: impl Fn(ProgressStyle, &Theme, NodeFlags) -> ProgressStyle + 'static,
