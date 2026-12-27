@@ -4,8 +4,8 @@
 
 use super::{CheckBehavior, CheckState, items::Emit};
 use crate::fold::{fold_into, has_words};
-use sagui_core::render::Icon;
 use rustc_hash::FxHashMap;
+use sagui_core::render::Icon;
 
 /// A row that reports the state of loading instead of an item.
 #[derive(Clone, PartialEq)]

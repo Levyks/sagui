@@ -163,9 +163,7 @@ use input::{
 #[cfg(all(windows, any(feature = "tray", test)))]
 use win32::apply_win11_rounded_corners;
 #[cfg(windows)]
-use win32::{
-    apply_win11_backdrop, apply_win11_corner_preference, install_win32_ctrl_c_handler,
-};
+use win32::{apply_win11_backdrop, apply_win11_corner_preference, install_win32_ctrl_c_handler};
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 use extra::Moment;
@@ -197,9 +195,9 @@ use winit::dpi::LogicalSize;
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::window::{CursorIcon, Icon, Window, WindowId};
 #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
 use winit::window::WindowLevel;
+use winit::window::{CursorIcon, Icon, Window, WindowId};
 
 #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
 use tray::{LiveTray, TrayHostAction, TrayUserEvent};

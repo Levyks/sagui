@@ -294,7 +294,13 @@ fn lacks_glyphs(dc: HDC, font: HFONT, text: &[u16]) -> bool {
 
 type FontCache = Vec<(String, i32, u16, HFONT)>;
 
-fn cache_get_or_insert(cache: &mut FontCache, dc: HDC, family: &str, px: i32, weight: u16) -> HFONT {
+fn cache_get_or_insert(
+    cache: &mut FontCache,
+    dc: HDC,
+    family: &str,
+    px: i32,
+    weight: u16,
+) -> HFONT {
     if let Some(&(_, _, _, font)) = cache
         .iter()
         .find(|(f, p, w, _)| *p == px && *w == weight && f == family)

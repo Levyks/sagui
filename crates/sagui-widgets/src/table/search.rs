@@ -51,15 +51,17 @@ fn plugin<K: Clone + Eq + Hash + 'static>(
     marks: Rc<Cell<Marks>>,
     source: ReactiveProp<String>,
 ) -> Box<dyn Plugin> {
-    // Text there from the start is asked for at once, not after a pause.
-    engine.want(true);
-    let searched = engine.clone();
-    build_plugin(
+    let (searched, asked) = (engine.clone(), engine.clone());
+    let plugin = build_plugin(
         marks,
         source,
         Rc::new(move |text| searched.set_text(text)),
         Box::new(move || engine.forget_matches()),
-    )
+    );
+    // Text there from the start is asked for at once, not after a pause. It is known
+    // only now: asking before would load every row first.
+    asked.want(true);
+    plugin
 }
 
 /// Non-generic search plugin assembly, compiled once regardless of item or key type.

@@ -65,9 +65,8 @@ impl<T> Comparer<T> {
                 })
             },
             sort: |items, sorters, rows, values| {
-                sagui_core::sort_u32_by(rows, &mut |a, b| {
-                    self::compare(sorters, items, values, a, b)
-                });
+                // Not `sort_u32_by`: a table may have many thousands of rows.
+                rows.sort_by(|a, b| self::compare(sorters, items, values, *a, *b));
             },
         }
     }
@@ -257,7 +256,7 @@ impl Sorted {
         if typed {
             columns.sort(&mut self.rows, values);
         } else {
-            sagui_core::sort_u32_by(&mut self.rows, &mut |a, b| by_value(&a, &b));
+            self.rows.sort_by(by_value);
         }
         before != self.rows
     }

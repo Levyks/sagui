@@ -45,7 +45,7 @@ use sagui_core::{
     style::TextStyle,
     tree::{UiTree, View, ViewExt},
 };
-use std::{cell::Cell, hash::Hash, rc::Rc};
+use std::{cell::Cell, collections::HashSet, hash::Hash, rc::Rc};
 
 type Label<T> = Rc<dyn Fn(&T) -> String>;
 type RowMenuParts<T> = (model::Menu<T>, fn() -> Box<dyn Plugin>);
@@ -837,7 +837,7 @@ fn finish<K: Clone + Eq + Hash + 'static>(
             let has_check = plain.parts.specs.iter().any(|s| s.kind == Kind::Check);
             let multi = plain.multi.or_else(|| {
                 (has_check && plain.single.is_none())
-                    .then(|| Selection::Several(Box::new(signal(Vec::new()).bind())))
+                    .then(|| Selection::Several(Box::new(signal(HashSet::new()).bind())))
             });
             Box::new(picks::Chosen::new(plain.single, multi, || signal(None)))
         }

@@ -1202,7 +1202,7 @@ macro_rules! impl_view_tuple {
     ($($idx:tt : $T:ident),+) => {
         impl<$($T: View),+> ViewTuple for ($($T,)+) {
             fn into_children(self) -> Vec<AnyView> {
-                const LEN: usize = <[()]>::len(&[$({ let _ = stringify!($idx); () }),+]);
+                const LEN: usize = [$($idx),+].len();
                 let mut children = new_children(LEN);
                 $(push_child(&mut children, self.$idx.into_child());)+
                 children

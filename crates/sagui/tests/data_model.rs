@@ -546,3 +546,26 @@ fn tree_run(seed: u64) {
         }
     }
 }
+
+/// Asking for every row first would show rows that do not match.
+#[test]
+fn search_text_there_from_the_start_is_the_only_question() {
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let log = asked.clone();
+    let mut ui = TestApp::builder().size(500, 400).mount(move || {
+        let source = remote(move |query: Query, reply: Reply<(u32, String)>| {
+            log.borrow_mut().push(query.text.clone());
+            reply.page(vec![(1, "abc".to_owned())], false);
+        });
+        table(source, |row: &(u32, String)| row.0)
+            .columns([Column::text("Name", |row: &(u32, String)| &row.1)])
+            .filter_text(signal("abc".to_owned()))
+            .height(300)
+    });
+    for _ in 0..10 {
+        ui.advance_time(Duration::from_millis(100));
+        ui.pump_frame();
+    }
+    assert_eq!(*asked.borrow(), ["abc"]);
+}
