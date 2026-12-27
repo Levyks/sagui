@@ -3,8 +3,8 @@
 //! It calls them on threads of its own, so all they have is behind a lock, which is
 //! never held while something of Windows is called.
 
+use super::WindowEvent;
 use super::tree::{self, At, Event, Tree, Value};
-use super::windows::WindowEvent;
 use accesskit::{Action, ActionData, ActionRequest, Node, NodeId, Point, Role, TreeId, TreeUpdate};
 use sagui_core::tree::WINDOW_ROOT_ID;
 use std::sync::atomic::{AtomicBool, Ordering};

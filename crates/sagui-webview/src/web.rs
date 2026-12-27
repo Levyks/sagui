@@ -12,7 +12,6 @@ use wasm_bindgen::prelude::{Closure, JsValue};
 use web_sys::{
     Document, HtmlCanvasElement, HtmlElement, HtmlIFrameElement, MessageEvent, MessagePort, Window,
 };
-use winit::platform::web::WindowExtWebSys;
 
 /// Without `allow-same-origin` a page cannot reach the app's own origin, and
 /// there is never `allow-top-navigation`: it cannot take the app away.
@@ -99,9 +98,9 @@ fn has_focus(document: Option<Document>, frame: &HtmlIFrameElement) -> bool {
 pub(crate) fn start(start: Start<'_>) -> Result<Box<dyn Backend>, WebViewError> {
     let host = start
         .host
-        .downcast_ref::<Arc<winit::window::Window>>()
+        .downcast_ref::<Arc<sagui_winit::sys::window::Window>>()
         .ok_or(WebViewError::Unsupported)?;
-    let canvas = host.canvas().ok_or(WebViewError::Unsupported)?;
+    let canvas = host.canvas().clone();
     Frame::new(canvas, start.source, start.events, start.handlers)
         .map(|frame| Box::new(frame) as Box<dyn Backend>)
         .map_err(|e| WebViewError::Engine(format!("{e:?}")))

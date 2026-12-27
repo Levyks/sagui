@@ -60,8 +60,8 @@ tray-icon = { workspace = true, optional = true }
 muda = { workspace = true, optional = true }
 rfd = { workspace = true, optional = true }
 
-# Windows has a host of its own, in `src/sys/win`.
-[target.'cfg(not(windows))'.dependencies]
+# Windows and browsers have a host of their own, in `src/sys`.
+[target.'cfg(not(any(windows, target_arch = "wasm32")))'.dependencies]
 winit.workspace = true
 accesskit_winit = { workspace = true, optional = true }
 
@@ -92,9 +92,10 @@ x11-dl = { version = "2.21", optional = true }
 sagui-canvas = { workspace = true, optional = true }
 sagui-inspect = { workspace = true, optional = true, features = ["engine", "proof"] }
 serde_json = { version = "1", optional = true }
+dpi = "0.1"
 js-sys = "0.3"
 wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = ["AddEventListenerOptions", "Blob", "BlobPropertyBag", "CanvasRenderingContext2d", "CompositionEvent", "console", "ContextAttributes2d", "CssStyleDeclaration", "DataTransfer", "Document", "DomRect", "Element", "Event", "EventTarget", "File", "FileList", "FilePropertyBag", "FocusEvent", "History", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlElement", "HtmlInputElement", "ImageData", "InputEvent", "KeyboardEvent", "KeyboardEventInit", "Location", "MediaQueryList", "MouseEvent", "Navigator", "Node", "Notification", "NotificationOptions", "NotificationPermission", "PopStateEvent", "ScrollIntoViewOptions", "ScrollLogicalPosition", "TouchEvent", "TouchList", "Url", "WheelEvent", "WheelEventInit", "Window"] }
+web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "CanvasRenderingContext2d", "CompositionEvent", "console", "ContextAttributes2d", "CssStyleDeclaration", "DataTransfer", "Document", "DomRect", "Element", "Event", "EventTarget", "File", "FileList", "FilePropertyBag", "FocusEvent", "FocusOptions", "History", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlElement", "HtmlInputElement", "ImageData", "InputEvent", "IntersectionObserver", "IntersectionObserverEntry", "KeyboardEvent", "Location", "MediaQueryList", "MouseEvent", "Navigator", "Node", "Notification", "NotificationOptions", "NotificationPermission", "PointerEvent", "PopStateEvent", "ResizeObserver", "ResizeObserverBoxOptions", "ResizeObserverEntry", "ResizeObserverOptions", "ResizeObserverSize", "ScrollIntoViewOptions", "ScrollLogicalPosition", "TouchEvent", "TouchList", "Url", "WheelEvent", "Window"] }
 
 # What our own provider for screen readers is compared with.
 [target.'cfg(windows)'.dev-dependencies]

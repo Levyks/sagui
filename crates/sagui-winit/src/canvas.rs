@@ -4,7 +4,6 @@
 //! the whole frame. The renderer already has the bytes that a canvas takes.
 
 use crate::renderers::sw::tiny_skia::Pixmap;
-use crate::sys::platform::web::WindowExtWebSys;
 use crate::sys::window::Window;
 use sagui_core::geometry::Rect;
 use sagui_core::render::{Damage, FrameError};
@@ -18,7 +17,7 @@ pub(crate) struct CanvasSurface {
 
 impl CanvasSurface {
     pub(crate) fn new(window: &Window) -> Option<Self> {
-        let canvas = window.canvas()?;
+        let canvas = window.canvas().clone();
         // Windows are opaque on every platform, whatever alpha the frame ends up with.
         let options = ContextAttributes2d::new();
         options.set_alpha(false);

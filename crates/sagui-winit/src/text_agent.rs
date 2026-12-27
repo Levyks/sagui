@@ -1,16 +1,18 @@
-//! Typing with an input method or an on-screen keyboard in the browser. winit 0.30
-//! supports neither (rust-windowing/winit#4424), and a browser gives them only to
-//! a form field. So a hidden one stands next to the canvas and has the keyboard
-//! while a text field of the application has the focus.
+//! Typing with an input method or an on-screen keyboard in the browser, which gives
+//! them only to a form field. So a hidden one stands next to the canvas and has the
+//! keyboard while a text field of the application has the focus.
 //!
 //! The field holds the text around the application's caret ([`Mirror`]), so that the
 //! keyboard can suggest, correct and delete in it. What it does there reaches the
 //! application as [`Event::ReplaceText`], and the field is written again only when
 //! the application's text or selection differs from it.
 //!
-//! Keys go on to the canvas as they came, so winit handles them as it always has.
+//! Keys go to the application as those of the canvas do.
 
 use crate::mirror::{Mirror, byte_at, units_at};
+use crate::sys::dom::{self, Listener, focus, focused, set};
+use crate::sys::page::Page;
+use crate::sys::window::Window;
 use sagui_core::event::{Event, ImeEvent};
 use sagui_core::geometry::{Point, Rect, Vec2};
 use sagui_core::id::NodeId;
@@ -18,11 +20,7 @@ use sagui_core::tree::{TextInputKind, TextInputState, UiTree};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
-use wasm_bindgen::closure::Closure;
-use web_sys::{
-    CompositionEvent, Element, FocusEvent, HtmlCanvasElement, HtmlElement, InputEvent,
-    KeyboardEvent, KeyboardEventInit, MouseEvent,
-};
+use web_sys::{CompositionEvent, HtmlCanvasElement, HtmlElement, InputEvent, KeyboardEvent};
 
 /// What the field holds where the text is not mirrored, a password or a widget that
 /// does not give its text: something to delete, so that the keyboard says Backspace.
@@ -39,15 +37,12 @@ struct Shared {
     /// Text and compositions on their way to the tree.
     queue: RefCell<Vec<Event>>,
     wake: Box<dyn Fn()>,
-    /// Whether the application used the key it was just sent.
-    used: Rc<Cell<bool>>,
+    page: Rc<Page>,
     composing: Cell<bool>,
     /// The composition that ends now belongs to a field that lost the focus.
     dropped: Cell<bool>,
     /// An edit was taken from `beforeinput` and could not be prevented there.
     taken: Cell<bool>,
-    /// The focus is moving between our own elements.
-    quiet: Cell<bool>,
     /// The part of the page that can be seen changed size, as when a keyboard
     /// opens or closes.
     resized: Cell<bool>,
@@ -55,21 +50,10 @@ struct Shared {
     mirror: RefCell<Option<Mirror>>,
     /// The text the keyboard is composing.
     composed: RefCell<String>,
-    /// The last press was the middle button's, which is not for typing.
-    middle: Cell<bool>,
 }
-
-/// A listener to take off again: where it is, on what event, and its closure.
-type Listener = (
-    web_sys::EventTarget,
-    &'static str,
-    Closure<dyn FnMut(web_sys::Event)>,
-);
 
 pub(crate) struct TextAgent {
     shared: Rc<Shared>,
-    /// The canvas's own `focus`, which does not scroll the page.
-    focus_canvas: js_sys::Function,
     node: Option<NodeId>,
     kind: TextInputKind,
     place: Option<Rect>,
@@ -79,27 +63,7 @@ pub(crate) struct TextAgent {
     /// Where a finger went down, and whether a field already had the keyboard.
     touch: Option<(Point, bool)>,
     reopen: bool,
-    listeners: Vec<Listener>,
-}
-
-fn set(target: &wasm_bindgen::JsValue, name: &str, value: impl Into<wasm_bindgen::JsValue>) {
-    let _ = js_sys::Reflect::set(target, &name.into(), &value.into());
-}
-
-/// `focus()` on `element` that leaves the page where it is.
-fn still_focus(element: &HtmlElement) -> js_sys::Function {
-    let options = js_sys::Object::new();
-    set(&options, "preventScroll", true);
-    js_sys::Reflect::get(element, &"focus".into())
-        .unwrap_or_default()
-        .unchecked_into::<js_sys::Function>()
-        .bind1(element, &options)
-        .unchecked_into()
-}
-
-/// Makes the canvas's own `focus` leave the page where it is.
-pub(crate) fn keep_page_still(canvas: &HtmlCanvasElement) {
-    set(canvas, "focus", still_focus(canvas));
+    _listeners: Vec<Listener>,
 }
 
 /// Tells the on-screen keyboard what it is typing into.
@@ -168,19 +132,20 @@ fn window_size(window: &web_sys::Window) -> (f64, f64) {
     size().unwrap_or_default()
 }
 
-fn focused(element: &Element) -> bool {
-    element.matches(":focus").unwrap_or(false)
-}
-
 impl Shared {
     fn field(&self) -> Option<&HtmlElement> {
         self.fields.iter().find(|field| focused(field))
     }
 
-    fn ours(&self, other: Option<web_sys::EventTarget>) -> bool {
-        other.is_some_and(|other| {
-            other.loose_eq(&self.canvas) || self.fields.iter().any(|f| other.loose_eq(f))
-        })
+    /// Lets screen readers know of `field`, which gets the focus, and of no other.
+    fn show(&self, shown: Option<&HtmlElement>) {
+        for field in &self.fields {
+            let _ = if Some(field) == shown {
+                field.remove_attribute("aria-hidden")
+            } else {
+                field.set_attribute("aria-hidden", "true")
+            };
+        }
     }
 
     fn push(&self, event: Event) {
@@ -216,9 +181,7 @@ impl Shared {
     }
 
     fn value(&self, field: &HtmlElement) -> String {
-        Self::property(field, "value")
-            .as_string()
-            .unwrap_or_default()
+        dom::text(field, "value")
     }
 
     /// Anchor and caret of `field`, in bytes of its `value`.
@@ -228,11 +191,7 @@ impl Shared {
             byte_at(value, units as u32)
         };
         let (from, to) = (at("selectionStart"), at("selectionEnd"));
-        if Self::property(field, "selectionDirection")
-            .as_string()
-            .as_deref()
-            == Some("backward")
-        {
+        if dom::text(field, "selectionDirection") == "backward" {
             (to, from)
         } else {
             (from, to)
@@ -265,42 +224,6 @@ impl Shared {
         true
     }
 
-    /// Sends the canvas a key event, which winit handles like the browser's own.
-    fn send(&self, kind: &str, init: &KeyboardEventInit) {
-        init.set_bubbles(true);
-        init.set_cancelable(true);
-        if let Ok(event) = KeyboardEvent::new_with_keyboard_event_init_dict(kind, init) {
-            let _ = self.canvas.dispatch_event(&event);
-        }
-    }
-
-    /// Presses and releases a key that the keyboard only described as an edit.
-    fn stroke(&self, key: &str, ctrl: bool, shift: bool) {
-        let event = |key: &str, ctrl: bool, shift: bool| {
-            let init = KeyboardEventInit::new();
-            init.set_key(key);
-            init.set_code(key);
-            init.set_ctrl_key(ctrl);
-            init.set_shift_key(shift);
-            init
-        };
-        // winit reads the modifiers of a key event after the key itself.
-        if ctrl {
-            self.send("keydown", &event("Control", true, false));
-        }
-        if shift {
-            self.send("keydown", &event("Shift", ctrl, true));
-        }
-        self.send("keydown", &event(key, ctrl, shift));
-        self.send("keyup", &event(key, ctrl, shift));
-        if shift {
-            self.send("keyup", &event("Shift", ctrl, false));
-        }
-        if ctrl {
-            self.send("keyup", &event("Control", false, false));
-        }
-    }
-
     fn key(&self, event: &KeyboardEvent) {
         let key = event.key();
         // The browser's own paste, which brings the system's text without asking the
@@ -315,27 +238,8 @@ impl Shared {
         {
             return;
         }
-        let init = KeyboardEventInit::new();
-        init.set_key(&key);
-        init.set_code(&event.code());
-        init.set_location(event.location());
-        init.set_repeat(event.repeat());
-        init.set_ctrl_key(event.ctrl_key());
-        init.set_shift_key(event.shift_key());
-        init.set_alt_key(event.alt_key());
-        init.set_meta_key(event.meta_key());
-        set(
-            &init,
-            "modifierAltGraph",
-            event.get_modifier_state("AltGraph"),
-        );
-        self.used.set(false);
-        self.send(&event.type_(), &init);
-        // The field must not act on it as well. Of the browser's shortcuts, the
-        // application's copy says whether it wants this one.
-        if !crate::page_share::browser_shortcut(event) || self.used.get() {
-            event.prevent_default();
-        }
+        // The field does not act on it as well.
+        self.page.key(event);
     }
 
     fn before_input(&self, event: &InputEvent) {
@@ -353,17 +257,17 @@ impl Shared {
             return;
         }
         match kind.as_str() {
-            "insertLineBreak" | "insertParagraph" => self.stroke("Enter", false, false),
-            "deleteContentBackward" => self.stroke("Backspace", false, false),
-            "deleteContentForward" => self.stroke("Delete", false, false),
-            "deleteWordBackward" => self.stroke("Backspace", true, false),
-            "deleteWordForward" => self.stroke("Delete", true, false),
+            "insertLineBreak" | "insertParagraph" => self.page.stroke("Enter", false, false),
+            "deleteContentBackward" => self.page.stroke("Backspace", false, false),
+            "deleteContentForward" => self.page.stroke("Delete", false, false),
+            "deleteWordBackward" => self.page.stroke("Backspace", true, false),
+            "deleteWordForward" => self.page.stroke("Delete", true, false),
             "deleteSoftLineBackward" | "deleteHardLineBackward" => {
-                self.stroke("Home", false, true);
-                self.stroke("Backspace", false, false);
+                self.page.stroke("Home", false, true);
+                self.page.stroke("Backspace", false, false);
             }
-            "historyUndo" => self.stroke("z", true, false),
-            "historyRedo" => self.stroke("y", true, false),
+            "historyUndo" => self.page.stroke("z", true, false),
+            "historyRedo" => self.page.stroke("y", true, false),
             kind if kind.starts_with("insert") => {
                 let text = event.data().or_else(|| {
                     event
@@ -386,7 +290,7 @@ impl Shared {
     /// Something changed the field after all: an edit that could not be prevented,
     /// the end of a composition, or text filled in without `beforeinput`.
     fn input(&self, field: &HtmlElement, event: &web_sys::Event) {
-        if self.quiet.get() || self.report(field, true) {
+        if self.page.quiet.get() || self.report(field, true) {
             return;
         }
         let input = event.dyn_ref::<InputEvent>();
@@ -405,7 +309,7 @@ impl Shared {
     }
 
     fn composition(&self, field: &HtmlElement, event: &CompositionEvent) {
-        if self.quiet.get() {
+        if self.page.quiet.get() {
             return;
         }
         let text = event.data().unwrap_or_default();
@@ -446,13 +350,10 @@ impl Shared {
 }
 
 impl TextAgent {
-    /// Puts the hidden fields next to `canvas`, which is already in the page.
-    /// `wake` makes the host come and [`take`](Self::take) what was typed.
-    pub(crate) fn new(
-        canvas: HtmlCanvasElement,
-        used: Rc<Cell<bool>>,
-        wake: impl Fn() + 'static,
-    ) -> Option<Self> {
+    /// Puts the hidden fields next to the canvas of `window`, which is already in the
+    /// page. `wake` makes the host come and [`take`](Self::take) what was typed.
+    pub(crate) fn new(window: &Window, wake: impl Fn() + 'static) -> Option<Self> {
+        let canvas = window.canvas();
         let document = canvas.owner_document()?;
         let parent = canvas.parent_node()?;
         let create = |tag: &str| -> Option<HtmlElement> {
@@ -487,81 +388,34 @@ impl TextAgent {
             Some(field)
         };
         let fields = [create("textarea")?, create("input")?];
-        let focus_canvas = still_focus(&canvas);
         let shared = Rc::new(Shared {
             canvas: canvas.clone(),
             fields,
             queue: RefCell::default(),
             wake: Box::new(wake),
-            used,
+            page: window.page().clone(),
             composing: Cell::new(false),
             dropped: Cell::new(false),
             taken: Cell::new(false),
-            quiet: Cell::new(false),
             resized: Cell::new(false),
             mirror: RefCell::default(),
             composed: RefCell::default(),
-            middle: Cell::new(false),
         });
-        let mut agent = Self {
-            shared: shared.clone(),
-            focus_canvas: focus_canvas.clone(),
-            node: None,
-            kind: TextInputKind::Text,
-            place: None,
-            seen: None,
-            touch: None,
-            reopen: false,
-            listeners: Vec::new(),
-        };
-
-        // winit focuses the canvas when it is pressed. While a hidden field has the
-        // keyboard it has to keep it, or a phone's keyboard closes and reopens.
-        let holder = shared.clone();
-        let focus = Closure::<dyn FnMut()>::new(move || {
-            if holder.field().is_none() {
-                let _ = focus_canvas.call0(&holder.canvas);
-            }
-        });
-        set(&canvas, "focus", focus.into_js_value());
-
-        // The application has not lost the focus when a hidden field takes it. This
-        // listener captures, so it runs before winit's and can stop the event.
-        let holder = shared.clone();
-        agent.listen(&canvas, "blur", true, move |event| {
-            if let Some(event) = event.dyn_ref::<FocusEvent>()
-                && holder.ours(event.related_target())
-            {
-                event.stop_immediate_propagation();
-            }
-        });
-
-        // A middle click closes tabs. On Linux it also pastes the primary selection,
-        // and no click may leave that in a hidden field or bring one forward.
-        for kind in ["pointerdown", "keydown", "mousedown", "mouseup", "auxclick"] {
-            let holder = shared.clone();
-            agent.listen(&canvas, kind, true, move |event| {
-                let button = event.dyn_ref::<MouseEvent>().map(MouseEvent::button);
-                match event.type_().as_str() {
-                    "pointerdown" => holder.middle.set(button == Some(1)),
-                    "keydown" => holder.middle.set(false),
-                    _ if button == Some(1) => event.prevent_default(),
-                    _ => {}
-                }
-            });
-        }
+        let mut listeners = Vec::new();
 
         for field in &shared.fields {
+            // The window has not lost the focus when a hidden field takes it.
+            listeners.extend(shared.page.adopt(field));
             for kind in ["keydown", "keyup"] {
                 let holder = shared.clone();
-                agent.listen(field, kind, false, move |event| {
+                listeners.push(Listener::new(field, kind, false, move |event| {
                     if let Some(event) = event.dyn_ref::<KeyboardEvent>() {
                         holder.key(event);
                     }
-                });
+                }));
             }
             let holder = shared.clone();
-            agent.listen(field, "paste", false, move |event| {
+            listeners.push(Listener::new(field, "paste", false, move |event| {
                 let get = |of: &wasm_bindgen::JsValue, name: &str| {
                     js_sys::Reflect::get(of, &name.into()).unwrap_or_default()
                 };
@@ -571,47 +425,33 @@ impl TextAgent {
                 event.prevent_default();
                 // The application pastes it, with its own rules and undo.
                 crate::web_clipboard::give(text.and_then(|t| t.as_string()).unwrap_or_default());
-                holder.stroke("v", true, false);
+                holder.page.stroke("v", true, false);
                 crate::web_clipboard::drop_given();
-            });
+            }));
             let holder = shared.clone();
-            agent.listen(field, "beforeinput", false, move |event| {
+            listeners.push(Listener::new(field, "beforeinput", false, move |event| {
                 if let Some(event) = event.dyn_ref::<InputEvent>() {
                     holder.before_input(event);
                 }
-            });
+            }));
             let (holder, own) = (shared.clone(), field.clone());
-            agent.listen(field, "input", false, move |event| {
+            listeners.push(Listener::new(field, "input", false, move |event| {
                 holder.input(&own, &event);
-            });
+            }));
             // The keyboard moved the caret, as by a swipe on its space bar.
             let (holder, own) = (shared.clone(), field.clone());
-            agent.listen(field, "selectionchange", false, move |_| {
-                if !holder.quiet.get() && !holder.composing.get() && focused(&own) {
+            listeners.push(Listener::new(field, "selectionchange", false, move |_| {
+                if !holder.page.quiet.get() && !holder.composing.get() && focused(&own) {
                     holder.report(&own, false);
                 }
-            });
+            }));
             for kind in ["compositionstart", "compositionupdate", "compositionend"] {
                 let (holder, own) = (shared.clone(), field.clone());
-                agent.listen(field, kind, false, move |event| {
+                listeners.push(Listener::new(field, kind, false, move |event| {
                     if let Some(event) = event.dyn_ref::<CompositionEvent>() {
                         holder.composition(&own, event);
                     }
-                });
-            }
-            // Leaving the page from a hidden field, or coming back to it, is leaving
-            // or entering the canvas as far as winit is concerned.
-            for kind in ["blur", "focus"] {
-                let holder = shared.clone();
-                agent.listen(field, kind, false, move |event| {
-                    if let Some(event) = event.dyn_ref::<FocusEvent>()
-                        && !holder.quiet.get()
-                        && !holder.ours(event.related_target())
-                        && let Ok(copy) = FocusEvent::new(&event.type_())
-                    {
-                        let _ = holder.canvas.dispatch_event(&copy);
-                    }
-                });
+                }));
             }
         }
         if let Some(window) = document.default_view()
@@ -622,7 +462,7 @@ impl TextAgent {
             let at_start = window_size(&window);
             let last = Cell::new(at_start);
             let own = window.clone();
-            agent.listen(&view, "resize", false, move |_| {
+            listeners.push(Listener::new(&view, "resize", false, move |_| {
                 // A pinch resizes what shows too, and the reader chose where to
                 // look: only a keyboard, or the window, calls for the caret.
                 let now = window_size(&own);
@@ -632,26 +472,18 @@ impl TextAgent {
                     holder.resized.set(true);
                     (holder.wake)();
                 }
-            });
+            }));
         }
-        Some(agent)
-    }
-
-    fn listen(
-        &mut self,
-        target: &web_sys::EventTarget,
-        kind: &'static str,
-        capture: bool,
-        handler: impl FnMut(web_sys::Event) + 'static,
-    ) {
-        let closure = Closure::<dyn FnMut(web_sys::Event)>::new(handler);
-        let target: &web_sys::EventTarget = target;
-        let _ = target.add_event_listener_with_callback_and_bool(
-            kind,
-            closure.as_ref().unchecked_ref(),
-            capture,
-        );
-        self.listeners.push((target.clone(), kind, closure));
+        Some(Self {
+            shared,
+            node: None,
+            kind: TextInputKind::Text,
+            place: None,
+            seen: None,
+            touch: None,
+            reopen: false,
+            _listeners: listeners,
+        })
     }
 
     pub(crate) fn take(&self) -> Vec<Event> {
@@ -673,6 +505,12 @@ impl TextAgent {
         }
     }
 
+    /// Whether [`sync`](Self::sync) is about to move the keyboard.
+    #[cfg(feature = "a11y")]
+    pub(crate) fn moves(&self, tree: &UiTree) -> bool {
+        self.node != tree.focused()
+    }
+
     /// Gives the keyboard to the right element for what has the focus in `tree`.
     /// Called while the browser's event is still being handled, which iOS needs
     /// before it shows a keyboard.
@@ -683,14 +521,15 @@ impl TextAgent {
         let Some(area) = area else {
             self.node = None;
             if held.is_some() {
-                let _ = self.focus_canvas.call0(&self.shared.canvas);
+                self.shared.show(None);
+                focus(&self.shared.canvas);
             }
             return;
         };
         // The application takes the keyboard only if the page gave it to us, and
         // not for a finger that may be about to scroll.
         if held.is_none()
-            && (self.shared.middle.get() || self.touch.is_some() || !focused(&self.shared.canvas))
+            && (self.shared.page.middle() || self.touch.is_some() || !self.shared.page.has_focus())
         {
             return;
         }
@@ -718,7 +557,7 @@ impl TextAgent {
         self.kind = kind;
         if again || !held_here {
             self.shared.dropped.set(give_up);
-            self.shared.quiet.set(true);
+            self.shared.page.quiet.set(true);
             if again {
                 let _ = field.blur();
             }
@@ -740,8 +579,9 @@ impl TextAgent {
             // the caret already.
             self.place = None;
             self.place(&field, area);
-            let _ = still_focus(&field).call0(&field);
-            self.shared.quiet.set(false);
+            self.shared.show(Some(&field));
+            focus(&field);
+            self.shared.page.quiet.set(false);
         } else if stale {
             self.fill(&field, state);
         }
@@ -824,11 +664,6 @@ impl TextAgent {
 
 impl Drop for TextAgent {
     fn drop(&mut self) {
-        for (target, kind, closure) in &self.listeners {
-            let callback = closure.as_ref().unchecked_ref();
-            let _ = target.remove_event_listener_with_callback(kind, callback);
-            let _ = target.remove_event_listener_with_callback_and_bool(kind, callback, true);
-        }
         for field in &self.shared.fields {
             field.remove();
         }
