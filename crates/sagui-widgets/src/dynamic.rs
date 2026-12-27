@@ -14,6 +14,7 @@ use sagui_core::tree::{NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, Vi
 use smallvec::{SmallVec, smallvec};
 use std::f64::consts::TAU;
 use std::hash::Hash;
+use std::marker::PhantomData;
 use std::time::Duration;
 
 // ---------------------------------------------------------------------------
@@ -223,12 +224,42 @@ impl Widget for EitherWidget {
 // dyn_view(key_fn, builder) — dynamic subtree mounting/unmounting (ContentControl)
 // ---------------------------------------------------------------------------
 
+/// The key and the builder of a view that is swapped, without their types: the
+/// widget over it is compiled once.
+trait Swap {
+    /// Reads the key, and returns whether it is another one.
+    fn poll(&mut self) -> bool;
+    fn build(&self, tree: &mut UiTree) -> NodeId;
+}
+
+struct ByKey<K, F, B> {
+    key_fn: F,
+    builder: B,
+    key: Option<K>,
+}
+
+impl<K: PartialEq, V: View, F: Fn() -> K, B: Fn(&K) -> V> Swap for ByKey<K, F, B> {
+    fn poll(&mut self) -> bool {
+        let next = Some((self.key_fn)());
+        let changed = self.key != next;
+        self.key = next;
+        changed
+    }
+    fn build(&self, tree: &mut UiTree) -> NodeId {
+        let key = self
+            .key
+            .as_ref()
+            .expect("a view is built once its key is known");
+        (self.builder)(key).build(tree)
+    }
+}
+
 /// Dynamically unmounts the previous subtree and mounts a freshly built view whenever `key_fn`
 /// produces a new `K` (equivalent to MewUI's `ContentControl` / Solid's `<Switch>`).
 pub struct DynView<K, V> {
     modifiers: sagui_core::tree::Modifiers,
-    key_fn: Box<dyn Fn() -> K>,
-    builder: Box<dyn Fn(&K) -> V>,
+    swap: Box<dyn Swap>,
+    types: PhantomData<fn(K) -> (K, V)>,
 }
 
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
@@ -238,15 +269,17 @@ pub fn dyn_view<K: PartialEq + 'static, V: View + 'static>(
 ) -> DynView<K, V> {
     DynView {
         modifiers: Default::default(),
-        key_fn: Box::new(key_fn),
-        builder: Box::new(builder),
+        swap: Box::new(ByKey {
+            key_fn,
+            builder,
+            key: None,
+        }),
+        types: PhantomData,
     }
 }
 
-struct DynViewWidget<K, V> {
-    key_fn: Box<dyn Fn() -> K>,
-    builder: Box<dyn Fn(&K) -> V>,
-    cached_key: Option<K>,
+struct DynViewWidget {
+    swap: Box<dyn Swap>,
     needs_rebuild: bool,
     control: Option<(f64, f64)>,
 }
@@ -258,50 +291,44 @@ impl<K: PartialEq + 'static, V: View + 'static> DynView<K, V> {
     common_size!();
 }
 impl<K: PartialEq + 'static, V: View + 'static> View for DynView<K, V> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
-        let id = {
-            tree.insert_widget(
-                DynViewWidget {
-                    key_fn: self.key_fn,
-                    builder: self.builder,
-                    cached_key: None,
-                    needs_rebuild: true,
-                    control: None,
-                },
-                SmallVec::new(),
-            )
-        };
-        modifiers.apply(tree, id)
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        build_dyn(tree, self.swap, self.modifiers)
     }
 }
 
-impl<K: PartialEq + 'static, V: View + 'static> Widget for DynViewWidget<K, V> {
+#[inline(never)]
+fn build_dyn(
+    tree: &mut UiTree,
+    swap: Box<dyn Swap>,
+    modifiers: sagui_core::tree::Modifiers,
+) -> NodeId {
+    let widget = DynViewWidget {
+        swap,
+        needs_rebuild: false,
+        control: None,
+    };
+    let id = tree.insert_widget(widget, SmallVec::new());
+    modifiers.apply(tree, id)
+}
+
+impl Widget for DynViewWidget {
     fn hit_test_visible(&self) -> bool {
         false
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let (next, deps) = reactive::track_reads(|| (self.key_fn)());
-        let changed = self.cached_key.as_ref() != Some(&next);
-        if changed {
-            self.cached_key = Some(next);
-            self.needs_rebuild = true;
-        }
+        let (changed, deps) = reactive::track_reads(|| self.swap.poll());
+        self.needs_rebuild |= changed;
         (changed, deps)
     }
 
     fn update_dynamic_children(&mut self, tree: &mut UiTree, self_id: NodeId) -> bool {
-        if !self.needs_rebuild {
+        if !std::mem::take(&mut self.needs_rebuild) {
             return false;
         }
-        self.needs_rebuild = false;
-        if let Some(ref key) = self.cached_key {
-            let child_id = tree.mount(|tree| (self.builder)(key).build(tree));
-            tree.replace_children(self_id, smallvec![child_id]);
-            return true;
-        }
-        false
+        let child_id = tree.mount(|tree| self.swap.build(tree));
+        tree.replace_children(self_id, smallvec![child_id]);
+        true
     }
 
     fn measure(
@@ -350,10 +377,10 @@ pub enum ContentTransitionKind {
 /// Dynamic content container that plays a smooth slide/fade transition whenever `key_fn` changes.
 pub struct TransitionContent<K, V> {
     modifiers: sagui_core::tree::Modifiers,
-    key_fn: Box<dyn Fn() -> K>,
-    builder: Box<dyn Fn(&K) -> V>,
+    swap: Box<dyn Swap>,
     kind: ContentTransitionKind,
     duration: Duration,
+    types: PhantomData<fn(K) -> (K, V)>,
 }
 
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
@@ -364,10 +391,14 @@ pub fn transition_content<K: PartialEq + 'static, V: View + 'static>(
 ) -> TransitionContent<K, V> {
     TransitionContent {
         modifiers: Default::default(),
-        key_fn: Box::new(key_fn),
-        builder: Box::new(builder),
+        swap: Box::new(ByKey {
+            key_fn,
+            builder,
+            key: None,
+        }),
         kind,
         duration: Duration::from_millis(220),
+        types: PhantomData,
     }
 }
 
@@ -379,12 +410,12 @@ impl<K, V> TransitionContent<K, V> {
     }
 }
 
-struct TransitionContentWidget<K, V> {
-    key_fn: Box<dyn Fn() -> K>,
-    builder: Box<dyn Fn(&K) -> V>,
+struct TransitionContentWidget {
+    swap: Box<dyn Swap>,
+    /// Whether there was a view before.
+    shown: bool,
     kind: ContentTransitionKind,
     duration: Duration,
-    cached_key: Option<K>,
     needs_rebuild: bool,
     progress: AnimatedValue,
     pending_animate: bool,
@@ -403,12 +434,11 @@ impl<K: PartialEq + 'static, V: View + 'static> View for TransitionContent<K, V>
         let id = {
             tree.insert_widget(
                 TransitionContentWidget {
-                    key_fn: self.key_fn,
-                    builder: self.builder,
+                    swap: self.swap,
+                    shown: false,
                     kind: self.kind,
                     duration: self.duration,
-                    cached_key: None,
-                    needs_rebuild: true,
+                    needs_rebuild: false,
                     progress: AnimatedValue::new(1.0, self.duration, Easing::EaseOutCubic),
                     pending_animate: false,
                     last_now: Duration::ZERO,
@@ -420,7 +450,7 @@ impl<K: PartialEq + 'static, V: View + 'static> View for TransitionContent<K, V>
     }
 }
 
-impl<K: PartialEq + 'static, V: View + 'static> Widget for TransitionContentWidget<K, V> {
+impl Widget for TransitionContentWidget {
     fn hit_test_visible(&self) -> bool {
         false
     }
@@ -430,13 +460,11 @@ impl<K: PartialEq + 'static, V: View + 'static> Widget for TransitionContentWidg
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let (next, deps) = reactive::track_reads(|| (self.key_fn)());
-        let had_prev = self.cached_key.is_some();
-        let changed = self.cached_key.as_ref() != Some(&next);
+        let (changed, deps) = reactive::track_reads(|| self.swap.poll());
         if changed {
-            self.cached_key = Some(next);
             self.needs_rebuild = true;
-            if had_prev && self.kind != ContentTransitionKind::None {
+            if std::mem::replace(&mut self.shown, true) && self.kind != ContentTransitionKind::None
+            {
                 self.progress = AnimatedValue::new(0.0, self.duration, Easing::EaseOutCubic);
                 self.pending_animate = true;
             }
@@ -453,12 +481,9 @@ impl<K: PartialEq + 'static, V: View + 'static> Widget for TransitionContentWidg
             self.progress.snap(1.0);
             self.pending_animate = false;
         }
-        if let Some(ref key) = self.cached_key {
-            let child_id = tree.mount(|tree| (self.builder)(key).build(tree));
-            tree.replace_children(self_id, smallvec![child_id]);
-            return true;
-        }
-        false
+        let child_id = tree.mount(|tree| self.swap.build(tree));
+        tree.replace_children(self_id, smallvec![child_id]);
+        true
     }
 
     fn tick(&mut self, now: Duration) -> (bool, bool) {
