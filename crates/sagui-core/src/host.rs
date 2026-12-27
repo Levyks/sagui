@@ -187,8 +187,15 @@ fn utc_today() -> (i32, u8, u8) {
     let seconds = web_time::SystemTime::now()
         .duration_since(web_time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());
+    date_of(seconds as i64)
+}
+
+/// The date of a moment, in seconds since the start of 1970. Give it local seconds for
+/// the local date.
+#[doc(hidden)]
+pub fn date_of(seconds: i64) -> (i32, u8, u8) {
     // The proleptic Gregorian calendar in eras of 400 years, starting in March.
-    let z = (seconds / 86_400) as i64 + 719_468;
+    let z = seconds.div_euclid(86_400) + 719_468;
     let era = z.div_euclid(146_097);
     let day_of_era = z.rem_euclid(146_097);
     let year_of_era =
@@ -199,6 +206,32 @@ fn utc_today() -> (i32, u8, u8) {
     let month = (month_from_march + 2) % 12 + 1;
     let year = year_of_era + era * 400 + i64::from(month <= 2);
     (year as i32, month as u8, day as u8)
+}
+
+/// The moment of a date and time, as [`date_of`] takes it.
+#[doc(hidden)]
+pub fn seconds_of((year, month, day): (i64, i64, i64), (h, m, s): (i64, i64, i64)) -> i64 {
+    let year = year - i64::from(month <= 2);
+    let year_of_era = year.rem_euclid(400);
+    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = year.div_euclid(400) * 146_097 + day_of_era - 719_468;
+    days * 86_400 + h * 3600 + m * 60 + s
+}
+
+thread_local! {
+    static OFFSET: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Fixes what `sagui::utc_offset` answers on this thread, for a test.
+pub fn fix_utc_offset(seconds: Option<i32>) {
+    OFFSET.set(seconds);
+}
+
+/// See [`fix_utc_offset`].
+#[doc(hidden)]
+pub fn fixed_utc_offset() -> Option<i32> {
+    OFFSET.get()
 }
 
 /// Whether the system is set to dark, live. `false` where the system does not

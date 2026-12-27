@@ -326,6 +326,48 @@ fn a_link_works_by_pointer_keyboard_and_screen_reader() {
     assert_eq!(router.current(), Route::Editor);
 }
 
+#[test]
+fn the_address_changes_while_the_page_stays() {
+    let router = router(Route::Home);
+    router.go(server("a"));
+    let built = Log::default();
+    let mut ui = app(router, &built, 10);
+    ui.input("Draft Server(\"a\")").fill("half written");
+    let asked = signal(0);
+    router.guard(move |_| {
+        asked.update(|n| *n += 1);
+        false
+    });
+    router.set_current(server("b"));
+    ui.pump_frame();
+    assert_eq!(router.current(), server("b"));
+    assert_eq!(built.borrow().len(), 1);
+    assert_eq!(asked.get(), 0, "nothing is left");
+    assert_eq!(
+        ui.input("Draft Server(\"a\")").resolve().node.value(),
+        Some("half written")
+    );
+    assert!(!router.can_go_forward());
+}
+
+#[test]
+fn a_host_hears_of_an_address_that_changed() {
+    let (router, told) = linked();
+    router.go(server("a"));
+    told.borrow_mut().clear();
+    let key = |step: &RouteStep| match step {
+        RouteStep::Replace(trail) => trail.last().unwrap().0,
+        other => panic!("{other:?}"),
+    };
+    router.set_current(server("b"));
+    router.set_current(server("b"));
+    router.set_current(server("c"));
+    let told = told.borrow();
+    assert_eq!(told.len(), 2, "the same route tells nothing");
+    assert_eq!(paths(&told[1]), ["/", "/servers/c"]);
+    assert_eq!(key(&told[0]), key(&told[1]), "the page is the same");
+}
+
 /// A router linked as `App::routes` does, with what it tells a host.
 fn linked() -> (Router<Route>, Rc<RefCell<Vec<RouteStep>>>) {
     let router = router(Route::Home);

@@ -32,6 +32,7 @@ same router, so pass it on to whoever navigates.
 |---|---|
 | `router.go(route)` | opens a page after the current one; nothing if it is the current one |
 | `router.replace(route)` | opens a page instead of the current one |
+| `router.set_current(route)` | changes the address of the page on show, which stays |
 | `router.back()`, `router.forward()` | moves through the history |
 | `router.current()` | the route on show, which a view or memo follows |
 | `router.can_go_back()`, `router.can_go_forward()` | for buttons of your own |
@@ -123,6 +124,12 @@ replaced. What must survive that belongs outside the page: in a signal of the
 application, or in the route itself, such as a filter.
 
 Coming back gives the focus to the control that had it.
+
+A tab, a filter or a selected row can be in the address without a page of its own:
+`router.set_current(Route::Orders { selected })` changes the route of the page on show
+and nothing else. The scroll position, the focus and what was typed stay, Back goes to
+the page before, and no guard is asked. The page reads `router.current()` in a closure
+to follow it, also when a link or a script changes it.
 
 ## Back
 

@@ -64,6 +64,20 @@ button("Delete stream").danger().action(delete)
 
 The button is busy until it is over, keeps the keyboard focus and cannot start it twice. After a failure it has a red outline, and the message is its tooltip and what a screen reader says. With an argument, call `delete.run(id)` from `on_click` and give the button `.busy(move || delete.busy())`.
 
+## A future of your own
+
+`load`, `task` and the tree's `await_children` cover most needs. For anything else, `start` runs a future without a runtime and gives its result to a closure on the UI thread, or `None` if it panicked. It returns the task, and dropping that stops the future:
+
+```rust
+use sagui::core::task;
+
+let dispatcher = ui_dispatcher().expect("a mounted view");
+let running = task::start(&dispatcher, save(draft), move |result| {
+    saved.set(matches!(result, Some(Ok(()))));
+});
+on_cleanup(move || drop(running));
+```
+
 ## Tokio, or another executor
 
 Tell the application how to start a future:

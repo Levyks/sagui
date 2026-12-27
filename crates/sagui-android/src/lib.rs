@@ -23,6 +23,9 @@ mod host;
 #[cfg(all(feature = "inspect", debug_assertions))]
 mod inspect;
 mod text;
+mod today;
+#[doc(hidden)]
+pub use today::utc_offset;
 
 #[cfg(target_os = "android")]
 mod bridge;
