@@ -57,7 +57,7 @@ impl Memory {
             at += 1;
         }
         found.remove(0);
-        found.sort_unstable();
+        sagui_core::sort_slice_by(&mut found, &mut Ord::cmp);
         found
     }
 }
@@ -88,7 +88,7 @@ impl<K: Eq + Hash> Remember<K> for Memory {
                 };
             }
         }
-        refreshed.sort_unstable();
+        sagui_core::sort_slice_by(&mut refreshed, &mut Ord::cmp);
         self.answers
             .retain(|(branch, _)| refreshed.binary_search(branch).is_err());
         self.answers.append(&mut fresh);
@@ -101,7 +101,7 @@ impl<K: Eq + Hash> Remember<K> for Memory {
             .filter(|e| e.note.is_none())
             .map(|e| e.identity)
             .collect();
-        rows.sort_unstable();
+        sagui_core::sort_slice_by(&mut rows, &mut Ord::cmp);
         let has_row = |id: &u64| rows.binary_search(id).is_ok();
         // Until a pass finds no more: a branch may itself be unloaded.
         let mut found = true;

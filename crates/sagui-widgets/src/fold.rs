@@ -61,7 +61,7 @@ pub(crate) fn has_words(text: &str, query: &str) -> bool {
     }
     let mut words: Vec<&str> = query.split_whitespace().collect();
     // The longest first: they have the fewest places to go.
-    words.sort_by_key(|word| std::cmp::Reverse(word.len()));
+    sagui_core::sort_slice_by(&mut words, &mut |a, b| b.len().cmp(&a.len()));
     let mut taken: Vec<Range<usize>> = Vec::with_capacity(words.len());
     words.into_iter().all(|word| {
         let free = text.match_indices(word).map(|(at, _)| at..at + word.len());

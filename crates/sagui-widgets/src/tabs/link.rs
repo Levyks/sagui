@@ -250,7 +250,7 @@ impl<K: Clone + 'static, S: Clone + PartialEq + 'static> Linked<K, S> {
             .iter()
             .filter_map(|(id, strip)| Some((id.clone(), strip.upgrade()?)))
             .collect();
-        all.sort_by(|(_, a), (_, b)| {
+        sagui_core::sort_slice_by(&mut all, &mut |(_, a), (_, b)| {
             let (a, b) = (a.origin.get(), b.origin.get());
             a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x))
         });

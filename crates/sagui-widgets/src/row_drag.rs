@@ -220,7 +220,7 @@ impl<K: Clone + Eq + Hash + 'static> RowDrag<K> {
     fn aim(&self, rows: &dyn Rows<K>, drag: &DragEvent) -> Option<(Vec<usize>, usize, DropEdge)> {
         let held = drag.data.get::<Held<K>>()?;
         let mut moved: Vec<usize> = held.keys.iter().filter_map(|k| rows.position(k)).collect();
-        moved.sort_unstable();
+        sagui_core::sort_usize(&mut moved);
         let (target, edge) = rows.aim(drag.pos, &moved)?;
         // A row still on its way has no key to report.
         rows.key(target)?;

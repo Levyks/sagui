@@ -585,13 +585,16 @@ impl Core {
         }
         let hidden = self.saved.hidden.as_deref().unwrap_or_default();
         order.retain(|&c| !hidden.contains(&self.ids[c]) && !self.narrow.contains(&c));
-        let zone = |c: &usize| match self.specs[*c].pin {
-            Some(Side::Left) => 0,
-            Some(Side::Right) => 2,
-            _ => 1,
+        let zone = |c: usize| match self.specs[c].pin {
+            Some(Side::Left) => 0u8,
+            Some(Side::Right) => 2u8,
+            _ => 1u8,
         };
-        order.sort_by_key(zone);
-        self.shown = order;
+        let mut shown = Vec::with_capacity(order.len());
+        for z in 0..3u8 {
+            shown.extend(order.iter().copied().filter(|&c| zone(c) == z));
+        }
+        self.shown = shown;
     }
 
     /// The limits of a column's width.

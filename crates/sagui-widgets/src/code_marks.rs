@@ -326,7 +326,7 @@ impl Marks {
     }
 
     fn index(&mut self) {
-        self.placed.sort_by_key(|p| p.start);
+        sagui_core::sort_slice_by(&mut self.placed, &mut |a, b| a.start.cmp(&b.start));
         self.reach.clear();
         let mut reach = 0;
         self.reach.extend(self.placed.iter().map(|p| {

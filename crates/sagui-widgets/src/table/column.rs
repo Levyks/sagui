@@ -580,7 +580,7 @@ fn squeeze(
     let before: f64 = sizes.iter().map(|s| s.width).sum();
     let room = available - (row - before);
     let mut widths: Vec<f64> = sizes.iter().map(|s| s.width).collect();
-    widths.sort_by(f64::total_cmp);
+    sagui_core::sort_f64(&mut widths);
     // The width that no child may pass for all of them to fit.
     let mut left = room.max(0.);
     let mut cap = f64::INFINITY;

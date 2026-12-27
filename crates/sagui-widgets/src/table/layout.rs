@@ -209,7 +209,7 @@ impl Lines {
     /// Adds height to some lines.
     pub fn grow(&mut self, mut extra: Vec<(usize, f64)>) {
         extra.retain(|&(line, add)| line < self.count && add != 0.);
-        extra.sort_unstable_by_key(|&(line, _)| line);
+        sagui_core::sort_slice_by(&mut extra, &mut |a, b| a.0.cmp(&b.0));
         let mut sum = 0.;
         for entry in &mut extra {
             sum += entry.1;

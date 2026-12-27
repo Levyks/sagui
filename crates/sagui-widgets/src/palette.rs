@@ -613,7 +613,7 @@ impl Shared {
                 ranked.push((rank, Entry::Item { item, section }));
             }
         }
-        ranked.sort_by_key(|(rank, _)| *rank);
+        sagui_core::sort_slice_by(&mut ranked, &mut |a, b| a.0.cmp(&b.0));
         ranked.into_iter().map(|(_, entry)| entry).collect()
     }
 

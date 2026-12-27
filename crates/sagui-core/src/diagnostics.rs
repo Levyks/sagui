@@ -104,7 +104,7 @@ impl FramePerformanceStats {
             return 0.0;
         }
         let mut sorted: Vec<f64> = self.frame_times_ms.iter().copied().collect();
-        sorted.sort_by(f64::total_cmp);
+        crate::sort_f64(&mut sorted);
         let idx = ((sorted.len() as f64 * 0.95).floor() as usize).min(sorted.len() - 1);
         sorted[idx]
     }

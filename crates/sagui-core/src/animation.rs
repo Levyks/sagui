@@ -96,7 +96,7 @@ pub struct KeyframeTrack<T> {
 
 impl<T: Lerp + Clone> KeyframeTrack<T> {
     pub fn new(mut frames: Vec<Keyframe<T>>) -> Self {
-        frames.sort_by(|a, b| a.at.total_cmp(&b.at));
+        crate::sort_slice_by(&mut frames, &mut |a, b| a.at.total_cmp(&b.at));
         Self { frames }
     }
 
@@ -130,7 +130,7 @@ pub struct DiscreteKeyframeTrack<T> {
 
 impl<T: Clone> DiscreteKeyframeTrack<T> {
     pub fn new(mut frames: Vec<(f64, T)>) -> Self {
-        frames.sort_by(|a, b| a.0.total_cmp(&b.0));
+        crate::sort_slice_by(&mut frames, &mut |a, b| a.0.total_cmp(&b.0));
         Self { frames }
     }
 

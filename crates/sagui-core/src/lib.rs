@@ -34,3 +34,65 @@ pub mod task;
 pub mod timer;
 pub mod touch;
 pub mod tree;
+
+/// Stable `u32` sort compiled once for the whole workspace so every table,
+/// widget, and helper does not instantiate its own copy of `slice::sort`.
+#[doc(hidden)]
+#[inline(never)]
+pub fn sort_u32_by(rows: &mut [u32], cmp: &mut dyn FnMut(u32, u32) -> std::cmp::Ordering) {
+    rows.sort_by(|&a, &b| cmp(a, b));
+}
+
+#[inline(never)]
+fn sort_indices(len: usize, cmp: &mut dyn FnMut(usize, usize) -> std::cmp::Ordering) -> Vec<u32> {
+    let mut order: Vec<u32> = (0..len as u32).collect();
+    sort_u32_by(&mut order, &mut |a, b| cmp(a as usize, b as usize));
+    order
+}
+
+/// Stable sort for any slice via insertion sort (small slices) or the shared
+/// `sort_u32_by` index sort + in-place cycle permutation.
+#[doc(hidden)]
+pub fn sort_slice_by<T>(items: &mut [T], cmp: &mut dyn FnMut(&T, &T) -> std::cmp::Ordering) {
+    if items.len() < 2 {
+        return;
+    }
+    if items.len() <= 16 {
+        for i in 1..items.len() {
+            let mut j = i;
+            while j > 0 && cmp(&items[j - 1], &items[j]) == std::cmp::Ordering::Greater {
+                items.swap(j - 1, j);
+                j -= 1;
+            }
+        }
+        return;
+    }
+    let mut order = sort_indices(items.len(), &mut |a, b| cmp(&items[a], &items[b]));
+    for i in 0..order.len() {
+        if order[i] as usize == i {
+            continue;
+        }
+        let mut cur = i;
+        loop {
+            let next = order[cur] as usize;
+            order[cur] = cur as u32;
+            if next == i {
+                break;
+            }
+            items.swap(cur, next);
+            cur = next;
+        }
+    }
+}
+
+#[doc(hidden)]
+#[inline(never)]
+pub fn sort_f64(values: &mut [f64]) {
+    sort_slice_by(values, &mut f64::total_cmp);
+}
+
+#[doc(hidden)]
+#[inline(never)]
+pub fn sort_usize(values: &mut [usize]) {
+    sort_slice_by(values, &mut Ord::cmp);
+}

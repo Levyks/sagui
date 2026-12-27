@@ -483,7 +483,7 @@ fn boundary(line: &str, position: usize) -> usize {
 /// Turns what a language reported into runs of chars that cover the line once and in
 /// order, whatever it reported.
 fn spans(line: &str, mut tokens: Vec<Token>) -> Vec<Span> {
-    tokens.sort_by_key(|t| t.start);
+    sagui_core::sort_slice_by(&mut tokens, &mut |a, b| a.start.cmp(&b.start));
     let mut out: Vec<Span> = Vec::with_capacity(tokens.len());
     // The byte and the char up to which the line is covered.
     let (mut byte, mut chars) = (0, 0);
