@@ -723,6 +723,9 @@ impl<T: 'static> InputOptions<T> {
             ..Self::default()
         }
     }
+    pub(crate) fn set_single_line(&mut self) {
+        self.natural_height = true;
+    }
 }
 
 impl<T: 'static> InputOptions<T> {

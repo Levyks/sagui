@@ -138,16 +138,7 @@ struct Config<T: 'static, K: 'static> {
     description: Option<DescribeSetup<T, K>>,
     value_view: Option<ValueSetup<T, K>>,
     labelled: Option<Labelled<T, K>>,
-    empty: Option<Slot>,
-    loading: Option<Slot>,
-    failed: Option<FailedSlot>,
-    missing: Option<Missing<K>>,
-    custom: Option<Custom<K>>,
-    max: usize,
-    select_all: Option<MakeCommand<K>>,
-    create: Option<MakeCommand<K>>,
-    wrap: Option<Wrap>,
-    mark: Option<Mark>,
+    rules: Rules<K>,
 }
 
 /// What [`Config`] says that reads no item.
@@ -162,6 +153,23 @@ struct Rules<K: 'static> {
     empty: Option<Slot>,
     loading: Option<Slot>,
     failed: Option<FailedSlot>,
+}
+
+impl<K: 'static> Default for Rules<K> {
+    fn default() -> Self {
+        Self {
+            missing: None,
+            custom: None,
+            max: usize::MAX,
+            select_all: None,
+            create: None,
+            wrap: None,
+            mark: None,
+            empty: None,
+            loading: None,
+            failed: None,
+        }
+    }
 }
 
 /// What the field, the pane and the command rows share.
@@ -472,6 +480,27 @@ fn build_pane<K: Clone + Eq + Hash + 'static>(
         let trail = rules.create.map(|make| make(&shared, tree));
         model = wrap(model, lead, trail);
     }
+    insert_pane(
+        tree,
+        model,
+        link,
+        searching,
+        rules.empty.clone(),
+        rules.loading.clone(),
+        rules.failed.clone(),
+    )
+}
+
+#[inline(never)]
+fn insert_pane(
+    tree: &mut UiTree,
+    model: Box<dyn ListModel>,
+    link: Link,
+    searching: bool,
+    empty: Option<Slot>,
+    loading: Option<Slot>,
+    failed: Option<FailedSlot>,
+) -> NodeId {
     let mut picker = Picker::new(MAX_ROWS);
     picker.editing = link.editing;
     picker.space = !searching;
@@ -483,9 +512,9 @@ fn build_pane<K: Clone + Eq + Hash + 'static>(
         ..PaneStyle::default()
     };
     let views = StatusViews {
-        empty: rules.empty.clone(),
-        loading: rules.loading.clone(),
-        failed: rules.failed.clone(),
+        empty,
+        loading,
+        failed,
     };
     ListPane::insert(tree, model, style, views, None)
 }
@@ -700,16 +729,7 @@ pub fn select<T: 'static, K: Clone + Eq + Hash + 'static>(
             description: None,
             value_view: None,
             labelled: None,
-            empty: None,
-            loading: None,
-            failed: None,
-            missing: None,
-            custom: None,
-            max: usize::MAX,
-            select_all: None,
-            create: None,
-            wrap: None,
-            mark: None,
+            rules: Rules::default(),
         },
         filter: None,
         group: None,
@@ -869,13 +889,13 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
     /// Shown in the dropdown when there is nothing to list, instead of "No
     /// items".
     pub fn empty<W: View + 'static>(mut self, f: impl Fn() -> W + 'static) -> Self {
-        self.config.empty = Some(Rc::new(move || f().boxed()));
+        self.config.rules.empty = Some(Rc::new(move || f().boxed()));
         self
     }
 
     /// Shown in the dropdown while items load, instead of "Loading…".
     pub fn loading<W: View + 'static>(mut self, f: impl Fn() -> W + 'static) -> Self {
-        self.config.loading = Some(Rc::new(move || f().boxed()));
+        self.config.rules.loading = Some(Rc::new(move || f().boxed()));
         self
     }
 
@@ -887,14 +907,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
         mut self,
         f: impl Fn(String, Rc<dyn Fn()>) -> W + 'static,
     ) -> Self {
-        self.config.failed = Some(Rc::new(move |message, retry| f(message, retry).boxed()));
+        self.config.rules.failed = Some(Rc::new(move |message, retry| f(message, retry).boxed()));
         self
     }
 
     /// The text for a chosen key whose item has not been seen, such as a value
     /// read from a database before its page is loaded. Default: "…".
     pub fn missing_label(mut self, f: impl Fn(&K) -> String + 'static) -> Self {
-        self.config.missing = Some(Rc::new(f));
+        self.config.rules.missing = Some(Rc::new(f));
         self
     }
 
@@ -907,7 +927,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
                 matcher: Box::new(matcher),
                 narrows: true,
             });
-            self.config.mark = Some(crate::fold::find);
+            self.config.rules.mark = Some(crate::fold::find);
         }
         self
     }
@@ -935,17 +955,17 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
     /// Turns [`search`](Self::search) on.
     pub fn allow_custom(mut self, f: impl Fn(&str) -> Option<K> + 'static) -> Self {
         self = self.search();
-        self.config.custom = Some(Rc::new(f));
-        self.config.create = Some(create_command);
+        self.config.rules.custom = Some(Rc::new(f));
+        self.config.rules.create = Some(create_command);
         self.config.labelled = Some(labelled::<T, K>);
-        self.config.wrap = Some(wrap);
+        self.config.rules.wrap = Some(wrap);
         self
     }
 
     /// The most items that can be chosen with
     /// [`selected_many`](Self::selected_many). The others are disabled then.
     pub fn max_selected(mut self, items: usize) -> Self {
-        self.config.max = items;
+        self.config.rules.max = items;
         self
     }
 
@@ -953,8 +973,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
     /// removes every item the search shows. A remote source only offers the
     /// loaded ones.
     pub fn select_all(mut self) -> Self {
-        self.config.select_all = Some(select_all_command);
-        self.config.wrap = Some(wrap);
+        self.config.rules.select_all = Some(select_all_command);
+        self.config.rules.wrap = Some(wrap);
         self
     }
 
@@ -1049,6 +1069,89 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
     }
 }
 
+struct FieldProps {
+    modifiers: sagui_core::tree::Modifiers,
+    placeholder: TextSource,
+    style: crate::textbox::InputRestyle,
+    clearable: bool,
+    chips: Option<fn(usize) -> Box<dyn chips::Strip>>,
+    chip_rows: usize,
+}
+
+#[inline(never)]
+fn make_field(
+    tree: &mut UiTree,
+    values: Box<dyn Model>,
+    query: RwSignal<String>,
+    editor: Option<Box<dyn search::Editor>>,
+    props: &mut FieldProps,
+) -> (SelectField, Rc<Cell<bool>>) {
+    let link = Link {
+        query,
+        editing: Rc::default(),
+        typed: signal((0, ' ')),
+    };
+    let invalid = Rc::new(Cell::new(false));
+    let mut field = SelectField::new(
+        tree,
+        values,
+        link,
+        Open::new(),
+        editor,
+        props.chips.map(|strip| strip(props.chip_rows)),
+        props.clearable,
+        std::mem::replace(&mut props.placeholder, TextSource::Static(String::new())),
+    );
+    field.invalid = invalid.clone();
+    field.style = props.style.take();
+    (field, invalid)
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn finish_select<K: Clone + Eq + Hash + 'static, V: SelectValue<K>>(
+    tree: &mut UiTree,
+    engine: Keyed<K>,
+    items: Box<dyn Items<K>>,
+    rules: Rules<K>,
+    query: RwSignal<String>,
+    editor: Option<Box<dyn search::Editor>>,
+    value: Option<Binding<V>>,
+    mut options: InputOptions<V>,
+    mut props: FieldProps,
+) -> NodeId {
+    let binding = value.unwrap_or_else(|| signal(V::default()).bind());
+    let keys = reactive::untracked(|| binding.get().keys().to_vec());
+    let many = props.chips.is_some();
+    let shared = Rc::new(Shared {
+        engine,
+        items,
+        mirror: signal(keys.clone()),
+        query,
+        many,
+        rules,
+        known: Default::default(),
+    });
+    let (read, write) = (binding.clone(), binding.clone());
+    let values = Box::new(Values {
+        shared,
+        read: Box::new(move || read.with(|value| value.keys().to_vec())),
+        write: Box::new(move |keys| write.set(V::from_keys(keys))),
+        seen: keys,
+        chosen: Vec::new(),
+        revision: 0,
+        view: None,
+    });
+    let (field, invalid) = make_field(tree, values, query, editor, &mut props);
+    if options.label.is_some() || options.hint.is_some() {
+        options.set_single_line();
+    }
+    // The field marks itself; no outline around the whole control.
+    options.invalid = Some(invalid);
+    let id = options.insert(tree, binding, field);
+    props.modifiers.apply(tree, id)
+}
+
 impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R: 'static> View
     for Select<T, K, V, R>
 {
@@ -1068,84 +1171,36 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R: 'static> 
                 editor = Some((search.editor)(query));
             }
             engine.start_lazy();
-            let binding = self.value.unwrap_or_else(|| signal(V::default()).bind());
-            let keys = reactive::untracked(|| binding.get().keys().to_vec());
-            let many = self.chips.is_some();
             let config = self.config;
-            let shared = Rc::new(Shared {
-                engine: Keyed::clone(&engine),
-                items: Box::new(Typed {
-                    engine,
-                    label: config.label,
-                    disabled: config.disabled,
-                    option: config.option,
-                    description: config.description,
-                    value_view: config.value_view,
-                    labelled: config.labelled,
-                }),
-                mirror: signal(keys.clone()),
-                query,
-                many,
-                rules: Rules {
-                    missing: config.missing,
-                    custom: config.custom,
-                    max: config.max,
-                    select_all: config.select_all,
-                    create: config.create,
-                    wrap: config.wrap,
-                    mark: config.mark,
-                    empty: config.empty,
-                    loading: config.loading,
-                    failed: config.failed,
-                },
-                known: Default::default(),
+            let keyed = Keyed::clone(&engine);
+            let items: Box<dyn Items<K>> = Box::new(Typed {
+                engine,
+                label: config.label,
+                disabled: config.disabled,
+                option: config.option,
+                description: config.description,
+                value_view: config.value_view,
+                labelled: config.labelled,
             });
-            let (read, write) = (binding.clone(), binding.clone());
-            let values = Values {
-                shared,
-                read: Box::new(move || read.with(|value| value.keys().to_vec())),
-                write: Box::new(move |keys| write.set(V::from_keys(keys))),
-                seen: keys,
-                chosen: Vec::new(),
-                revision: 0,
-                view: None,
+            let props = FieldProps {
+                modifiers: self.modifiers,
+                placeholder: self.placeholder,
+                style: self.style,
+                clearable: self.clearable,
+                chips: self.chips,
+                chip_rows: self.chip_rows,
             };
-            let link = Link {
-                query,
-                editing: Rc::default(),
-                typed: signal((0, ' ')),
-            };
-            let invalid = Rc::new(Cell::new(false));
-            let mut field = SelectField::new(
+            finish_select(
                 tree,
-                Box::new(values),
-                link,
-                Open::new(),
+                keyed,
+                items,
+                config.rules,
+                query,
                 editor,
-                self.chips.map(|strip| strip(self.chip_rows)),
-                self.clearable,
-                self.placeholder,
-            );
-            field.invalid = invalid.clone();
-            field.style = self.style;
-            let mut old = self.options;
-            // A decorated field keeps its own height under the caption.
-            let mut options = if old.label.is_some() || old.hint.is_some() {
-                InputOptions::single_line()
-            } else {
-                InputOptions::default()
-            };
-            options.check_from(&mut old);
-            options.label = old.label;
-            options.hint = old.hint;
-            options.change = old.change;
-            options.validator = old.validator;
-            options.required = old.required;
-            options.error = old.error;
-            // The field marks itself; no outline around the whole control.
-            options.invalid = Some(invalid);
-            let id = options.insert(tree, binding, field);
-            self.modifiers.apply(tree, id)
+                self.value,
+                self.options,
+                props,
+            )
         };
         crate::mount_out_of_line(tree, Box::new(make))
     }
