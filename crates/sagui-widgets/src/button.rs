@@ -38,6 +38,14 @@ pub struct ButtonStyle {
     pub radius: f64,
 }
 type ButtonPainter = Box<dyn Fn(ButtonStyle, &sagui_core::style::Theme, NodeFlags) -> ButtonStyle>;
+type DrawIcon = fn(&mut PaintCx<'_>, Icon, Rect, Color);
+fn paint_icon(cx: &mut PaintCx<'_>, icon: Icon, rect: Rect, color: Color) {
+    cx.draw_icon(icon, rect, color);
+}
+type Spinner = (
+    fn(Duration) -> f64,
+    fn(&mut PaintCx<'_>, Point, f64, f64, Color),
+);
 
 pub struct Button {
     variant: ButtonVariant,
@@ -55,10 +63,15 @@ pub struct Button {
     corner_radius: Option<ReactiveProp<f64>>,
     icon: Option<Icon>,
     trailing_icon: Option<Icon>,
+    /// Set by `icon`, `trailing_icon`, `icon_button`, and `UiAction` so apps
+    /// without vector icons on buttons do not link `PaintCx::draw_icon`.
+    draw_icon: Option<DrawIcon>,
     /// The text icon of a `UiAction`, drawn before the label.
     text_icon: Option<String>,
     shortcut: Option<TextSource>,
     busy: ReactiveProp<bool>,
+    /// Set by `busy`, so apps without busy buttons do not link `progress_ring::spinner`.
+    spinner: Option<Spinner>,
     /// What went wrong with its [`action`](Button::action).
     /// Behind a trait, so that only a button with an action has its code.
     failure: Option<Box<dyn Failing>>,
@@ -93,6 +106,9 @@ impl IntoButton for sagui_core::command::UiAction {
             });
         button.action = Some(self);
         button.icon = self.vector_icon();
+        if button.icon.is_some() {
+            button.draw_icon = Some(paint_icon);
+        }
         button.text_icon = self.icon_text();
         button
     }
@@ -113,9 +129,11 @@ fn plain(text: impl IntoTextSource) -> Button {
         corner_radius: None,
         icon: None,
         trailing_icon: None,
+        draw_icon: None,
         text_icon: None,
         shortcut: None,
         busy: ReactiveProp::Static(false),
+        spinner: None,
         failure: None,
         icon_only: false,
         on_click: None,
@@ -136,6 +154,7 @@ pub fn icon_button(icon: Icon, name: impl IntoTextSource) -> Button {
         .modifiers
         .push(ViewExt::with_tooltip((), move || name.eval()));
     button.icon = Some(icon);
+    button.draw_icon = Some(paint_icon);
     button.icon_only = true;
     button
 }
@@ -190,12 +209,14 @@ impl Button {
     /// An icon before the label, in the theme's icon size.
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
+        self.draw_icon = Some(paint_icon);
         self.text_icon = None;
         self
     }
     /// An icon after the label.
     pub fn trailing_icon(mut self, icon: Icon) -> Self {
         self.trailing_icon = Some(icon);
+        self.draw_icon = Some(paint_icon);
         self
     }
     /// A keyboard shortcut shown after the label, such as `"Ctrl S"`, and read
@@ -209,6 +230,10 @@ impl Button {
     /// as disabled and busy. Its width does not change.
     pub fn busy(mut self, busy: impl IntoReactive<bool>) -> Self {
         self.busy = busy.into_reactive();
+        self.spinner = Some((
+            crate::progress_ring::spinner_phase,
+            crate::progress_ring::spinner,
+        ));
         self
     }
 
@@ -499,7 +524,10 @@ impl Widget for ButtonWidget {
         if !self.busy {
             return (false, false);
         }
-        let next = crate::progress_ring::spinner_phase(now);
+        let Some((phase_fn, _)) = self.source.spinner else {
+            return (false, false);
+        };
+        let next = phase_fn(now);
         let changed = (next - self.phase).abs() > 1e-3;
         self.phase = next;
         (changed, true)
@@ -812,7 +840,14 @@ impl ButtonWidget {
             Rect::new(x, y, x + icon, y + icon)
         };
         let spin = |cx: &mut PaintCx<'_>, at: Point| {
-            crate::progress_ring::spinner(cx, at, icon * 0.5, self.phase, ink);
+            if let Some((_, draw)) = self.source.spinner {
+                draw(cx, at, icon * 0.5, self.phase, ink);
+            }
+        };
+        let draw_icon = |cx: &mut PaintCx<'_>, glyph: Icon, rect: Rect| {
+            if let Some(draw) = self.source.draw_icon {
+                draw(cx, glyph, rect, ink);
+            }
         };
         if self.custom_content {
             if self.busy {
@@ -823,7 +858,7 @@ impl ButtonWidget {
         if self.source.icon_only {
             match self.source.icon {
                 _ if self.busy => spin(cx, center),
-                Some(glyph) => cx.draw_icon(glyph, square(center.x - icon * 0.5), ink),
+                Some(glyph) => draw_icon(cx, glyph, square(center.x - icon * 0.5)),
                 None => {}
             }
             return;
@@ -837,7 +872,7 @@ impl ButtonWidget {
                 (Some(text), _) => {
                     cx.draw_text_styled(text.clone(), Point::new(x, text_y), size, self.font(), ink)
                 }
-                (None, Some(glyph)) => cx.draw_icon(glyph, square(x), ink),
+                (None, Some(glyph)) => draw_icon(cx, glyph, square(x)),
                 (None, None) => {}
             }
             x += self.lead + gap;
@@ -866,7 +901,7 @@ impl ButtonWidget {
             x += self.shortcut_size.width + gap;
         }
         if let Some(glyph) = self.source.trailing_icon {
-            cx.draw_icon(glyph, square(x), ink);
+            draw_icon(cx, glyph, square(x));
         }
     }
 }
