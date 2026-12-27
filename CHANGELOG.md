@@ -33,7 +33,13 @@ What people write before reading the guides now does what they meant, and progra
 - `assert_accessible` in headless tests fails for a radio button or segment without a name.
 - A widget of your own that wraps a view measures it with `TreeLayoutCx::measure_wrapped`, or calls `wraps` after measuring, to keep its width too. One that draws a label above its control returns `NodeFlags::CAPTIONED` from `initial_flags`. `NodeFlags` has 16 bits.
 
+**Fixed**
+
+- Text that wraps keeps the spaces at the start of a line and those between words, in `text_block`, wrapped table cells, `details` and messages of fields, so JSON and code stay indented. Only the spaces where a line was wrapped go. Text written with spaces that did not show before shows them now. A tab is four spaces.
+- A multi-line field no longer splits a word that fits when several spaces follow it at the edge.
+
 ## 0.5.2
+
 
 - What is dragged by holding it with a finger, such as a card or a row, comes along sooner in a browser: after 0.4 seconds, counted from the touch. It took half a second from the next frame, and who moved before that scrolled the page. On Android it also counts from the touch now.
 

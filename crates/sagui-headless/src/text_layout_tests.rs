@@ -113,7 +113,7 @@ fn text_is_not_rewrapped_at_its_own_desired_width() {
 #[test]
 fn explicit_newlines_and_blank_lines_are_kept() {
     let got = wrapped("one two\n\nthree  four\nfive", 400.0, TextWrapping::Wrap);
-    assert_eq!(got, ["one two", "", "three four", "five"]);
+    assert_eq!(got, ["one two", "", "three  four", "five"]);
 }
 
 #[test]
