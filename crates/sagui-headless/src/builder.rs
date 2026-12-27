@@ -8,6 +8,7 @@ pub struct TestBuilder {
     clock: VirtualClock,
     tasks: TaskQueue,
     system: FakeSystem,
+    repeated_keys: bool,
     #[cfg(feature = "pixels")]
     renderer: Option<sagui_sw::SoftwareRenderer>,
 }
@@ -31,6 +32,7 @@ impl TestBuilder {
             tree,
             viewport: Size::new(400., 300.),
             clock: VirtualClock::new(),
+            repeated_keys: false,
             #[cfg(feature = "pixels")]
             renderer: None,
         }
@@ -77,6 +79,13 @@ impl TestBuilder {
         sagui_core::host::fix_utc_offset(Some(seconds));
         self
     }
+    /// Lets the test go on when two rows of a list, table, select or tree have the
+    /// same key. It fails otherwise in a debug build, as this is a mistake that a
+    /// user hardly sees: both rows are shown, and choosing one chooses the other.
+    pub fn allow_repeated_keys(mut self) -> Self {
+        self.repeated_keys = true;
+        self
+    }
     pub fn clipboard(mut self, text: &str) -> Self {
         self.tree.clipboard_mut().set_text(text);
         self
@@ -120,6 +129,7 @@ impl TestBuilder {
             touch: TouchGesture::new(),
             tasks: self.tasks,
             system: self.system,
+            repeated_keys: self.repeated_keys,
             #[cfg(feature = "pixels")]
             pixels: self.renderer,
         };
@@ -154,7 +164,9 @@ impl TestHarness {
                 let (tasks, system) = (self.tasks.clone(), self.system.clone());
                 let mut tree = self.tree.new_child_tree();
                 tree.set_window_title(request.title);
-                TestBuilder::sharing(tree, tasks, system)
+                let mut builder = TestBuilder::sharing(tree, tasks, system);
+                builder.repeated_keys = self.repeated_keys;
+                builder
                     .size(request.size.width, request.size.height)
                     .scale(self.tree.dpi_scale())
                     .theme(self.tree.theme())

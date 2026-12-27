@@ -1,6 +1,10 @@
 //! Items loaded on demand: the public loader contract and the request
 //! bookkeeping behind it.
-use super::source::{IntoSource, Kind, Source};
+use super::{
+    AnyItem, Changed, Items, KeyOf,
+    diff::Keys,
+    source::{IntoSource, Kind, Source},
+};
 use sagui_core::{
     host::ui_dispatcher,
     platform::UiDispatcher,
@@ -114,9 +118,10 @@ impl Query {
 /// How many rows a source asks for at a time, unless told otherwise.
 const PAGE_SIZE: usize = 50;
 
-enum Answer<T> {
+/// `P` is the page: the items as the loader gave them, or without their type.
+enum Answer<P> {
     Page {
-        items: Vec<T>,
+        items: P,
         more: bool,
         total: Option<usize>,
         cursor: Option<String>,
@@ -124,7 +129,7 @@ enum Answer<T> {
     Failed(String),
 }
 
-type Mailbox<T> = Arc<Mutex<Vec<(u64, Answer<T>)>>>;
+type Mailbox<T> = Arc<Mutex<Vec<(u64, Answer<Vec<T>>)>>>;
 
 /// Where one request is answered. Use exactly one of the methods.
 ///
@@ -185,11 +190,11 @@ impl<T> Reply<T> {
         self.answer(Answer::Failed(message.into()));
     }
 
-    fn answer(mut self, answer: Answer<T>) {
+    fn answer(mut self, answer: Answer<Vec<T>>) {
         self.send(answer);
     }
 
-    fn send(&mut self, answer: Answer<T>) {
+    fn send(&mut self, answer: Answer<Vec<T>>) {
         self.answered = true;
         if let Ok(mut mailbox) = self.mailbox.lock() {
             mailbox.push((self.request, answer));
@@ -284,7 +289,8 @@ impl<T> Clone for Remote<T> {
 /// [`Reply`] into it and return. Signals it reads are tracked, and a change
 /// starts again from the first page, as does a new search text or sort. The old
 /// rows stay until the first answer arrives. The rows are shown as received,
-/// never filtered or sorted locally, and keys must be unique across pages.
+/// never filtered or sorted locally. Keys must be unique across pages: an item with
+/// the key of one that is there takes its place.
 ///
 /// A `list`, `table` or `tree` asks for the first page when it is shown. A
 /// `select` and text suggestions wait until their list is first opened, or
@@ -349,8 +355,25 @@ impl<T> Remote<T> {
 
 impl<T: 'static> IntoSource<T> for Remote<T> {
     fn into_source(self) -> Source<T> {
-        Source(Kind::Remote(Box::new(move || {
-            Box::new(RemoteSource::new(self)) as Box<dyn Driver<T>>
+        Source::new(Kind::Remote(Box::new(move || {
+            let load = self.load;
+            let options = Options {
+                page_size: self.page_size,
+                debounce: self.debounce,
+                min_chars: self.min_chars,
+                preload: self.preload,
+                total_into: self.total_into,
+            };
+            // The inbox is all that knows the type of the items.
+            let inbox = |dispatcher, receiver| -> Rc<dyn Mail> {
+                Rc::new(Inbox {
+                    load,
+                    dispatcher,
+                    receiver,
+                    mailbox: Mailbox::default(),
+                })
+            };
+            Box::new(RemoteSource::new(options, Box::new(inbox))) as Box<dyn Driver>
         })))
     }
 }
@@ -368,13 +391,13 @@ pub(crate) enum Status {
 }
 
 /// Accepted rows, waiting to be keyed by the engine.
-pub(crate) enum Delivery<T> {
+pub(crate) enum Delivery {
     Clear,
     Page {
         /// The first answer to a new query replaces every row.
         reset: bool,
         offset: usize,
-        items: Vec<T>,
+        items: Rc<dyn Items>,
         total: Option<usize>,
         more: bool,
     },
@@ -382,14 +405,14 @@ pub(crate) enum Delivery<T> {
 
 /// The engine's view of a remote source. A trait object, so that none of this
 /// is linked into an application that only has local items.
-pub(crate) trait Driver<T> {
+pub(crate) trait Driver {
     /// The rows that came, for a widget that places them itself.
-    fn drain(&self) -> Vec<Delivery<T>>;
+    fn drain(&self) -> Vec<Delivery>;
     /// Puts the rows that came where they belong, tracked. Returns whether any
     /// did.
-    fn deliver(&self, keys: &mut dyn super::Places<T>) -> bool;
-    /// Gives the rows to `f`, by slot. `None` for one that is not loaded.
-    fn read(&self, f: &mut dyn FnMut(&[Option<T>]));
+    fn deliver(&self, name: &dyn KeyOf, keys: &mut Keys, changed: &mut Changed) -> bool;
+    /// Gives the rows to `f`, by slot.
+    fn read(&self, f: &mut dyn FnMut(&dyn Items));
     fn control(&self) -> Rc<dyn Control>;
 }
 
@@ -419,26 +442,12 @@ pub(crate) trait Control {
     fn retry(&self);
 }
 
-/// What an answer says, apart from its items.
-enum Head {
-    Page {
-        len: usize,
-        more: bool,
-        total: Option<usize>,
-        cursor: Option<String>,
-    },
-    Failed(String),
-}
-
-/// The part of a source that holds items.
+/// The part of a source that knows the type of its items.
 trait Mail {
     /// Calls the loader, which may answer right away.
     fn load(&self, query: Query, request: u64);
-    /// Takes the answers. `accept` returns where the items of a page go, as
-    /// whether they replace every row and their offset, or `None` to drop them.
-    fn collect(&self, accept: &mut dyn FnMut(u64, Head) -> Option<(bool, usize)>);
-    /// The rows of the current query are gone.
-    fn clear(&self);
+    /// Takes the answers.
+    fn take(&self) -> Vec<(u64, Answer<Rc<dyn Items>>)>;
 }
 
 struct Inbox<T: 'static> {
@@ -446,7 +455,6 @@ struct Inbox<T: 'static> {
     dispatcher: UiDispatcher,
     receiver: usize,
     mailbox: Mailbox<T>,
-    deliveries: RefCell<Vec<Delivery<T>>>,
 }
 
 impl<T> Mail for Inbox<T> {
@@ -463,45 +471,39 @@ impl<T> Mail for Inbox<T> {
         );
     }
 
-    fn collect(&self, accept: &mut dyn FnMut(u64, Head) -> Option<(bool, usize)>) {
+    fn take(&self) -> Vec<(u64, Answer<Rc<dyn Items>>)> {
         let answers = match self.mailbox.lock() {
             Ok(mut mailbox) => std::mem::take(&mut *mailbox),
-            Err(_) => return,
+            Err(_) => return Vec::new(),
         };
-        for (id, answer) in answers {
-            match answer {
-                Answer::Failed(message) => {
-                    accept(id, Head::Failed(message));
-                }
+        let untyped = |(id, answer)| {
+            let answer = match answer {
+                Answer::Failed(message) => Answer::Failed(message),
                 Answer::Page {
                     items,
                     more,
                     total,
                     cursor,
-                } => {
-                    let head = Head::Page {
-                        len: items.len(),
-                        more,
-                        total,
-                        cursor,
-                    };
-                    if let Some((reset, offset)) = accept(id, head) {
-                        self.deliveries.borrow_mut().push(Delivery::Page {
-                            reset,
-                            offset,
-                            items,
-                            total,
-                            more,
-                        });
-                    }
-                }
-            }
-        }
+                } => Answer::Page {
+                    items: Rc::new(items) as Rc<dyn Items>,
+                    more,
+                    total,
+                    cursor,
+                },
+            };
+            (id, answer)
+        };
+        answers.into_iter().map(untyped).collect()
     }
+}
 
-    fn clear(&self) {
-        *self.deliveries.borrow_mut() = vec![Delivery::Clear];
-    }
+/// What was said about a [`Remote`] besides its loader.
+struct Options {
+    page_size: usize,
+    debounce: Duration,
+    min_chars: usize,
+    preload: bool,
+    total_into: Option<RwSignal<Option<usize>>>,
 }
 
 #[derive(Clone)]
@@ -544,11 +546,8 @@ impl State {
 
 struct Shared {
     mail: Rc<dyn Mail>,
-    page_size: usize,
-    debounce: Duration,
-    min_chars: usize,
-    preload: bool,
-    total_into: Option<RwSignal<Option<usize>>>,
+    options: Options,
+    deliveries: RefCell<Vec<Delivery>>,
     state: RefCell<State>,
     reload: RwSignal<u64>,
     version: RwSignal<u64>,
@@ -556,7 +555,7 @@ struct Shared {
 
 impl Shared {
     fn changed(&self) {
-        if let Some(total) = self.total_into {
+        if let Some(total) = self.options.total_into {
             let now = self.state.borrow().total;
             total.set_if_changed(now);
         }
@@ -574,7 +573,7 @@ impl Shared {
                 text: state.text.clone(),
                 sort: state.sort.clone(),
                 offset: request.offset,
-                limit: self.page_size,
+                limit: self.options.page_size,
                 cursor: request.cursor.clone(),
             };
             state.pending.insert(id, request);
@@ -596,9 +595,9 @@ impl Shared {
             state.pending.clear();
             state.failed.clear();
             state.pages.clear();
-            state.idle = state.text.chars().count() < self.min_chars;
+            state.idle = state.text.chars().count() < self.options.min_chars;
             if state.idle {
-                self.mail.clear();
+                *self.deliveries.borrow_mut() = vec![Delivery::Clear];
                 state.total = None;
                 state.more = false;
             }
@@ -616,19 +615,20 @@ impl Shared {
 
     fn accept(&self) {
         let mut any = false;
-        self.mail.collect(&mut |id, head| {
+        for (id, answer) in self.mail.take() {
             let mut state = self.state.borrow_mut();
             // Not pending: it answers a query that is gone.
-            let request = state.pending.remove(&id)?;
+            let Some(request) = state.pending.remove(&id) else {
+                continue;
+            };
             any = true;
-            match head {
-                Head::Failed(message) => {
+            match answer {
+                Answer::Failed(message) => {
                     state.error = message;
                     state.failed.push(request);
-                    None
                 }
-                Head::Page {
-                    len,
+                Answer::Page {
+                    items,
                     more,
                     total,
                     cursor,
@@ -637,9 +637,9 @@ impl Shared {
                         state.total = None;
                         state.received = 0;
                     }
-                    let end = request.offset + len;
+                    let end = request.offset + items.count();
                     state.received = state.received.max(end);
-                    state.pages.insert(request.offset / self.page_size);
+                    state.pages.insert(request.offset / self.options.page_size);
                     if let Some(total) = total {
                         state.total = Some(total);
                         state.more = state.received < total;
@@ -651,10 +651,16 @@ impl Shared {
                         }
                     }
                     state.cursor = cursor;
-                    Some((request.first, request.offset))
+                    self.deliveries.borrow_mut().push(Delivery::Page {
+                        reset: request.first,
+                        offset: request.offset,
+                        items,
+                        total,
+                        more,
+                    });
                 }
             }
-        });
+        }
         if any {
             self.changed();
         }
@@ -667,38 +673,37 @@ struct Controller {
     typing: Debounced,
 }
 
-struct RemoteSource<T: 'static> {
-    mail: Rc<Inbox<T>>,
+/// Loaded rows by slot, as places in their page.
+#[derive(Default)]
+struct Loaded(Vec<Option<(Rc<dyn Items>, u32)>>);
+
+impl Items for Loaded {
+    fn count(&self) -> usize {
+        self.0.len()
+    }
+    fn at(&self, slot: usize) -> Option<&AnyItem> {
+        let (page, at) = self.0.get(slot)?.as_ref()?;
+        page.at(*at as usize)
+    }
+}
+
+struct RemoteSource {
     control: Rc<Controller>,
-    /// Loaded rows by slot.
-    rows: RefCell<Vec<Option<T>>>,
+    rows: RefCell<Loaded>,
     /// The total is known, so pages land at their offset.
     sparse: Cell<bool>,
 }
 
-impl<T: 'static> RemoteSource<T> {
-    fn new(source: Remote<T>) -> Self {
+/// Makes what calls the loader and holds the answers.
+type MakeMail = Box<dyn FnOnce(UiDispatcher, usize) -> Rc<dyn Mail>>;
+
+impl RemoteSource {
+    fn new(options: Options, mail: MakeMail) -> Self {
         let dispatcher = ui_dispatcher()
             .expect("remote() needs a tree whose host set a dispatcher (UiTree::set_dispatcher)");
         let receiver = NEXT_RECEIVER.fetch_add(1, Ordering::Relaxed);
-        let mail = Rc::new(Inbox {
-            load: source.load,
-            dispatcher,
-            receiver,
-            mailbox: Mailbox::default(),
-            deliveries: RefCell::default(),
-        });
-        let control = Controller::new(
-            mail.clone(),
-            receiver,
-            source.page_size,
-            source.debounce,
-            source.min_chars,
-            source.preload,
-            source.total_into,
-        );
+        let control = Controller::new(mail(dispatcher, receiver), receiver, options);
         Self {
-            mail,
             control: Rc::new(control),
             rows: RefCell::default(),
             sparse: Cell::new(false),
@@ -706,15 +711,15 @@ impl<T: 'static> RemoteSource<T> {
     }
 }
 
-impl<T> Driver<T> for RemoteSource<T> {
-    fn drain(&self) -> Vec<Delivery<T>> {
-        std::mem::take(&mut self.mail.deliveries.borrow_mut())
+impl Driver for RemoteSource {
+    fn drain(&self) -> Vec<Delivery> {
+        std::mem::take(&mut self.control.shared.deliveries.borrow_mut())
     }
 
-    fn deliver(&self, keys: &mut dyn super::Places<T>) -> bool {
+    fn deliver(&self, name: &dyn KeyOf, keys: &mut Keys, changed: &mut Changed) -> bool {
         let _ = self.control.version();
         let deliveries = self.drain();
-        let rows = &mut *self.rows.borrow_mut();
+        let rows = &mut self.rows.borrow_mut().0;
         let any = !deliveries.is_empty();
         for delivery in deliveries {
             let Delivery::Page {
@@ -726,7 +731,8 @@ impl<T> Driver<T> for RemoteSource<T> {
             } = delivery
             else {
                 rows.clear();
-                keys.clear();
+                let old = std::mem::take(keys);
+                keys.note_changes(old, changed);
                 continue;
             };
             if reset {
@@ -739,24 +745,25 @@ impl<T> Driver<T> for RemoteSource<T> {
             let page = super::Page {
                 reset,
                 offset,
-                len: items.len(),
+                len: items.count(),
                 total,
                 more,
                 sparse,
             };
-            let slots = keys.place(&page, &items);
-            rows.resize_with(keys.len(), || None);
-            for (item, slot) in items.into_iter().zip(slots) {
+            let key = |i| name.key(items.at(i).expect("a page has all its items"));
+            let slots = keys.replace(&page, &key, changed);
+            rows.resize_with(keys.slots.len(), || None);
+            for (at, slot) in slots.into_iter().enumerate() {
                 if let Some(slot) = slot {
-                    rows[slot as usize] = Some(item);
+                    rows[slot as usize] = Some((items.clone(), at as u32));
                 }
             }
         }
         any
     }
 
-    fn read(&self, f: &mut dyn FnMut(&[Option<T>])) {
-        f(&self.rows.borrow());
+    fn read(&self, f: &mut dyn FnMut(&dyn Items)) {
+        f(&*self.rows.borrow());
     }
 
     fn control(&self) -> Rc<dyn Control> {
@@ -765,23 +772,12 @@ impl<T> Driver<T> for RemoteSource<T> {
 }
 
 impl Controller {
-    #[allow(clippy::too_many_arguments)]
-    fn new(
-        mail: Rc<dyn Mail>,
-        receiver: usize,
-        page_size: usize,
-        delay: Duration,
-        min_chars: usize,
-        preload: bool,
-        total_into: Option<RwSignal<Option<usize>>>,
-    ) -> Self {
+    fn new(mail: Rc<dyn Mail>, receiver: usize, options: Options) -> Self {
+        let delay = options.debounce;
         let shared = Rc::new(Shared {
             mail,
-            page_size,
-            debounce: delay,
-            min_chars,
-            preload,
-            total_into,
+            options,
+            deliveries: RefCell::default(),
             state: RefCell::new(State {
                 idle: true,
                 ..State::default()
@@ -819,7 +815,7 @@ impl Controller {
 
 impl Control for Controller {
     fn start(&self, lazy: bool) {
-        self.shared.state.borrow_mut().wanted = !lazy || self.shared.preload;
+        self.shared.state.borrow_mut().wanted = !lazy || self.shared.options.preload;
         let shared = self.shared.clone();
         Effect::new(move || {
             let _ = shared.reload.get();
@@ -835,7 +831,7 @@ impl Control for Controller {
                 state.text = state.typed.clone();
             } else {
                 // The pause under way sends it.
-                state.due = state.typed.chars().count() >= self.shared.min_chars;
+                state.due = state.typed.chars().count() >= self.shared.options.min_chars;
                 drop(state);
                 self.shared.changed();
                 return;
@@ -866,8 +862,8 @@ impl Control for Controller {
         }
         state.typed = text.to_owned();
         // Clearing below the minimum does not wait for typing to stop.
-        let short = text.chars().count() < self.shared.min_chars;
-        if short || self.shared.debounce.is_zero() {
+        let short = text.chars().count() < self.shared.options.min_chars;
+        if short || self.shared.options.debounce.is_zero() {
             let unchanged = state.text == text;
             state.text = text.to_owned();
             drop(state);
@@ -950,7 +946,7 @@ impl Control for Controller {
     }
 
     fn ensure_range(&self, range: std::ops::Range<usize>) {
-        let size = self.shared.page_size;
+        let size = self.shared.options.page_size;
         let (total, received) = {
             let state = self.shared.state.borrow();
             if state.idle || state.loading_first() || !state.failed.is_empty() {

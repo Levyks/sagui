@@ -11,7 +11,7 @@ use sagui_core::{
     style::{FontSpec, FontWeight},
     tree::TreeLayoutCx,
 };
-use std::{cell::Cell, cell::RefCell, hash::Hash, ops::Range, rc::Rc};
+use std::{cell::Cell, cell::RefCell, ops::Range, rc::Rc};
 
 /// A drawn line that holds a match: where, its x and its width in bold.
 type Found = (Range<usize>, f64, f64);
@@ -28,7 +28,7 @@ struct Search {
 }
 
 /// Whether a row has the text searched for.
-pub(super) fn matcher<T: 'static>(readers: Rc<Readers<T>>, marks: Rc<Cell<Marks>>) -> Matcher<T> {
+pub(super) fn matcher(readers: Rc<Readers>, marks: Rc<Cell<Marks>>) -> Matcher {
     let finder = RefCell::new(crate::fold::Finder::default());
     Rc::new(move |item, text| {
         let marks = marks.get();
@@ -38,10 +38,10 @@ pub(super) fn matcher<T: 'static>(readers: Rc<Readers<T>>, marks: Rc<Cell<Marks>
     })
 }
 
-/// The part that is the same for every item type. Call once the matcher is set.
+/// The rest of the search. Call once the matcher is set.
 #[inline(never)]
-pub(super) fn plugin<K: Clone + Eq + Hash + 'static>(
-    engine: Keyed<K>,
+pub(super) fn plugin(
+    engine: Keyed,
     marks: Rc<Cell<Marks>>,
     source: ReactiveProp<String>,
 ) -> Box<dyn Plugin> {

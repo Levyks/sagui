@@ -1,7 +1,7 @@
 //! The data table: typed, keyed and virtual. See [`table`] and [`Column`].
 //!
-//! The pieces: [`column`] is what the application declares, `model` the only
-//! generic code, `grid` the widget's state and layout, `header`, `body`,
+//! The pieces: [`column`] is what the application declares, `model` its
+//! rows, `grid` the widget's state and layout, `header`, `body`,
 //! `keyboard` and `semantics` its faces, and the rest are behaviours a table
 //! only links when it asks for them.
 
@@ -34,8 +34,10 @@ pub use edit::CellEditor;
 pub use state::{TableSelection, TableState, table_state};
 
 use crate::engine::{
-    Engine, Grouping, IntoSource, Keyed, Matcher, Row, Rules, SelectedKeys, Selection,
+    AnyKey, Engine, Grouping, IntoSource, Keyed, Matcher, Names, Row, Rules, SelectedKeys, Several,
+    named, reader, single,
 };
+use crate::repeated::Made;
 use crate::scroll::{ScrollHandle, ScrollLink};
 use crate::{BadgeTone, CheckState, MenuItem};
 use column::{Kind, Readers, Spec};
@@ -47,75 +49,77 @@ use sagui_core::{
     style::TextStyle,
     tree::{UiTree, View, ViewExt},
 };
-use std::{cell::Cell, collections::HashSet, hash::Hash, rc::Rc};
+use std::{cell::Cell, hash::Hash, marker::PhantomData, rc::Rc};
 
 type Marks = Rc<Cell<column::Marks>>;
-/// How `.filter_text(..)` finds text in a row, and its marks. Two functions, as
-/// only the first reads an item.
-type MakeMatcher<T> = fn(Rc<Readers<T>>, Marks) -> Matcher<T>;
-type MakeSearch<K> = fn(Keyed<K>, Marks, ReactiveProp<String>) -> Box<dyn Plugin>;
-type MakePicks<K> = Box<dyn FnOnce() -> Box<dyn picks::Picks<K>>>;
-type MakeEngine<T, K> = Box<dyn FnOnce(Rules<T>) -> Engine<T, K>>;
+/// How `.filter_text(..)` finds text in a row, and its marks.
+type MakeMatcher = fn(Rc<Readers>, Marks) -> Matcher;
+type MakeEngine = Box<dyn FnOnce(Rules) -> Engine>;
+type MakeSearch = fn(Keyed, Marks, ReactiveProp<String>) -> Box<dyn Plugin>;
+type MakePicks = Box<dyn FnOnce() -> Box<dyn picks::Picks>>;
 
 /// Makes the plugin that gives a table the height of its rows.
 type MakeRows = fn(usize) -> Box<dyn Plugin>;
 
 /// A keyed table of any item type. See [`table`].
 ///
-/// In boxes, so that a chain of modifiers moves two pointers.
+/// In a box, so that a chain of modifiers moves one pointer.
 pub struct Table<T: 'static, K: 'static> {
-    items: Box<Items<T, K>>,
-    plain: Box<Plain<K>>,
-}
-
-/// What was said about a table that names its item type.
-struct Items<T: 'static, K: 'static> {
-    engine: MakeEngine<T, K>,
-    rules: Rules<T>,
-    /// Only `.filter_text(..)` links the search.
-    matcher: Option<MakeMatcher<T>>,
-    readers: Readers<T>,
+    plain: Box<Plain>,
+    names: Names<K>,
+    item: PhantomData<fn(T) -> T>,
 }
 
 // For the modifiers every view has.
 impl<T, K> std::ops::Deref for Table<T, K> {
-    type Target = Plain<K>;
+    type Target = Plain;
 
-    fn deref(&self) -> &Plain<K> {
+    fn deref(&self) -> &Plain {
         &self.plain
     }
 }
 
 impl<T, K> std::ops::DerefMut for Table<T, K> {
-    fn deref_mut(&mut self) -> &mut Plain<K> {
+    fn deref_mut(&mut self) -> &mut Plain {
         &mut self.plain
     }
 }
 
-/// What was said about a table without naming its item type, so that the code
-/// which reads it is compiled once for each key type.
+/// What was said about a table. It names neither the item nor the key type, so that
+/// the code which reads it is compiled once.
 #[doc(hidden)]
-pub struct Plain<K: 'static> {
+pub struct Plain {
+    /// Taken when the table is built.
+    engine: Option<MakeEngine>,
+    rules: Rules,
+    /// Only `.filter_text(..)` links the search.
+    matcher: Option<MakeMatcher>,
+    readers: Readers,
     modifiers: sagui_core::tree::Modifiers,
-    single: Option<Binding<Option<K>>>,
-    multi: Option<Selection<K>>,
+    single: Option<Binding<Option<AnyKey>>>,
+    multi: Option<Box<dyn Several>>,
     /// A function pointer, so that only `.selection()` links its code.
-    matching: Option<MakePicks<K>>,
+    matching: Option<MakePicks>,
     /// Only `.immutable_rows()` links the memory of matches.
-    immutable: Option<fn(&Keyed<K>)>,
-    search: Option<(MakeSearch<K>, ReactiveProp<String>)>,
+    immutable: Option<fn(&Keyed)>,
+    search: Option<(MakeSearch, ReactiveProp<String>)>,
     /// Only `.shown_into(..)` links the count.
-    shown: Option<crate::engine::ShownInto<K>>,
-    on_activate: Option<Rc<dyn Fn(K)>>,
-    reorder: Option<reorder::Make<K>>,
+    shown: Option<crate::engine::ShownInto>,
+    on_activate: Option<Rc<dyn Fn(AnyKey)>>,
+    reorder: Option<reorder::Make>,
     reorder_any_view: bool,
     parts: Box<Parts>,
 }
 
-impl<K> Plain<K> {
+impl Plain {
     #[inline(never)]
-    fn new() -> Box<Self> {
+    #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
+    fn new(engine: MakeEngine) -> Box<Self> {
         Box::new(Self {
+            engine: Some(engine),
+            rules: Rules::default(),
+            matcher: None,
+            readers: Readers::default(),
             modifiers: Default::default(),
             single: None,
             multi: None,
@@ -132,7 +136,8 @@ impl<K> Plain<K> {
 }
 
 /// A table of the items of a signal, a memo or a [`remote`](crate::remote)
-/// source. `key` names each item and must be unique.
+/// source. `key` names each item, and two of them should not have the
+/// same. See [`list`](crate::list()) for what happens then.
 ///
 /// Columns are [`Column`] values. Only the rows and columns on screen are built,
 /// and a cell view stays while its row does, so typing in it survives changes
@@ -164,42 +169,28 @@ impl<K> Plain<K> {
 ///     ])
 /// }
 /// ```
-///
-/// # Panics
-///
-/// When two items of a local source have the same key.
-#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn table<T: 'static, K: Clone + Eq + Hash + 'static>(
     items: impl IntoSource<T> + 'static,
     key: impl Fn(&T) -> K + 'static,
 ) -> Table<T, K> {
-    Table::new(Box::new(move |rules| Engine::new(items, key, rules)))
+    let names = Names::new();
+    let key = named(key, &names);
+    let made = Made::here("table");
+    Table {
+        plain: Plain::new(Box::new(move |mut rules| {
+            rules.made = made;
+            Engine::new(items, key, rules)
+        })),
+        names,
+        item: PhantomData,
+    }
 }
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     #[inline(never)]
-    fn new(engine: MakeEngine<T, K>) -> Self {
-        Self {
-            items: Box::new(Items {
-                engine,
-                rules: Rules::default(),
-                matcher: None,
-                readers: Readers {
-                    columns: Vec::new(),
-                    label: None,
-                    height: None,
-                    detail: None,
-                    row_menu: None,
-                    tone: None,
-                },
-            }),
-            plain: Plain::new(),
-        }
-    }
-
-    #[inline(never)]
     fn add(&mut self, column: Column<T>) {
-        self.items.readers.columns.push(column.data);
+        self.plain.readers.columns.push(column.data);
         self.plain.parts.add(column.spec);
     }
 
@@ -228,7 +219,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// The selected key. Next to `.selected_many`, the key last addressed.
     #[inline(never)]
     pub fn selected(mut self, value: impl Bind<Option<K>>) -> Self {
-        self.plain.single = Some(value.bind());
+        self.plain.single = Some(single(value.bind(), &self.names));
         self
     }
 
@@ -236,7 +227,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// shown.
     #[inline(never)]
     pub fn selected_many<C: SelectedKeys<K>>(mut self, value: impl Bind<C>) -> Self {
-        self.plain.multi = Some(C::selection(value.bind()));
+        self.plain.multi = Some(C::several(value.bind(), &self.names));
         self
     }
 
@@ -246,9 +237,11 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     #[inline(never)]
     pub fn selection(mut self, value: impl Bind<TableSelection<K>>) -> Self {
         let value = value.bind();
+        let names = self.names.clone();
         self.plain.matching = Some(Box::new(move || {
             Box::new(picks::Matching {
                 value,
+                names,
                 anchor: None,
             })
         }));
@@ -259,7 +252,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// tracked. A remote source is never filtered here.
     #[inline(never)]
     pub fn filter(mut self, predicate: impl Fn(&T) -> bool + 'static) -> Self {
-        self.items.rules.filter = Some(Rc::new(predicate));
+        self.plain.rules.filter = Some(reader(predicate));
         self
     }
 
@@ -271,7 +264,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// [`Query::text`](crate::Query) instead.
     #[inline(never)]
     pub fn filter_text(mut self, text: impl IntoReactive<String>) -> Self {
-        self.items.matcher = Some(search::matcher);
+        self.plain.matcher = Some(search::matcher);
         self.plain.search = Some((search::plugin, text.into_reactive()));
         self
     }
@@ -325,7 +318,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// Rows that cannot be selected, activated or edited.
     #[inline(never)]
     pub fn disabled_if(mut self, predicate: impl Fn(&T) -> bool + 'static) -> Self {
-        self.items.rules.disabled = Some(Rc::new(predicate));
+        self.plain.rules.disabled = Some(reader(predicate));
         self
     }
 
@@ -339,7 +332,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// The name of a row for accessibility and tests, made when needed.
     #[inline(never)]
     pub fn format_label(mut self, label: impl Fn(&T) -> String + 'static) -> Self {
-        self.items.readers.label = Some(Rc::new(label));
+        self.plain.readers.label = Some(reader(label));
         self
     }
 
@@ -354,7 +347,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// so it should be cheap.
     #[inline(never)]
     pub fn row_heights(mut self, height: impl Fn(&T) -> f64 + 'static) -> Self {
-        self.items.readers.height = Some(Rc::new(height));
+        self.plain.readers.height = Some(reader(height));
         self
     }
 
@@ -383,7 +376,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// See [`Table::reorder_in_any_view`].
     #[inline(never)]
     pub fn on_reorder(mut self, report: impl Fn(crate::Reorder<K>) + 'static) -> Self {
-        self.plain.reorder = Some(reorder::plugin(Rc::new(report)));
+        self.plain.reorder = Some(reorder::plugin(crate::reorder::typed(report, &self.names)));
         self
     }
     /// Lets `on_reorder` move rows while sorted, filtered, grouped or remote too.
@@ -397,7 +390,10 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// Runs on a double click or Enter on a row.
     #[inline(never)]
     pub fn on_activate(mut self, activate: impl Fn(K) + 'static) -> Self {
-        self.plain.on_activate = Some(Rc::new(activate));
+        let names = self.names.clone();
+        self.plain.on_activate = Some(Rc::new(move |key| {
+            names.get(key).into_iter().for_each(&activate);
+        }));
         self
     }
 
@@ -513,7 +509,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// ```
     #[inline(never)]
     pub fn row_tone(mut self, tone: impl Fn(&T) -> Option<BadgeTone> + 'static) -> Self {
-        self.items.readers.tone = Some(Rc::new(tone));
+        self.plain.readers.tone = Some(reader(tone));
         self.plain.parts.tone = Some(tone::tint);
         self
     }
@@ -561,7 +557,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// row is selected first, so the menu can act on the selection.
     #[inline(never)]
     pub fn row_menu(mut self, menu: impl Fn(&T) -> Vec<MenuItem> + 'static) -> Self {
-        self.items.readers.row_menu = Some(Rc::new(menu));
+        self.plain.readers.row_menu = Some(reader(menu));
         self.plain.parts.menu = Some(menu::RowMenu::plugin);
         self
     }
@@ -570,7 +566,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// view's own.
     #[inline(never)]
     pub fn detail<V: View + 'static>(mut self, detail: impl Fn(Row<T>) -> V + 'static) -> Self {
-        self.items.readers.detail = Some(Rc::new(move |row| detail(row).boxed()));
+        self.plain.readers.detail = Some(Rc::new(move |row| detail(row.of()).boxed()));
         self
     }
 
@@ -580,7 +576,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// changes.
     #[inline(never)]
     pub fn group_by(mut self, label: impl Fn(&T) -> String + 'static) -> Self {
-        self.items.rules.group = Some(Grouping::new(Rc::new(label)));
+        self.plain.rules.group = Some(Grouping::new(reader(label)));
         self
     }
 
@@ -892,13 +888,8 @@ fn assemble(
     node
 }
 
-/// Makes the widget around `cells`.
-fn finish<K: Clone + Eq + Hash + 'static>(
-    tree: &mut UiTree,
-    plain: &mut Plain<K>,
-    cells: Box<dyn model::Cells<K>>,
-) -> NodeId {
-    let engine = cells.engine().clone();
+/// Makes the widget around the engine.
+fn finish(tree: &mut UiTree, plain: &mut Plain, engine: Engine, readers: Rc<Readers>) -> NodeId {
     if let Some(immutable) = plain.immutable {
         immutable(&engine);
     }
@@ -906,15 +897,14 @@ fn finish<K: Clone + Eq + Hash + 'static>(
     let search = plain
         .search
         .take()
-        .map(|(plugin, text)| plugin(engine.clone(), marks.clone(), text));
-    let picks: Box<dyn picks::Picks<K>> = match plain.matching.take() {
+        .map(|(plugin, text)| plugin(Keyed::clone(&engine), marks.clone(), text));
+    let picks: Box<dyn picks::Picks> = match plain.matching.take() {
         Some(matching) => matching(),
         None => {
             // Check boxes need somewhere to keep several rows.
-            let has_check = plain.parts.specs.iter().any(|s| s.kind == Kind::Check);
             let multi = plain.multi.take().or_else(|| {
-                (has_check && plain.single.is_none())
-                    .then(|| Selection::Several(Box::new(signal(HashSet::new()).bind())))
+                let make = plain.parts.specs.iter().find_map(|spec| spec.several)?;
+                plain.single.is_none().then(make)
             });
             Box::new(picks::Chosen::new(plain.single.take(), multi, || {
                 signal(None)
@@ -923,7 +913,7 @@ fn finish<K: Clone + Eq + Hash + 'static>(
     };
     // Once the search is in place: counting asks what matches.
     if let Some((count, watch)) = plain.shown {
-        watch(engine.clone(), count);
+        watch(Keyed::clone(&engine), count);
     }
     let name_column = plain
         .parts
@@ -933,14 +923,14 @@ fn finish<K: Clone + Eq + Hash + 'static>(
     let model = model::Items::new(
         engine.clone(),
         picks,
-        cells,
+        readers,
         plain.on_activate.take(),
         name_column,
         marks,
     );
     let any_view = plain.reorder_any_view;
     let mut reorder = plain.reorder.take().map(|make| {
-        let engine = engine.clone();
+        let engine = Keyed::clone(&engine);
         let mut make = Some(make);
         move |tree: &mut UiTree| {
             let make = make.take().expect("plugins are built once");
@@ -958,51 +948,28 @@ fn finish<K: Clone + Eq + Hash + 'static>(
     std::mem::take(&mut plain.modifiers).apply(tree, node)
 }
 
-impl<T: 'static, K: Clone + Eq + Hash + 'static> MakeCells<K> for Items<T, K> {
-    fn has_detail(&self) -> bool {
-        self.readers.detail.is_some()
-    }
-
-    fn cells(self: Box<Self>, marks: &Marks) -> Box<dyn model::Cells<K>> {
-        let this = *self;
-        let readers = Rc::new(this.readers);
-        let mut rules = this.rules;
-        rules.matcher = this
-            .matcher
-            .map(|make| make(readers.clone(), marks.clone()));
-        rules.columns = Some(readers.clone());
-        let engine = (this.engine)(rules);
-        Box::new(model::Typed { engine, readers })
-    }
-}
-
-/// [`Items`] for the code that builds a table, which is compiled once for each
-/// key type.
-trait MakeCells<K> {
-    fn has_detail(&self) -> bool;
-    fn cells(self: Box<Self>, marks: &Marks) -> Box<dyn model::Cells<K>>;
-}
-
 #[inline(never)]
-fn build<K: Clone + Eq + Hash + 'static>(
-    tree: &mut UiTree,
-    mut plain: Box<Plain<K>>,
-    items: Box<dyn MakeCells<K>>,
-) -> NodeId {
+fn build(tree: &mut UiTree, mut plain: Box<Plain>) -> NodeId {
     tree.mount(move |tree| {
         let parts = &mut *plain.parts;
         assert!(!parts.specs.is_empty(), "table() needs at least one column");
-        if items.has_detail() {
+        if plain.readers.detail.is_some() {
             parts.specs.insert(0, *Spec::expander());
         }
         localize(tree, &parts.marks);
-        let cells = items.cells(&parts.marks);
-        finish(tree, &mut plain, cells)
+        let readers = Rc::new(std::mem::take(&mut plain.readers));
+        let mut rules = std::mem::take(&mut plain.rules);
+        rules.matcher = plain
+            .matcher
+            .map(|make| make(readers.clone(), parts.marks.clone()));
+        rules.columns = Some(readers.clone());
+        let make = plain.engine.take().expect("a view is built once");
+        finish(tree, &mut plain, make(rules), readers)
     })
 }
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        build(tree, self.plain, self.items)
+        build(tree, self.plain)
     }
 }

@@ -44,7 +44,8 @@ fn inventory(products: Signal<Vec<Product>>) -> impl View {
 }
 ```
 
-- Choose immutable unique keys, such as a database ID. With many thousands of rows a number is much faster than a text, because all keys are read again after a change of the rows. Duplicate keys panic with both source positions, even for filtered items. Display names may repeat.
+- Choose immutable unique keys, such as a database ID. With many thousands of rows a number is much faster than a text, because all keys are read again after a change of the rows. Display names may repeat.
+- Rows with the same key are a mistake, but no row is hidden and nothing ends: each shows its own item. Selection counts for all of them, `scroll_to_key` takes the first, and neither they nor a row next to them can be reordered. A debug build says once for each control, on standard error, which rows and where the control was made, the inspector lists it, and a headless test fails unless it is built with `allow_repeated_keys()`. An item of a remote page with a key that is there already replaces that row.
 - A filter or a sort changes display order only. A filtered-out key remains selected, so clearing the filter restores its highlight. On a list or table, removing a key from the source clears its selection; a select keeps it. Reloading the source in a single update keeps matching keys.
 - Use `.label` for borrowed strings and `.format_label` for computed ones. A `select`, `segmented` or `radio_group` of strings needs neither. A table names a row after its first text column.
 

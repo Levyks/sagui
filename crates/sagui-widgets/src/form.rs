@@ -568,11 +568,14 @@ pub fn form_field<T: Clone + PartialEq + 'static, V: View>(
     FormControl {
         modifiers: Default::default(),
         options: InputOptions {
-            custom: true,
-            report: Some(signal(false)),
-            // What a custom control looks like is unknown, so it gets the message
-            // only and no outline.
-            invalid: Some(Rc::default()),
+            shown: Shown {
+                custom: true,
+                report: Some(signal(false)),
+                // What a custom control looks like is unknown, so it gets the message
+                // only and no outline.
+                invalid: Some(Rc::default()),
+                ..Shown::default()
+            },
             ..InputOptions::default()
         },
         value: value.bind(),
@@ -666,18 +669,25 @@ impl Widget for FieldBody {
 }
 
 pub(crate) struct InputOptions<T: 'static> {
-    pub label: Option<TextSource>,
-    pub hint: Option<TextSource>,
-    pub submit: Option<Submit>,
+    shown: Shown,
     pub change: Option<Change<T>>,
     pub validator: Vec<Validator<T>>,
     /// The asynchronous check, ready to start. Made by
     /// [`check_later`](Self::check_later), so that only forms which use one
     /// link what runs it.
     check: Option<StartCheck<T>>,
-    pub required: bool,
     /// What the required rule asks, to know before the field was touched.
     missing: Option<Missing<T>>,
+}
+
+/// The options that need nothing of the value, so that what handles them is
+/// compiled once.
+#[derive(Default)]
+pub(crate) struct Shown {
+    pub label: Option<TextSource>,
+    pub hint: Option<TextSource>,
+    pub submit: Option<Submit>,
+    pub required: bool,
     pub error: Option<ReactiveProp<Option<ValidationError>>>,
     /// Text under the editor, at the end of the line: a character count.
     pub counter: Option<TextSource>,
@@ -700,26 +710,28 @@ pub(crate) struct InputOptions<T: 'static> {
     pub resets: Option<RwSignal<u32>>,
 }
 
+impl<T> std::ops::Deref for InputOptions<T> {
+    type Target = Shown;
+
+    fn deref(&self) -> &Shown {
+        &self.shown
+    }
+}
+
+impl<T> std::ops::DerefMut for InputOptions<T> {
+    fn deref_mut(&mut self) -> &mut Shown {
+        &mut self.shown
+    }
+}
+
 impl<T: 'static> Default for InputOptions<T> {
     fn default() -> Self {
         Self {
-            label: None,
-            hint: None,
-            submit: None,
+            shown: Shown::default(),
             change: None,
             validator: Vec::new(),
             check: None,
-            required: false,
             missing: None,
-            error: None,
-            counter: None,
-            report: None,
-            invalid: None,
-            touched: None,
-            custom: false,
-            focus: None,
-            natural_height: false,
-            resets: None,
         }
     }
 }
@@ -727,7 +739,10 @@ impl<T: 'static> Default for InputOptions<T> {
 impl<T: 'static> InputOptions<T> {
     pub(crate) fn single_line() -> Self {
         Self {
-            natural_height: true,
+            shown: Shown {
+                natural_height: true,
+                ..Shown::default()
+            },
             ..Self::default()
         }
     }
@@ -941,7 +956,7 @@ fn start_check<T: Clone + PartialEq + 'static>(
 fn make_sync_error(
     explicit: Rc<Option<ReactiveProp<Option<ValidationError>>>>,
     bound_error: Option<reactive::Memo<Option<ValidationError>>>,
-    validate: Option<ErrorReader>,
+    validate: Box<dyn Fn() -> Option<ValidationError>>,
 ) -> ErrorReader {
     Rc::new(move || {
         explicit
@@ -949,7 +964,7 @@ fn make_sync_error(
             .as_ref()
             .and_then(|e| e.eval())
             .or_else(|| bound_error.and_then(|m| m.get()))
-            .or_else(|| validate.as_ref().and_then(|v| v()))
+            .or_else(&validate)
     })
 }
 
@@ -979,69 +994,62 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
     // Kept out of the builders that call it, once per value type (independent of widget type).
     #[inline(never)]
     fn insert_boxed(
-        mut self,
+        self,
         tree: &mut UiTree,
         binding: Binding<T>,
         inner: Box<dyn Widget>,
         children: SmallVec<[NodeId; 8]>,
     ) -> NodeId {
-        let bound_error = binding.error_signal();
-        let validators = std::mem::take(&mut self.validator);
-        let app_error = Rc::new(self.error.take());
-        let validate: Option<ErrorReader> = (!validators.is_empty()).then(|| {
-            let model = binding.clone();
-            Rc::new(move || model.with(|v| validators.iter().find_map(|check| check(v).err())))
-                as ErrorReader
-        });
-        let sync_error = make_sync_error(app_error.clone(), bound_error, validate);
-        let check = self
-            .check
-            .take()
-            .map(|start| start(binding.clone(), sync_error.clone()));
-        let value: Box<dyn Value> = Box::new(Model {
-            binding,
-            change: self.change.take(),
-            missing: self.missing.take(),
-        });
-        let options = Shown {
-            label: self.label,
-            hint: self.hint,
-            submit: self.submit,
-            counter: self.counter,
-            report: self.report,
-            invalid: self.invalid,
-            required: self.required,
-            custom: self.custom,
-            focus: self.focus,
-            natural_height: self.natural_height,
-            resets: self.resets,
-        };
-        finish_insert(
-            tree,
-            inner,
-            value,
-            options,
-            self.touched.take(),
-            app_error,
-            check,
-            sync_error,
-            children,
-        )
+        let (options, bound) = self.bind(binding);
+        finish_insert(tree, inner, options, bound, children)
     }
+
+    /// Takes the value and what needs its type apart from the rest.
+    fn bind(self, binding: Binding<T>) -> (Shown, Bound) {
+        let validators = self.validator;
+        let model = binding.clone();
+        let first = move || {
+            // Without a rule nothing depends on the value.
+            if validators.is_empty() {
+                return None;
+            }
+            model.with(|value| validators.iter().find_map(|check| check(value).err()))
+        };
+        let bound = Bound {
+            error: binding.error_signal(),
+            validate: Box::new(first),
+            check: self.check.map(|start| {
+                let binding = binding.clone();
+                Box::new(move |error| start(binding, error)) as StartBound
+            }),
+            value: Box::new(Model {
+                binding,
+                change: self.change,
+                missing: self.missing,
+            }),
+        };
+        (self.shown, bound)
+    }
+}
+
+type StartBound = Box<dyn FnOnce(ErrorReader) -> (RwSignal<CheckState>, Debounced)>;
+
+/// A value with its rules, once its type does not matter any more.
+struct Bound {
+    value: Box<dyn Value>,
+    error: Option<reactive::Memo<Option<ValidationError>>>,
+    /// The error of the first rule it breaks.
+    validate: Box<dyn Fn() -> Option<ValidationError>>,
+    check: Option<StartBound>,
 }
 
 /// The part of [`InputOptions::insert`] that does not depend on the value or widget type.
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn finish_insert(
     tree: &mut UiTree,
     inner: Box<dyn Widget>,
-    value: Box<dyn Value>,
     options: Shown,
-    touched: Option<RwSignal<bool>>,
-    app_error: Rc<Option<ReactiveProp<Option<ValidationError>>>>,
-    check: Option<(RwSignal<CheckState>, Debounced)>,
-    sync_error: ErrorReader,
+    bound: Bound,
     children: SmallVec<[NodeId; 8]>,
 ) -> NodeId {
     if options.required && options.label.is_none() {
@@ -1049,24 +1057,20 @@ fn finish_insert(
         UNMARKED.set(true);
     }
     let locale = tree.language_tag().map(|_| tree.localization().clone());
-    let touched = touched.unwrap_or_else(|| signal(false));
-    let control = build_control(
-        locale, inner, value, options, touched, app_error, check, sync_error,
-    );
+    let control = build_control(locale, inner, options, bound);
     place(tree, control, children)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_control<I: Widget + ?Sized>(
     locale: Option<Localization>,
     inner: Box<I>,
-    value: Box<dyn Value>,
-    options: Shown,
-    touched: RwSignal<bool>,
-    app_error: Rc<Option<ReactiveProp<Option<ValidationError>>>>,
-    check: Option<(RwSignal<CheckState>, Debounced)>,
-    sync_error: ErrorReader,
+    mut options: Shown,
+    bound: Bound,
 ) -> InputControl<I> {
+    let app_error = Rc::new(options.error.take());
+    let sync_error = make_sync_error(app_error.clone(), bound.error, bound.validate);
+    let check = bound.check.map(|start| start(sync_error.clone()));
+    let touched = options.touched.unwrap_or_else(|| signal(false));
     let error: ErrorReader = match &check {
         None => sync_error,
         Some((state, _)) => {
@@ -1085,7 +1089,7 @@ fn build_control<I: Widget + ?Sized>(
         editor_height: None,
         narrowed: None,
         inner,
-        value,
+        value: bound.value,
         options,
         touched,
         app_error,
@@ -1113,46 +1117,13 @@ fn build_control<I: Widget + ?Sized>(
 #[cfg(test)]
 impl<T: Clone + PartialEq + 'static> InputOptions<T> {
     fn wrap<I: Widget + ?Sized>(
-        mut self,
+        self,
         locale: Option<Localization>,
         binding: Binding<T>,
         inner: Box<I>,
     ) -> InputControl<I> {
-        let bound_error = binding.error_signal();
-        let validators = std::mem::take(&mut self.validator);
-        let app_error = Rc::new(self.error.take());
-        let validate: Option<ErrorReader> = (!validators.is_empty()).then(|| {
-            let model = binding.clone();
-            Rc::new(move || model.with(|v| validators.iter().find_map(|check| check(v).err())))
-                as ErrorReader
-        });
-        let sync_error = make_sync_error(app_error.clone(), bound_error, validate);
-        let check = self
-            .check
-            .take()
-            .map(|start| start(binding.clone(), sync_error.clone()));
-        let value: Box<dyn Value> = Box::new(Model {
-            binding,
-            change: self.change.take(),
-            missing: self.missing.take(),
-        });
-        let options = Shown {
-            label: self.label,
-            hint: self.hint,
-            submit: self.submit,
-            counter: self.counter,
-            report: self.report,
-            invalid: self.invalid,
-            required: self.required,
-            custom: self.custom,
-            focus: self.focus,
-            natural_height: self.natural_height,
-            resets: self.resets,
-        };
-        let touched = self.touched.take().unwrap_or_else(|| signal(false));
-        build_control(
-            locale, inner, value, options, touched, app_error, check, sync_error,
-        )
+        let (options, bound) = self.bind(binding);
+        build_control(locale, inner, options, bound)
     }
 }
 
@@ -1227,21 +1198,6 @@ impl<T: Clone + PartialEq + 'static> Value for Model<T> {
             Box::new(move || reset.set(initial.clone())),
         )
     }
-}
-
-/// What of [`InputOptions`] the control keeps: none of it needs the value.
-struct Shown {
-    label: Option<TextSource>,
-    hint: Option<TextSource>,
-    submit: Option<Submit>,
-    counter: Option<TextSource>,
-    report: Option<RwSignal<bool>>,
-    invalid: Option<Rc<Cell<bool>>>,
-    required: bool,
-    custom: bool,
-    focus: Option<NodeRef>,
-    natural_height: bool,
-    resets: Option<RwSignal<u32>>,
 }
 
 /// Decorate the actual leaf. Its node ID, focus, hit testing and semantics

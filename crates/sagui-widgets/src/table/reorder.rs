@@ -1,7 +1,8 @@
 //! `on_reorder` of a table: its rows, as [`crate::row_drag`] sees them.
 use super::column::Kind;
 use super::grid::{Inner, Plugin};
-use crate::engine::Keyed;
+use crate::drag::DropEdge;
+use crate::engine::{AnyKey, Keyed};
 use crate::reorder::Reorder;
 use crate::row_drag::{RowDrag, Rows, group_of};
 use sagui_core::{
@@ -11,13 +12,13 @@ use sagui_core::{
     render::PaintCx,
     tree::{Cx, NodeFlags, UiTree},
 };
-use std::{hash::Hash, rc::Rc};
+use std::rc::Rc;
 
 /// Makes the plugin. Only `on_reorder` names it, so other tables link no drag
 /// and drop.
-pub(crate) type Make<K> = Box<dyn FnOnce(&mut UiTree, Keyed<K>, bool) -> Box<dyn Plugin>>;
+pub(crate) type Make = Box<dyn FnOnce(&mut UiTree, Keyed, bool) -> Box<dyn Plugin>>;
 
-pub(crate) fn plugin<K: Clone + Eq + Hash + 'static>(report: Rc<dyn Fn(Reorder<K>)>) -> Make<K> {
+pub(crate) fn plugin(report: Rc<dyn Fn(Reorder<AnyKey>)>) -> Make {
     Box::new(move |tree, engine, any_view| {
         tree.use_drag_and_drop();
         let mut drag = RowDrag::new(report);
@@ -30,10 +31,10 @@ pub(crate) fn plugin<K: Clone + Eq + Hash + 'static>(report: Rc<dyn Fn(Reorder<K
     })
 }
 
-struct TableReorder<K: 'static> {
-    engine: Keyed<K>,
+struct TableReorder {
+    engine: Keyed,
     any_view: bool,
-    drag: RowDrag<K>,
+    drag: RowDrag<AnyKey>,
 }
 
 fn row_rect(table: &Inner, row: usize) -> Option<Rect> {
@@ -45,21 +46,21 @@ fn row_rect(table: &Inner, row: usize) -> Option<Rect> {
 }
 
 /// The table's rows for the length of one call.
-struct TableRows<'a, K: 'static> {
+struct TableRows<'a> {
     table: &'a mut Inner,
-    engine: &'a Keyed<K>,
+    engine: &'a Keyed,
     any_view: bool,
 }
 
-impl<K: Clone + Eq + Hash + 'static> Rows<K> for TableRows<'_, K> {
+impl Rows<AnyKey> for TableRows<'_> {
     fn len(&self) -> usize {
         self.engine.len()
     }
-    fn key(&self, row: usize) -> Option<K> {
+    fn key(&self, row: usize) -> Option<AnyKey> {
         self.engine.key(row)
     }
-    fn position(&self, key: &K) -> Option<usize> {
-        self.engine.position(key)
+    fn position(&self, key: &AnyKey) -> Option<usize> {
+        self.engine.position(*key)
     }
     fn selected(&self, row: usize) -> bool {
         self.table.model.selected(row)
@@ -75,6 +76,13 @@ impl<K: Clone + Eq + Hash + 'static> Rows<K> for TableRows<'_, K> {
     }
     fn name(&self, row: usize) -> String {
         self.table.model.name(row).unwrap_or_default()
+    }
+    /// A key says which row moves and where to, which it cannot when others have it.
+    fn allowed(&self, moved: &[usize], target: usize, _edge: DropEdge) -> bool {
+        !moved
+            .iter()
+            .chain([&target])
+            .any(|&row| self.engine.repeated(row))
     }
     fn revision(&self) -> u64 {
         self.engine.revision()
@@ -161,7 +169,7 @@ macro_rules! rows {
     };
 }
 
-impl<K: Clone + Eq + Hash + 'static> Plugin for TableReorder<K> {
+impl Plugin for TableReorder {
     fn localize(&mut self, localization: &Localization) {
         self.drag.localize(localization);
     }

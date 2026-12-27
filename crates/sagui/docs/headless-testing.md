@@ -62,6 +62,8 @@ A click targets a point inside the visible bounds and checks hit testing. A cove
 
 A row, cell or option often repeats the text of what is inside it. `by_text` counts them as one match and returns the most specific interactive one: the control inside a cell, else the cell, else the option or row. The same text in two rows or two columns is still two matches.
 
+Two rows of a list, table, select or tree with the same key fail a test in a debug build, and the message names the rows and the line that made the control. A test about just that starts with `TestApp::builder().allow_repeated_keys()`.
+
 A failed locator prints up to ten nearby or matching nodes with their path from the root, such as `Grid > Row "Ada" > GridCell "Ada"`. Print `ui.dump()` before the call to see the whole tree. `Role` is re-exported as `sagui::headless::Role`:
 
 ```rust

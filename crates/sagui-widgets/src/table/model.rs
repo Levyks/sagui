@@ -1,15 +1,14 @@
-//! The only part of the table that knows the item and key types. The widget
+//! The part of the table that knows the keys. The widget
 //! works with row numbers and row tokens through [`Model`], so its layout,
-//! painting and input code exists once in a program. [`Items`] needs only the
-//! keys; what reads an item is in [`Typed`], behind [`Cells`].
+//! painting and input code exists once in a program.
 use super::column::{Marks, Readers, Value};
 use super::edit::CellEditor;
 use super::picks::Picks;
-use crate::engine::{Engine, Keyed, Sort, Sorter, Status};
+use crate::engine::{AnyKey, Engine, Sort, Sorter, Status, mount_row};
 use crate::scroll::RowKey;
 use crate::{BadgeTone, CheckState, MenuItem};
 use sagui_core::{id::NodeId, tree::TreeLayoutCx};
-use std::{cell::RefCell, hash::Hash, rc::Rc};
+use std::rc::Rc;
 
 /// A mounted cell or detail view and how to tell it that its item changed.
 pub(crate) struct Mounted {
@@ -81,19 +80,6 @@ pub(crate) trait Model {
     fn retry(&self);
 }
 
-#[derive(Default)]
-struct Tokens<K> {
-    by_key: sagui_core::map::Map<K, u64>,
-    keys: sagui_core::map::Map<u64, K>,
-    last: u64,
-}
-
-/// What reads the items: once for each item type.
-pub(crate) struct Typed<T: 'static, K: 'static> {
-    pub engine: Engine<T, K>,
-    pub readers: Rc<Readers<T>>,
-}
-
 /// A question about the item of a row.
 #[derive(Clone, Copy)]
 pub(crate) enum Ask {
@@ -114,21 +100,6 @@ pub(crate) enum Answer {
     Tone(BadgeTone),
 }
 
-/// What [`Model`] asks of the items. One method for the small questions, as each
-/// method is compiled again for every item type.
-pub(crate) trait Cells<K> {
-    fn engine(&self) -> &Keyed<K>;
-    fn ask(&self, row: usize, ask: Ask, marks: Marks) -> Option<Answer>;
-    /// The view of a cell, or the detail view without a column.
-    fn mount(&self, cx: &mut TreeLayoutCx<'_>, key: K, column: Option<usize>) -> Option<Mounted>;
-    /// Over the visible rows in `range`, or all of them.
-    fn footer(&self, column: usize, range: Option<std::ops::Range<usize>>) -> Option<String>;
-    /// See [`Data::sorts`](super::column::Data::sorts).
-    fn sorts(&self, column: usize) -> Option<bool>;
-    fn has_row_heights(&self) -> bool;
-    fn editable(&self, column: usize) -> bool;
-}
-
 /// The separators before the language is known.
 pub(crate) fn plain_marks() -> Rc<std::cell::Cell<Marks>> {
     Rc::new(std::cell::Cell::new(Marks {
@@ -139,63 +110,43 @@ pub(crate) fn plain_marks() -> Rc<std::cell::Cell<Marks>> {
     }))
 }
 
-pub(crate) struct Items<K: 'static> {
-    engine: Keyed<K>,
-    picks: Box<dyn Picks<K>>,
-    cells: Box<dyn Cells<K>>,
-    on_activate: Option<Rc<dyn Fn(K)>>,
-    tokens: RefCell<Tokens<K>>,
+pub(crate) struct Items {
+    engine: Engine,
+    picks: Box<dyn Picks>,
+    readers: Rc<Readers>,
+    on_activate: Option<Rc<dyn Fn(AnyKey)>>,
     /// The column that names a row when there is no label.
     name_column: Option<usize>,
     /// The separators of the language, shared with the widget.
     marks: Rc<std::cell::Cell<Marks>>,
 }
 
-impl<K: Clone + Eq + Hash + 'static> Items<K> {
+impl Items {
     pub fn new(
-        engine: Keyed<K>,
-        picks: Box<dyn Picks<K>>,
-        cells: Box<dyn Cells<K>>,
-        on_activate: Option<Rc<dyn Fn(K)>>,
+        engine: Engine,
+        picks: Box<dyn Picks>,
+        readers: Rc<Readers>,
+        on_activate: Option<Rc<dyn Fn(AnyKey)>>,
         name_column: Option<usize>,
         marks: Rc<std::cell::Cell<Marks>>,
     ) -> Self {
         Self {
             engine,
             picks,
-            cells,
+            readers,
             on_activate,
             name_column,
             marks,
-            tokens: RefCell::new(Tokens {
-                by_key: sagui_core::map::Map::default(),
-                keys: sagui_core::map::Map::default(),
-                last: 0,
-            }),
         }
     }
 
+    /// See [`Data::sorts`](super::column::Data::sorts).
+    fn sorts(&self, column: usize) -> Option<bool> {
+        self.readers.column(column)?.sorts()
+    }
+
     fn ask(&self, row: usize, ask: Ask) -> Option<Answer> {
-        self.cells.ask(row, ask, self.marks.get())
-    }
-
-    fn mount(
-        &self,
-        cx: &mut TreeLayoutCx<'_>,
-        row: usize,
-        column: Option<usize>,
-    ) -> Option<Mounted> {
-        self.cells.mount(cx, self.engine.key(row)?, column)
-    }
-}
-
-impl<T: 'static, K: Clone + Eq + Hash + 'static> Cells<K> for Typed<T, K> {
-    fn engine(&self) -> &Keyed<K> {
-        &self.engine
-    }
-
-    fn ask(&self, row: usize, ask: Ask, marks: Marks) -> Option<Answer> {
-        let readers = &*self.readers;
+        let (readers, marks) = (&*self.readers, self.marks.get());
         let mut answer = None;
         self.engine.item(row, &mut |item| {
             answer = match (ask, &readers.label) {
@@ -220,7 +171,13 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Cells<K> for Typed<T, K> {
         answer
     }
 
-    fn mount(&self, cx: &mut TreeLayoutCx<'_>, key: K, column: Option<usize>) -> Option<Mounted> {
+    /// The view of a cell, or the detail view without a column.
+    fn mount(
+        &self,
+        cx: &mut TreeLayoutCx<'_>,
+        row: usize,
+        column: Option<usize>,
+    ) -> Option<Mounted> {
         let build = match column {
             None => self.readers.detail.as_ref()?,
             Some(column) => match &self.readers.column(column)?.value {
@@ -228,35 +185,13 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Cells<K> for Typed<T, K> {
                 _ => return None,
             },
         };
-        let (node, touch) = self.engine.mount(cx, key, &**build);
+        let read = self.engine.reads(self.engine.key(row)?);
+        let (node, touch) = mount_row(cx, read, &**build);
         Some(Mounted { node, touch })
-    }
-
-    fn footer(&self, column: usize, range: Option<std::ops::Range<usize>>) -> Option<String> {
-        let footer = self.readers.column(column)?.footer.as_ref()?;
-        let mut text = None;
-        self.engine.read_slots(&mut |items, slots| {
-            let slots = range.clone().map_or(slots, |range| &slots[range]);
-            text = Some(footer(items, slots));
-        });
-        text
-    }
-
-    fn sorts(&self, column: usize) -> Option<bool> {
-        self.readers.column(column)?.sorts()
-    }
-
-    fn has_row_heights(&self) -> bool {
-        self.readers.height.is_some()
-    }
-
-    fn editable(&self, column: usize) -> bool {
-        let column = self.readers.column(column);
-        column.is_some_and(|column| column.editor.is_some())
     }
 }
 
-impl<K: Clone + Eq + Hash + 'static> Model for Items<K> {
+impl Model for Items {
     fn sync(&mut self) -> Synced {
         let revision = self.engine.revision();
         let picks = &mut self.picks;
@@ -265,50 +200,27 @@ impl<K: Clone + Eq + Hash + 'static> Model for Items<K> {
             engine.with_keys(&mut |rows| picks.prune(rows));
         }
         let changed = engine.take_changes();
-        let tokens = self.tokens.get_mut();
-        let removed = changed
-            .removed
-            .iter()
-            .filter_map(|key| {
-                let token = tokens.by_key.remove(key)?;
-                tokens.keys.remove(&token);
-                Some(token)
-            })
-            .collect();
         Synced {
             revision,
             rows: engine.len(),
             total: engine.total(),
             status: engine.status(),
             has_more: engine.has_more(),
-            removed,
+            removed: changed.removed.iter().map(|key| key.0).collect(),
             updated: changed.updated,
         }
     }
 
     fn through(&self, token: u64) -> Option<usize> {
-        let tokens = self.tokens.borrow();
-        self.engine.rows_through(tokens.keys.get(&token)?)
+        self.engine.rows_through(AnyKey(token))
     }
 
     fn token(&self, row: usize) -> Option<u64> {
-        self.engine.with_key(row, |key| {
-            let mut tokens = self.tokens.borrow_mut();
-            if let Some(&token) = tokens.by_key.get(key) {
-                return token;
-            }
-            tokens.last += 1;
-            let token = tokens.last;
-            tokens.by_key.insert(key.clone(), token);
-            tokens.keys.insert(token, key.clone());
-            token
-        })
+        Some(self.engine.key(row)?.0)
     }
 
     fn row_of(&self, token: u64) -> Option<usize> {
-        let tokens = self.tokens.borrow();
-        let key = tokens.keys.get(&token)?;
-        self.engine.position(key)
+        self.engine.position(AnyKey(token))
     }
 
     fn enabled(&self, row: usize) -> bool {
@@ -333,7 +245,7 @@ impl<K: Clone + Eq + Hash + 'static> Model for Items<K> {
     }
 
     fn has_row_heights(&self) -> bool {
-        self.cells.has_row_heights()
+        self.readers.height.is_some()
     }
 
     fn row_height(&self, row: usize) -> Option<f64> {
@@ -356,9 +268,8 @@ impl<K: Clone + Eq + Hash + 'static> Model for Items<K> {
     }
 
     fn selected(&self, row: usize) -> bool {
-        self.engine
-            .with_key(row, |key| self.picks.contains(key))
-            .unwrap_or(false)
+        let key = self.engine.key(row);
+        key.is_some_and(|key| self.picks.contains(self.engine.shared(key)))
     }
 
     fn choose(&mut self, row: usize, toggle: bool, range: bool) {
@@ -370,8 +281,8 @@ impl<K: Clone + Eq + Hash + 'static> Model for Items<K> {
     fn toggle(&mut self, row: usize) {
         let picks = &mut self.picks;
         self.engine.with_keys(&mut |rows| {
-            if let Some(key) = rows.key(row).filter(|_| rows.is_enabled(row)) {
-                picks.toggle(rows, key.clone());
+            if let Some(key) = rows.enabled_key(row) {
+                picks.toggle(rows, key);
             }
         });
     }
@@ -395,7 +306,7 @@ impl<K: Clone + Eq + Hash + 'static> Model for Items<K> {
     }
 
     fn sortable(&self, column: usize, asked: bool) -> bool {
-        self.cells.sorts(column).is_some() || asked && self.engine.is_remote()
+        self.sorts(column).is_some() || asked && self.engine.is_remote()
     }
 
     fn set_sort(&mut self, sort: &[(usize, bool)], ids: &[String]) {
@@ -405,7 +316,7 @@ impl<K: Clone + Eq + Hash + 'static> Model for Items<K> {
             .zip(ids)
             .filter_map(|(&(column, descending), id)| {
                 Some(Sorter {
-                    compares: match self.cells.sorts(column) {
+                    compares: match self.sorts(column) {
                         // A remote source orders the rows itself.
                         None if !remote => return None,
                         compares => compares == Some(true),
@@ -421,7 +332,13 @@ impl<K: Clone + Eq + Hash + 'static> Model for Items<K> {
     }
 
     fn footer(&self, column: usize, range: Option<std::ops::Range<usize>>) -> Option<String> {
-        self.cells.footer(column, range)
+        let footer = self.readers.column(column)?.footer.as_ref()?;
+        let mut text = None;
+        self.engine.read_slots(&mut |items, slots| {
+            let slots = range.clone().map_or(slots, |range| &slots[range]);
+            text = Some(footer(items, slots));
+        });
+        text
     }
 
     fn groups(&self) -> Vec<(usize, Rc<str>)> {
@@ -429,8 +346,7 @@ impl<K: Clone + Eq + Hash + 'static> Model for Items<K> {
     }
 
     fn find_key(&self, key: RowKey<'_>) -> Option<usize> {
-        let key = key.get::<K>()?;
-        self.engine.position(key)
+        self.engine.find(key)
     }
 
     fn activate(&self, row: usize) {
@@ -452,7 +368,8 @@ impl<K: Clone + Eq + Hash + 'static> Model for Items<K> {
     }
 
     fn editable(&self, column: usize) -> bool {
-        self.cells.editable(column)
+        let column = self.readers.column(column);
+        column.is_some_and(|column| column.editor.is_some())
     }
 
     fn editor(&self, row: usize, column: usize) -> Option<CellEditor> {

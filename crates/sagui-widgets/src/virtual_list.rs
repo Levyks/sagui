@@ -2,8 +2,13 @@
 //! only the ones in sight built.
 
 use crate::{
-    engine::{Engine, IntoSource, Remote, Row, Rules, Status},
+    engine::{
+        AnyKey, AnyRow, Engine, IntoSource, Read, ReadRow, Remote, Row, Rules, Status, mount_row,
+        numbered, reader,
+        source::{Kind, Local},
+    },
     list::key_id,
+    repeated::{Made, Told},
     scroll::{RowKey, ScrollHandle},
     status::{Retry, StatusArea, StatusViews},
     virtual_rows::{Built, RowViews, VirtualRows},
@@ -18,13 +23,13 @@ use sagui_core::{
     render::PaintCx,
     tree::{AnyView, ChildClip, Cx, NodeFlags, TreeLayoutCx, UiTree, View, ViewExt, Widget},
 };
-use std::{cell::Cell, hash::Hash, rc::Rc};
+use std::{cell::Cell, hash::Hash, marker::PhantomData, rc::Rc};
 
-type KeyHash<T> = Box<dyn Fn(&T) -> u64>;
+type KeyHash = Read<u64>;
 /// The id of a key handed to `scroll_to_key`, if it has the right type.
 type Find = Box<dyn Fn(RowKey<'_>) -> Option<u64>>;
 type ViewOf<A> = Rc<dyn Fn(A) -> AnyView>;
-type Slice<T> = Rc<dyn Fn(&mut dyn FnMut(&[T]))>;
+type ViewRow = Rc<dyn Fn(AnyRow) -> AnyView>;
 
 /// What `virtual_list` and `virtual_grid` build views from.
 ///
@@ -43,7 +48,7 @@ pub trait VirtualItems: 'static {
 }
 
 /// Not nameable outside the crate, which seals [`VirtualItems`].
-pub struct KeyOf<T>(KeyHash<T>);
+pub struct KeyOf<T>(KeyHash, PhantomData<fn(T) -> T>, Made);
 /// Not nameable outside the crate.
 pub struct ViewFn<A>(ViewOf<A>);
 /// Not nameable outside the crate.
@@ -73,7 +78,9 @@ pub(crate) trait VirtualModel: RowViews {
 
 struct Counted {
     count: Rc<dyn Fn() -> usize>,
-    key: Option<KeyHash<usize>>,
+    key: Option<KeyHash>,
+    made: Made,
+    told: Told,
     view: ViewOf<usize>,
     last: usize,
     held: Held,
@@ -94,6 +101,10 @@ impl RowViews for Counted {
             node: cx.mount_child(|| view(item)),
             touch: None,
         })
+    }
+
+    fn repeated(&self, first: usize, second: usize) {
+        self.told.check(self.made, Some((first, second)));
     }
 
     fn hold(&mut self, newest: bool, items: &[usize]) {
@@ -158,6 +169,8 @@ macro_rules! counted {
                 let read: fn($count) -> usize = $read;
                 Model(Box::new(Counted {
                     count: Rc::new(move || read(self)),
+                    made: key.as_ref().map_or_else(Made::default, |key| key.2),
+                    told: Told::default(),
                     key: key.map(|key| key.0),
                     view: view.0,
                     last: 0,
@@ -174,70 +187,59 @@ counted!(
     Memo<usize> => |n| n.get()
 );
 
-fn built<T: 'static>(
-    cx: &mut TreeLayoutCx<'_>,
-    view: &ViewOf<Row<T>>,
-    row: impl FnOnce() -> Row<T>,
-) -> Built {
-    let view = view.clone();
-    let handle = Cell::new(None);
-    let node = cx.mount_child(|| {
-        let row = row();
-        handle.set(Some(row));
-        view(row)
-    });
-    let touch = handle.get().map(|row: Row<T>| {
-        let touch: Box<dyn Fn()> = Box::new(move || row.touch());
-        touch
-    });
-    Built { node, touch }
+/// The view without the type of its item.
+fn untyped<T: 'static>(view: ViewFn<Row<T>>) -> ViewRow {
+    Rc::new(move |row| (view.0)(row.of()))
+}
+
+fn built(cx: &mut TreeLayoutCx<'_>, view: &ViewRow, read: ReadRow) -> Built {
+    let (node, touch) = mount_row(cx, read, &**view);
+    Built {
+        node,
+        touch: Some(touch),
+    }
 }
 
 /// Items identified by a key, through the data engine.
-struct Keyed<T: 'static> {
-    engine: Engine<T, u64>,
-    view: ViewOf<Row<T>>,
+struct Keyed {
+    engine: Engine,
+    view: ViewRow,
     revision: u64,
-    held: [Vec<u64>; 2],
+    held: [Vec<Option<AnyKey>>; 2],
 }
 
-impl<T: 'static> RowViews for Keyed<T> {
+impl RowViews for Keyed {
     fn id(&self, item: usize) -> u64 {
-        self.engine
-            .key(item)
-            .unwrap_or_else(|| key_id(&(item, "not loaded")))
+        let key = self.engine.key(item);
+        key.map_or_else(|| key_id(&(item, "not loaded")), |key| key.0)
     }
 
     fn mount(&mut self, item: usize, cx: &mut TreeLayoutCx<'_>) -> Option<Built> {
         let key = self.engine.key(item)?;
-        let engine = self.engine.clone();
-        Some(built(cx, &self.view, move || engine.row(key)))
+        Some(built(cx, &self.view, self.engine.reads(key)))
     }
 
     fn hold(&mut self, newest: bool, items: &[usize]) {
-        let keys = items.iter().filter_map(|&item| self.engine.key(item));
+        let keys = items.iter().map(|&item| self.engine.key(item));
         self.held[usize::from(newest)] = keys.collect();
     }
 
     fn held(&self, newest: bool) -> Option<(usize, usize)> {
-        let held = &self.held[usize::from(newest)];
-        let mut held = held.iter().enumerate();
-        held.find_map(|(nth, key)| {
-            let at = if newest {
-                self.engine.rows_through(key)
-            } else {
-                self.engine.position(key)
-            };
-            Some((nth, at?))
-        })
+        self.engine.held(&self.held[usize::from(newest)], newest)
     }
 }
 
-impl<T: 'static> VirtualModel for Keyed<T> {
+impl VirtualModel for Keyed {
     fn sync(&mut self) -> (usize, Option<sagui_core::map::Set<u64>>) {
         let revision = self.engine.revision();
-        let changed = (std::mem::replace(&mut self.revision, revision) != revision)
-            .then(|| self.engine.take_changes().removed.into_iter().collect());
+        let changed = (std::mem::replace(&mut self.revision, revision) != revision).then(|| {
+            self.engine
+                .take_changes()
+                .removed
+                .iter()
+                .map(|key| key.0)
+                .collect()
+        });
         (self.engine.len(), changed)
     }
 
@@ -246,7 +248,7 @@ impl<T: 'static> VirtualModel for Keyed<T> {
     }
 
     fn position(&self, id: u64) -> Option<usize> {
-        self.engine.position(&id)
+        self.engine.position(AnyKey(id))
     }
 
     fn status(&self) -> Status {
@@ -263,12 +265,15 @@ impl<T: 'static> VirtualModel for Keyed<T> {
     }
 }
 
-fn keyed<T: 'static>(
-    source: impl IntoSource<T>,
-    key: impl Fn(&T) -> u64 + 'static,
-    view: ViewOf<Row<T>>,
-) -> Model {
-    let engine = Engine::new(source, key, Rules::default());
+fn keyed(source: Kind, key: KeyHash, made: Made, view: ViewRow) -> Model {
+    let engine = Engine::over(
+        source,
+        numbered(key),
+        Rules {
+            made,
+            ..Rules::default()
+        },
+    );
     engine.start();
     Model(Box::new(Keyed {
         engine,
@@ -279,39 +284,54 @@ fn keyed<T: 'static>(
 }
 
 /// A local list without keys: items are told apart by position.
-struct Positional<T: 'static> {
-    /// Tracked: the length, and the item at a position.
-    with: Slice<T>,
+struct Positional {
+    /// Tracked: the items while they are read.
+    items: Rc<Local>,
     revision: Box<dyn Fn() -> u64>,
-    view: ViewOf<Row<T>>,
+    view: ViewRow,
     seen: u64,
     len: usize,
 }
 
-impl<T: 'static> RowViews for Positional<T> {
+fn positional(items: Local, watch: Box<dyn Fn()>, view: ViewRow) -> Model {
+    let count = Cell::new(0u64);
+    let changes = Memo::new(move || {
+        watch();
+        count.set(count.get() + 1);
+        count.get()
+    });
+    Model(Box::new(Positional {
+        items: Rc::new(items),
+        revision: Box::new(move || changes.get()),
+        view,
+        seen: 0,
+        len: 0,
+    }))
+}
+
+impl RowViews for Positional {
     fn id(&self, item: usize) -> u64 {
         item as u64
     }
 
     fn mount(&mut self, item: usize, cx: &mut TreeLayoutCx<'_>) -> Option<Built> {
-        let with = self.with.clone();
-        Some(built(cx, &self.view, move || {
-            Row::new(move |read| {
-                with(&mut |items| {
-                    if let Some(found) = items.get(item) {
-                        read(found);
-                    }
-                })
+        let items = self.items.clone();
+        let read: ReadRow = Rc::new(move |read| {
+            (items.read)(&mut |items| {
+                if let Some(found) = items.at(item) {
+                    read(found);
+                }
             })
-        }))
+        });
+        Some(built(cx, &self.view, read))
     }
 }
 
-impl<T: 'static> VirtualModel for Positional<T> {
+impl VirtualModel for Positional {
     fn sync(&mut self) -> (usize, Option<sagui_core::map::Set<u64>>) {
         let revision = (self.revision)();
         let mut len = 0;
-        (self.with)(&mut |items| len = items.len());
+        (self.items.read)(&mut |items| len = items.count());
         let changed = std::mem::replace(&mut self.seen, revision) != revision;
         // Positions past the end are gone.
         let removed = changed.then(|| (len..self.len).map(|i| i as u64).collect());
@@ -334,24 +354,15 @@ macro_rules! local {
             type Item = T;
             type Arg = Row<T>;
             fn model(self, key: Option<KeyOf<T>>, view: ViewFn<Row<T>>) -> Model {
-                match key {
-                    Some(key) => keyed(self, key.0, view.0),
-                    None => {
+                let source = self.into_source().0;
+                let view = untyped(view);
+                match (key, source) {
+                    (None, Kind::Local(items)) => {
                         // A memo has no revision of its own, so count its changes.
-                        let count = Cell::new(0u64);
-                        let changes = Memo::new(move || {
-                            self.with(|_| ());
-                            count.set(count.get() + 1);
-                            count.get()
-                        });
-                        Model(Box::new(Positional {
-                            with: Rc::new(move |f| self.with(|items| f(items))),
-                            revision: Box::new(move || changes.get()),
-                            view: view.0,
-                            seen: 0,
-                            len: 0,
-                        }))
+                        positional(items, Box::new(move || self.with(|_| ())), view)
                     }
+                    (Some(key), source) => keyed(source, key.0, key.2, view),
+                    (None, Kind::Remote(_)) => unreachable!("a signal is local"),
                 }
             }
         }
@@ -363,21 +374,19 @@ impl<T: 'static> VirtualItems for Remote<T> {
     type Item = T;
     type Arg = Row<T>;
     fn model(self, key: Option<KeyOf<T>>, view: ViewFn<Row<T>>) -> Model {
-        match key {
-            Some(key) => keyed(self, key.0, view.0),
-            None => {
+        let key = key.map_or_else(
+            || {
                 // Every delivered item is new: a reload builds the views again.
                 let next = Cell::new(0u64);
-                keyed(
-                    self,
-                    move |_| {
-                        next.set(next.get() + 1);
-                        next.get()
-                    },
-                    view.0,
-                )
-            }
-        }
+                let key: KeyHash = Rc::new(move |_| {
+                    next.set(next.get() + 1);
+                    next.get()
+                });
+                key
+            },
+            |key| key.0,
+        );
+        keyed(self.into_source().0, key, Made::default(), untyped(view))
     }
 }
 
@@ -394,6 +403,10 @@ impl RowViews for Items {
 
     fn mount(&mut self, item: usize, cx: &mut TreeLayoutCx<'_>) -> Option<Built> {
         self.model.mount(item, cx)
+    }
+
+    fn repeated(&self, first: usize, second: usize) {
+        self.model.repeated(first, second);
     }
 
     fn find(&self, key: RowKey<'_>) -> Option<usize> {
@@ -625,6 +638,7 @@ struct Options {
     status: StatusViews,
     find: Option<Find>,
     follow_end: bool,
+    made: Made,
 }
 
 fn build_pane(tree: &mut UiTree, model: Model, options: Options) -> NodeId {
@@ -665,7 +679,7 @@ pub struct VirtualList<S: VirtualItems> {
     modifiers: sagui_core::tree::Modifiers,
     items: S,
     view: ViewOf<S::Arg>,
-    key: Option<KeyHash<S::Item>>,
+    key: Option<KeyHash>,
     options: Options,
 }
 
@@ -688,7 +702,7 @@ pub struct VirtualList<S: VirtualItems> {
 /// use sagui_widgets::{label, virtual_list};
 /// let view = virtual_list(100_000usize, |i| label(format!("Line {i}")));
 /// ```
-#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn virtual_list<S: VirtualItems, V: View + 'static>(
     items: S,
     view: impl Fn(S::Arg) -> V + 'static,
@@ -708,6 +722,7 @@ pub fn virtual_list<S: VirtualItems, V: View + 'static>(
             status: StatusViews::default(),
             find: None,
             follow_end: false,
+            made: Made::here("virtual list"),
         },
     }
 }
@@ -749,10 +764,11 @@ impl<S: VirtualItems> VirtualList<S> {
     }
 
     /// Identifies items, so that a view and its state follow its item when
-    /// others are inserted or removed. Keys of a source must be unique.
+    /// others are inserted or removed. Keys should be unique. Items with
+    /// the same key are all shown, told apart by their order.
     #[inline(never)]
     pub fn key<K: Hash + 'static>(mut self, key: impl Fn(&S::Item) -> K + 'static) -> Self {
-        self.key = Some(Box::new(move |item| key_id(&key(item))));
+        self.key = Some(reader(move |item| key_id(&key(item))));
         self.options.find = Some(Box::new(|wanted| wanted.get::<K>().map(key_id)));
         self
     }
@@ -814,7 +830,11 @@ impl<S: VirtualItems> VirtualList<S> {
 impl<S: VirtualItems> View for VirtualList<S> {
     fn build(self, tree: &mut UiTree) -> NodeId {
         tree.mount(move |tree| {
-            let model = self.items.model(self.key.map(KeyOf), ViewFn(self.view));
+            let model = self.items.model(
+                self.key
+                    .map(|key| KeyOf(key, PhantomData, self.options.made)),
+                ViewFn(self.view),
+            );
             let id = build_pane(tree, model, self.options);
             self.modifiers.apply(tree, id)
         })
@@ -841,7 +861,7 @@ pub struct VirtualGrid<S: VirtualItems> {
 ///     label(move || photo.with(String::clone))
 /// });
 /// ```
-#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn virtual_grid<S: VirtualItems, V: View + 'static>(
     items: S,
     min_item_width: f64,

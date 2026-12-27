@@ -456,6 +456,7 @@ pub mod progress;
 pub mod progress_ring;
 pub mod radio;
 mod refresh;
+mod repeated;
 pub mod responsive;
 pub mod rich_text;
 mod router;
@@ -603,15 +604,3 @@ pub mod search {
 pub use code_box::{CodeBox, IntoCode, code_box};
 pub use code_marks::{CodeMark, MarkTone};
 pub use text_handle::{TextHandle, text_handle};
-
-use sagui_core::{id::NodeId, tree::UiTree};
-
-/// Reads a widget's source and builds it.
-type Build<'a> = Box<dyn FnOnce(&mut UiTree) -> NodeId + 'a>;
-
-/// `tree.mount` for the data widgets, out of line: inlined into a `build`, every
-/// item type would get a copy of it.
-#[inline(never)]
-fn mount_out_of_line(tree: &mut UiTree, make: Build<'_>) -> NodeId {
-    tree.mount(move |tree| make(tree))
-}

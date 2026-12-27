@@ -1,5 +1,6 @@
 //! `on_reorder` of a list: its rows, as [`crate::row_drag`] sees them.
-use crate::engine::Keyed;
+use crate::drag::DropEdge;
+use crate::engine::{AnyKey, Keyed};
 use crate::list::ListModel;
 use crate::reorder::Reorder;
 use crate::row_drag::{RowDrag, Rows, group_of};
@@ -11,7 +12,7 @@ use sagui_core::{
     render::PaintCx,
     tree::{Cx, NodeFlags, UiTree},
 };
-use std::{hash::Hash, rc::Rc};
+use std::rc::Rc;
 
 /// What `on_reorder` adds to a pane.
 pub(crate) trait PaneReorder {
@@ -37,9 +38,9 @@ pub(crate) trait PaneReorder {
 }
 
 /// Makes it. Only `on_reorder` names it, so other lists link no drag and drop.
-pub(crate) type Make<K> = Box<dyn FnOnce(&mut UiTree, Keyed<K>, bool) -> Box<dyn PaneReorder>>;
+pub(crate) type Make = Box<dyn FnOnce(&mut UiTree, Keyed, bool) -> Box<dyn PaneReorder>>;
 
-pub(crate) fn plugin<K: Clone + Eq + Hash + 'static>(report: Rc<dyn Fn(Reorder<K>)>) -> Make<K> {
+pub(crate) fn plugin(report: Rc<dyn Fn(Reorder<AnyKey>)>) -> Make {
     Box::new(move |tree, engine, any_view| {
         tree.use_drag_and_drop();
         let mut drag = RowDrag::new(report);
@@ -52,29 +53,29 @@ pub(crate) fn plugin<K: Clone + Eq + Hash + 'static>(report: Rc<dyn Fn(Reorder<K
     })
 }
 
-struct ListReorder<K: 'static> {
-    engine: Keyed<K>,
+struct ListReorder {
+    engine: Keyed,
     any_view: bool,
-    drag: RowDrag<K>,
+    drag: RowDrag<AnyKey>,
 }
 
 /// The pane's rows for the length of one call.
-struct PaneRows<'a, K: 'static> {
+struct PaneRows<'a> {
     model: &'a mut dyn ListModel,
     rows: &'a mut VirtualRows,
-    engine: &'a Keyed<K>,
+    engine: &'a Keyed,
     any_view: bool,
 }
 
-impl<K: Clone + Eq + Hash + 'static> Rows<K> for PaneRows<'_, K> {
+impl Rows<AnyKey> for PaneRows<'_> {
     fn len(&self) -> usize {
         self.model.len()
     }
-    fn key(&self, row: usize) -> Option<K> {
+    fn key(&self, row: usize) -> Option<AnyKey> {
         self.engine.key(row)
     }
-    fn position(&self, key: &K) -> Option<usize> {
-        self.engine.position(key)
+    fn position(&self, key: &AnyKey) -> Option<usize> {
+        self.engine.position(*key)
     }
     fn selected(&self, row: usize) -> bool {
         self.model.selected(row)
@@ -90,6 +91,13 @@ impl<K: Clone + Eq + Hash + 'static> Rows<K> for PaneRows<'_, K> {
     }
     fn name(&self, row: usize) -> String {
         self.model.label(row).unwrap_or_default()
+    }
+    /// A key says which row moves and where to, which it cannot when others have it.
+    fn allowed(&self, moved: &[usize], target: usize, _edge: DropEdge) -> bool {
+        !moved
+            .iter()
+            .chain([&target])
+            .any(|&row| self.engine.repeated(row))
     }
     fn revision(&self) -> u64 {
         self.engine.revision()
@@ -149,7 +157,7 @@ macro_rules! pane {
     };
 }
 
-impl<K: Clone + Eq + Hash + 'static> PaneReorder for ListReorder<K> {
+impl PaneReorder for ListReorder {
     fn localize(&mut self, localization: &Localization) {
         self.drag.localize(localization);
     }

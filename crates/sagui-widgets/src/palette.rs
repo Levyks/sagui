@@ -1,7 +1,7 @@
 //! [`command_palette`]: find and run an application's actions from the keyboard.
 
 use crate::chrome;
-use crate::engine::{Delivery, Driver, IntoSource, Remote, Status};
+use crate::engine::{Delivery, Driver, IntoSource, Items, Read, Remote, Status, reader};
 use crate::label::{IntoTextSource, TextSource};
 use crate::list::{ListModel, ListPane, PaneStyle, Picker, Synced, key_id};
 use crate::menu::{ItemIcon, chord_text, key_names, localized_keys};
@@ -215,15 +215,16 @@ impl Live for Found {
 }
 
 /// Entries that take time.
-struct Loaded<T: 'static> {
-    driver: Rc<Box<dyn Driver<T>>>,
-    rows: RefCell<Vec<T>>,
+struct Loaded {
+    driver: Rc<Box<dyn Driver>>,
+    /// The pages and the place of each row in its page.
+    rows: RefCell<Vec<(Rc<dyn Items>, usize)>>,
     items: RefCell<Vec<Rc<Item>>>,
     group: Option<Rc<TextSource>>,
-    entry: Rc<dyn Fn(&T) -> PaletteItem>,
+    entry: Read<PaletteItem>,
 }
 
-impl<T> Live for Loaded<T> {
+impl Live for Loaded {
     fn poll(&self) -> u64 {
         let control = self.driver.control();
         let version = control.version();
@@ -242,13 +243,15 @@ impl<T> Live for Loaded<T> {
                     ..
                 } => {
                     rows.truncate(if reset { 0 } else { offset });
-                    rows.extend(items);
+                    rows.extend((0..items.count()).map(|at| (items.clone(), at)));
                 }
             }
         }
         reactive::untracked(|| {
             let mut scope = ReactiveScope::new();
-            let entries: Vec<_> = scope.run(|| rows.iter().map(|row| (self.entry)(row)).collect());
+            let entry =
+                |(page, at): &(Rc<dyn Items>, usize)| page.at(*at).map(|row| (self.entry)(row));
+            let entries: Vec<_> = scope.run(|| rows.iter().filter_map(entry).collect());
             *self.items.borrow_mut() = items_of(entries, &self.group, scope);
         });
         version
@@ -412,7 +415,7 @@ impl CommandPalette {
         source: Remote<T>,
         entry: impl Fn(&T) -> E + 'static,
     ) -> Self {
-        let entry: Rc<dyn Fn(&T) -> PaletteItem> = Rc::new(move |item| entry(item).into());
+        let entry = reader(move |item| entry(item).into());
         let open: Open = Box::new(move |group, query| {
             let crate::engine::source::Kind::Remote(make) = source.clone().into_source().0 else {
                 unreachable!("a remote source is remote");

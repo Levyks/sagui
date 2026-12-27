@@ -21,7 +21,7 @@ fn folders(model: Signal<Vec<Folder>>, checks: Signal<CheckSet<u64>>) -> impl Vi
 }
 ```
 
-Keys must be unique throughout the tree and stable across reorders. A model can be non-cloneable. Provide `.selected(signal(None))` and `.expanded(signal(HashSet::new()))` for controlled selection and expansion. Otherwise the tree owns these. Omit checks for a plain tree or call `.checkboxes()` for local checks.
+Keys should be unique throughout the tree and must be stable across reorders. Items with the same key are all shown, and selection, checks and expansion count for each of them. A model can be non-cloneable. Provide `.selected(signal(None))` and `.expanded(signal(HashSet::new()))` for controlled selection and expansion. Otherwise the tree owns these. Omit checks for a plain tree or call `.checkboxes()` for local checks.
 
 ## Checking
 

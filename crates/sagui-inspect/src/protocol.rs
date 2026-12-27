@@ -260,8 +260,9 @@ pub struct Details {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Problem {
     /// `cut_off`, `outside`, `overflow`, `unnamed`, `small`, `covered`, `unreachable`,
-    /// `empty` or `contrast`.
+    /// `empty`, `contrast` or `same_key`.
     pub kind: String,
+    /// Empty for `same_key`, which is about the rows of a widget and not a place.
     pub target: String,
     /// The widget in words.
     pub widget: String,

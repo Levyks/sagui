@@ -1,11 +1,12 @@
 //! Keys by position, and what changed between two revisions of them.
-use std::hash::Hash;
+use super::{AnyKey, key::Repeats};
 
 /// What happened to the rows since the widget last asked. A widget drops the
 /// views of `removed` keys and refreshes the others in place.
-pub(crate) struct Changed<K> {
-    pub inserted: Vec<K>,
-    pub removed: Vec<K>,
+#[derive(Default)]
+pub(crate) struct Changed {
+    pub inserted: Vec<AnyKey>,
+    pub removed: Vec<AnyKey>,
     /// Some surviving row may be at another position.
     pub moved: bool,
     /// Surviving items may have new content. Items have no `PartialEq`, so any
@@ -13,31 +14,12 @@ pub(crate) struct Changed<K> {
     pub updated: bool,
 }
 
-impl<K> Default for Changed<K> {
-    fn default() -> Self {
-        Self {
-            inserted: Vec::new(),
-            removed: Vec::new(),
-            moved: false,
-            updated: false,
-        }
-    }
-}
-
 /// Keys by slot. A slot is a source index, and is empty while a remote row is
 /// not loaded.
-pub(crate) struct Keys<K> {
-    pub slots: Vec<Option<K>>,
-    pub by_key: sagui_core::map::Map<K, u32>,
-}
-
-impl<K> Default for Keys<K> {
-    fn default() -> Self {
-        Self {
-            slots: Vec::new(),
-            by_key: sagui_core::map::Map::default(),
-        }
-    }
+#[derive(Default)]
+pub(crate) struct Keys {
+    pub slots: Vec<Option<AnyKey>>,
+    pub by_key: sagui_core::map::Map<AnyKey, u32>,
 }
 
 /// Where a delivered page goes.
@@ -52,19 +34,33 @@ pub(crate) struct Page {
     pub sparse: bool,
 }
 
-impl<K: Clone + Eq + Hash> Keys<K> {
+impl Keys {
     /// Takes the keys of a local model. Call only when one of them changed: the
     /// caller scans for that itself, so the usual answer, no, costs one call
     /// per row and hashes nothing.
     ///
     /// They come in one go, as this is compiled for keys and not for items: a
     /// closure would be a second call for each row.
-    pub fn assign(&mut self, slots: Vec<Option<K>>, changed: &mut Changed<K>) {
+    ///
+    /// Returns the first two rows with the same key, if there are any.
+    pub fn assign(
+        &mut self,
+        mut slots: Vec<Option<AnyKey>>,
+        repeats: &Repeats,
+        changed: &mut Changed,
+    ) -> Option<(usize, usize)> {
         let mut by_key = sagui_core::map::Map::with_capacity(slots.len());
+        let (mut again, mut first) = (Vec::new(), None);
         for (index, key) in slots.iter().flatten().enumerate() {
-            if let Some(other) = by_key.insert(key.clone(), index as u32) {
-                panic!("duplicate item key at source positions {other} and {index}");
+            if let Some(other) = by_key.insert(*key, index as u32) {
+                // The first row keeps the key.
+                by_key.insert(*key, other);
+                again.push(index);
+                first = first.or(Some((other as usize, index)));
             }
+        }
+        if !again.is_empty() || !repeats.is_empty() {
+            repeats.name(&again, &mut slots, &mut by_key);
         }
         let old = std::mem::replace(self, Self { slots, by_key });
         // Nothing is mounted for the first fill, so it lists nothing.
@@ -72,6 +68,7 @@ impl<K: Clone + Eq + Hash> Keys<K> {
             self.note_changes(old, changed);
         }
         changed.moved = true;
+        first
     }
 
     /// [`place`](Self::place), after forgetting every key where the page is the first
@@ -79,8 +76,8 @@ impl<K: Clone + Eq + Hash> Keys<K> {
     pub fn replace(
         &mut self,
         page: &Page,
-        key: &dyn Fn(usize) -> K,
-        changed: &mut Changed<K>,
+        key: &dyn Fn(usize) -> AnyKey,
+        changed: &mut Changed,
     ) -> Vec<Option<u32>> {
         let old = page.reset.then(|| std::mem::take(self));
         let slots = self.place(page, key, changed);
@@ -97,8 +94,8 @@ impl<K: Clone + Eq + Hash> Keys<K> {
     pub fn place(
         &mut self,
         page: &Page,
-        key: &dyn Fn(usize) -> K,
-        changed: &mut Changed<K>,
+        key: &dyn Fn(usize) -> AnyKey,
+        changed: &mut Changed,
     ) -> Vec<Option<u32>> {
         let &Page {
             reset,
@@ -134,9 +131,9 @@ impl<K: Clone + Eq + Hash> Keys<K> {
                 self.by_key.remove(&gone);
                 changed.removed.push(gone);
             }
-            self.by_key.insert(key.clone(), slot as u32);
+            self.by_key.insert(key, slot as u32);
             if !reset {
-                changed.inserted.push(key.clone());
+                changed.inserted.push(key);
             }
             self.slots[slot] = Some(key);
             placed.push(Some(slot as u32));
@@ -144,7 +141,7 @@ impl<K: Clone + Eq + Hash> Keys<K> {
         placed
     }
 
-    fn resize(&mut self, len: usize, changed: &mut Changed<K>) {
+    fn resize(&mut self, len: usize, changed: &mut Changed) {
         for gone in self.slots.iter_mut().skip(len).filter_map(Option::take) {
             self.by_key.remove(&gone);
             changed.removed.push(gone);
@@ -153,10 +150,10 @@ impl<K: Clone + Eq + Hash> Keys<K> {
     }
 
     /// Records the keys that are new and gone compared with `old`.
-    pub fn note_changes(&self, old: Self, changed: &mut Changed<K>) {
+    pub fn note_changes(&self, old: Self, changed: &mut Changed) {
         for key in self.slots.iter().flatten() {
             if !old.by_key.contains_key(key) {
-                changed.inserted.push(key.clone());
+                changed.inserted.push(*key);
             }
         }
         for key in old.slots.into_iter().flatten() {

@@ -1,8 +1,8 @@
 //! Keyed, virtualized tree. The check model stores branch intent separately
 //! from derived state, so unseen descendants can inherit an earlier gesture.
 //!
-//! `items` is the only part compiled for each item and key type: it walks the
-//! source and reads and writes what is keyed. `model` holds the entries and
+//! `items` is the only part compiled for each key type: it walks the source and
+//! reads and writes what is keyed. `model` holds the entries and
 //! visible rows, `widget` handles state and input, `paint` draws and describes.
 
 mod items;
@@ -15,7 +15,11 @@ mod widget;
 
 use crate::{
     IntoSource, Reply, ScrollHandle,
-    engine::{Engine, Many, Rules, SelectedKeys, Source},
+    engine::{
+        AnyItem, Engine, Items, KeyOf, Many, Names, Predicate, Read, Rules, SelectedKeys, named,
+        reader, source::Kind, typed,
+    },
+    repeated::Made,
     status::StatusViews,
 };
 use sagui_core::{
@@ -31,6 +35,7 @@ use std::{
     collections::HashSet,
     future::Future,
     hash::Hash,
+    marker::PhantomData,
     rc::Rc,
 };
 
@@ -158,27 +163,40 @@ impl<K> TreeRow<K> {
     }
 }
 
-type Children<T> = Box<dyn Fn(&T) -> &[T]>;
+/// Gives the children of an item to a function.
+type Children = Box<dyn Fn(&AnyItem, &mut dyn FnMut(&dyn Items))>;
 type RowBuilder<K> = Box<dyn Fn(TreeRow<K>) -> AnyView>;
 /// Gets the dispatcher of the tree, for [`Tree::load_children`].
-type Loader<T, K> = Box<dyn FnMut(&K, TreeLoad<T, K>, Option<&UiDispatcher>)>;
+type Loader<K> = Box<dyn FnMut(&K, Loading<K>, Option<&UiDispatcher>)>;
 type KeyHandler<K> = Box<dyn FnMut(&K)>;
 type CheckHandler<K> = Box<dyn FnMut(&K, bool)>;
-type Predicate<T> = Box<dyn Fn(&T) -> bool>;
-type IconOf<T> = Box<dyn Fn(&T) -> Option<Icon>>;
 type StateOf<K> = Box<dyn Fn(&K) -> CheckState>;
 
-enum Load<T> {
+enum Load {
     Pending(u64),
-    Ready(Vec<T>),
+    Ready(Rc<dyn Items>),
     Failed(String),
 }
-type Loads<T, K> = RwSignal<sagui_core::map::Map<K, Load<T>>>;
+type Loads<K> = RwSignal<sagui_core::map::Map<K, Load>>;
 
 /// Completion on the UI thread. A collapse, replaced model or unmount cancels it.
 pub struct TreeLoad<T: 'static, K: 'static> {
+    load: Loading<K>,
+    item: PhantomData<fn(T) -> T>,
+}
+impl<T, K: Eq + Hash> TreeLoad<T, K> {
+    pub fn complete(self, children: Vec<T>) -> bool {
+        self.load.finish(Load::Ready(Rc::new(children)))
+    }
+    pub fn fail(self) -> bool {
+        self.load.finish(Load::Failed(String::new()))
+    }
+}
+
+/// [`TreeLoad`] without the type of the items.
+struct Loading<K: 'static> {
     key: K,
-    loads: Loads<T, K>,
+    loads: Loads<K>,
     ticket: u64,
     ancestors: Vec<K>,
     /// The local source, and when the request was made.
@@ -188,14 +206,14 @@ pub struct TreeLoad<T: 'static, K: 'static> {
     /// Set while a filter opens branches without touching `expanded`.
     filtering: Rc<Cell<bool>>,
 }
-impl<T, K: Eq + Hash> TreeLoad<T, K> {
-    pub fn complete(self, children: Vec<T>) -> bool {
-        self.finish(Load::Ready(children))
+impl<K: Eq + Hash> Loading<K> {
+    fn typed<T>(self) -> TreeLoad<T, K> {
+        TreeLoad {
+            load: self,
+            item: PhantomData,
+        }
     }
-    pub fn fail(self) -> bool {
-        self.finish(Load::Failed(String::new()))
-    }
-    fn finish(self, value: Load<T>) -> bool {
+    fn finish(self, value: Load) -> bool {
         let replaced = || {
             self.source.is_some_and(|id| {
                 reactive::dependencies_changed_since(&std::iter::once(id).collect(), self.epoch)
@@ -248,18 +266,49 @@ struct Options {
 }
 
 /// A keyed tree of rows. Create one with [`tree`].
+///
+/// In a box, so that a chain of modifiers moves one pointer.
 pub struct Tree<T: 'static, K: 'static> {
+    plain: Box<Plain<K>>,
+    item: PhantomData<fn(T) -> T>,
+}
+
+// For the modifiers every view has.
+impl<T, K> std::ops::Deref for Tree<T, K> {
+    type Target = Plain<K>;
+
+    fn deref(&self) -> &Plain<K> {
+        &self.plain
+    }
+}
+
+impl<T, K> std::ops::DerefMut for Tree<T, K> {
+    fn deref_mut(&mut self) -> &mut Plain<K> {
+        &mut self.plain
+    }
+}
+
+/// What was said about a tree. It does not name the item type, so that the code
+/// which reads it is compiled once for each key type.
+#[doc(hidden)]
+pub struct Plain<K: 'static> {
     modifiers: Modifiers,
-    source: Option<Source<T>>,
-    key: Rc<dyn Fn(&T) -> K>,
-    label: Box<dyn Fn(&T) -> String>,
-    children: Children<T>,
-    disabled: Predicate<T>,
-    checkable: Predicate<T>,
-    lazy: Predicate<T>,
-    filter: Option<Predicate<T>>,
+    /// Taken when the tree is built.
+    source: Option<Kind>,
+    made: Made,
+    /// For the items of the source, which the engine reads.
+    name: Rc<dyn KeyOf>,
+    names: Names<K>,
+    /// For the items under them.
+    key: Read<K>,
+    label: Option<Read<String>>,
+    children: Option<Children>,
+    disabled: Option<Predicate>,
+    checkable: Option<Predicate>,
+    lazy: Option<Predicate>,
+    filter: Option<Predicate>,
     filter_text: Option<ReactiveProp<String>>,
-    icon: Option<IconOf<T>>,
+    icon: Option<Read<Option<Icon>>>,
     selected: Option<RwSignal<Option<K>>>,
     selected_many: Option<Box<dyn Many<K>>>,
     /// Set with `selected_many`.
@@ -273,7 +322,7 @@ pub struct Tree<T: 'static, K: 'static> {
     keep_missing: bool,
     render: Option<RowBuilder<K>>,
     trailing: Option<RowBuilder<K>>,
-    loader: Option<Loader<T, K>>,
+    loader: Option<Loader<K>>,
     /// Set with `loader` for children.
     memory: Option<memory::NewMemory<K>>,
     on_check: Option<CheckHandler<K>>,
@@ -293,60 +342,84 @@ pub struct Tree<T: 'static, K: 'static> {
 }
 
 /// A tree over `source`, a `Vec` signal, a memo or a [`remote`](crate::remote)
-/// loader of the top rows. `key` must be unique in the whole tree and stable.
+/// loader of the top rows. `key` should be unique in the whole tree and stable.
+/// Items with the same key are all shown, and what is chosen, checked or open counts
+/// for each of them. A debug build says so on standard error, and a headless test
+/// fails. What an item loaded is not shown again for one inside it with its key.
 ///
 /// A remote source shows loading, error with retry and empty rows, asks for the
 /// next page when the end comes into view, and gets [`Tree::filter_text`] as its
 /// search text.
-///
-/// # Panics
-///
-/// When two items of the tree have the same key.
-#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn tree<T: 'static, K: Clone + Eq + Hash + 'static>(
     source: impl IntoSource<T>,
     key: impl Fn(&T) -> K + 'static,
 ) -> Tree<T, K> {
+    let names = Names::new();
+    let key = Rc::new(key);
+    let same = key.clone();
+    let name = named(move |item| same(item), &names);
+    let key = reader(move |item| key(item));
     Tree {
-        modifiers: Default::default(),
-        source: Some(source.into_source()),
-        key: Rc::new(key),
-        label: Box::new(|_| String::new()),
-        children: Box::new(|_| &[]),
-        disabled: Box::new(|_| false),
-        checkable: Box::new(|_| true),
-        lazy: Box::new(|_| false),
-        filter: None,
-        filter_text: None,
-        icon: None,
-        selected: None,
-        selected_many: None,
-        several_keys: None,
-        expanded: None,
-        checked: None,
-        check_state: None,
-        behavior: CheckBehavior::Cascade,
-        local_checks: false,
-        check_visible_only: false,
-        keep_missing: false,
-        render: None,
-        trailing: None,
-        loader: None,
-        memory: None,
-        on_check: None,
-        on_activate: None,
-        activate_on_click: false,
-        toggle_on_label_click: false,
-        expand_on_click: false,
-        status: StatusViews::default(),
-        on_source_change: ScrollBehavior::Keep,
-        scroll_handle: None,
-        row_height: None,
-        lines: true,
-        group_roots: false,
-        reorder: None,
-        can_drop: None,
-        reorder_any_view: false,
+        plain: Plain::new(source.into_source().0, name, names, key, Made::here("tree")),
+        item: PhantomData,
+    }
+}
+
+impl<K: 'static> Plain<K> {
+    #[inline(never)]
+    #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
+    fn new(
+        source: Kind,
+        name: Rc<dyn KeyOf>,
+        names: Names<K>,
+        key: Read<K>,
+        made: Made,
+    ) -> Box<Self> {
+        Box::new(Self {
+            modifiers: Default::default(),
+            source: Some(source),
+            made,
+            name,
+            names,
+            key,
+            label: None,
+            children: None,
+            disabled: None,
+            checkable: None,
+            lazy: None,
+            filter: None,
+            filter_text: None,
+            icon: None,
+            selected: None,
+            selected_many: None,
+            several_keys: None,
+            expanded: None,
+            checked: None,
+            check_state: None,
+            behavior: CheckBehavior::Cascade,
+            local_checks: false,
+            check_visible_only: false,
+            keep_missing: false,
+            render: None,
+            trailing: None,
+            loader: None,
+            memory: None,
+            on_check: None,
+            on_activate: None,
+            activate_on_click: false,
+            toggle_on_label_click: false,
+            expand_on_click: false,
+            status: StatusViews::default(),
+            on_source_change: ScrollBehavior::Keep,
+            scroll_handle: None,
+            row_height: None,
+            lines: true,
+            group_roots: false,
+            reorder: None,
+            can_drop: None,
+            reorder_any_view: false,
+        })
     }
 }
 
@@ -358,33 +431,33 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
 
     #[inline(never)]
     pub fn children(mut self, get: impl Fn(&T) -> &[T] + 'static) -> Self {
-        self.children = Box::new(get);
+        self.children = Some(Box::new(move |item, f| f(&get(typed(item)))));
         self
     }
     #[inline(never)]
     pub fn label(mut self, get: impl Fn(&T) -> &str + 'static) -> Self {
-        self.label = Box::new(move |t| get(t).into());
+        self.label = Some(reader(move |t| get(t).into()));
         self
     }
     #[inline(never)]
     pub fn format_label(mut self, get: impl Fn(&T) -> String + 'static) -> Self {
-        self.label = Box::new(get);
+        self.label = Some(reader(get));
         self
     }
     /// An icon before the label. Rows that get `None` have no room for one.
     #[inline(never)]
     pub fn icon(mut self, get: impl Fn(&T) -> Option<Icon> + 'static) -> Self {
-        self.icon = Some(Box::new(get));
+        self.icon = Some(reader(get));
         self
     }
     #[inline(never)]
     pub fn disabled_if(mut self, get: impl Fn(&T) -> bool + 'static) -> Self {
-        self.disabled = Box::new(get);
+        self.disabled = Some(reader(get));
         self
     }
     #[inline(never)]
     pub fn checkable_if(mut self, get: impl Fn(&T) -> bool + 'static) -> Self {
-        self.checkable = Box::new(get);
+        self.checkable = Some(reader(get));
         self
     }
 
@@ -396,7 +469,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     /// Items of a lazy branch that is not loaded are not searched.
     #[inline(never)]
     pub fn filter(mut self, keep: impl Fn(&T) -> bool + 'static) -> Self {
-        self.filter = Some(Box::new(keep));
+        self.filter = Some(reader(keep));
         self
     }
     /// Like [`filter`](Self::filter), matching labels that have every word of
@@ -419,8 +492,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
         has: impl Fn(&T) -> bool + 'static,
         mut load: impl FnMut(&K, TreeLoad<T, K>) + 'static,
     ) -> Self {
-        self.lazy = Box::new(has);
-        self.loader = Some(Box::new(move |key, request, _| load(key, request)));
+        self.lazy = Some(reader(has));
+        self.loader = Some(Box::new(move |key, request, _| load(key, request.typed())));
         self
     }
     /// Like [`lazy`](Self::lazy), answered with a [`Reply`], which can move to a
@@ -441,7 +514,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
         self.answered(has, move |key, dispatcher, request| {
             let reply = crate::engine::request(dispatcher.clone(), move |answer| {
                 match answer {
-                    Ok(children) => request.complete(children),
+                    Ok(children) => request.finish(Load::Ready(Rc::new(children))),
                     Err(message) => request.finish(Load::Failed(message)),
                 };
             });
@@ -499,9 +572,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
                 });
                 drop(ended);
                 match answer {
-                    Some(Ok(children)) => request.complete(children),
+                    Some(Ok(children)) => request.finish(Load::Ready(Rc::new(children))),
                     Some(Err(error)) => request.finish(Load::Failed(error.to_string())),
-                    None => request.fail(),
+                    None => request.finish(Load::Failed(String::new())),
                 };
             });
             if let Some(task) = task {
@@ -515,9 +588,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     fn answered(
         mut self,
         has: impl Fn(&T) -> bool + 'static,
-        mut load: impl FnMut(&K, &UiDispatcher, TreeLoad<T, K>) + 'static,
+        mut load: impl FnMut(&K, &UiDispatcher, Loading<K>) + 'static,
     ) -> Self {
-        self.lazy = Box::new(has);
+        self.lazy = Some(reader(has));
         self.memory = Some(memory::new);
         self.loader = Some(Box::new(move |key, request, dispatcher| {
             let dispatcher = dispatcher
@@ -719,52 +792,56 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
 }
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Tree<T, K> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        tree.mount(move |tree| {
-            let modifiers = std::mem::take(&mut self.modifiers);
-            if self.local_checks && self.checked.is_none() {
-                self.checked = Some(reactive::signal(CheckSet::default()));
-            }
-            assert!(
-                self.behavior != CheckBehavior::Custom || self.on_check.is_some(),
-                "custom checking requires on_check"
-            );
-            assert!(
-                self.behavior == CheckBehavior::Custom || self.check_state.is_none(),
-                "check_state requires CheckBehavior::Custom"
-            );
-            let source = self.source.take().expect("a tree is built once");
-            let key = self.key.clone();
-            let engine = Engine::new(source, move |item| key(item), Rules::default());
-            engine.start();
-            let options = Options {
-                behavior: self.behavior,
-                several_keys: self.several_keys,
-                check_visible_only: self.check_visible_only,
-                activate_on_click: self.activate_on_click,
-                toggle_on_label_click: self.toggle_on_label_click,
-                expand_on_click: self.expand_on_click,
-                status: std::mem::take(&mut self.status),
-                on_source_change: self.on_source_change,
-                scroll_handle: self.scroll_handle,
-                filter_text: self.filter_text.take(),
-                row_height: self.row_height,
-                lines: self.lines,
-                group_roots: self.group_roots,
-                has_checks: self.checked.is_some() || self.check_state.is_some(),
-                custom_marks: self.check_state.is_some(),
-                has_filter: self.filter.is_some(),
-                has_row: self.render.is_some(),
-                has_trailing: self.trailing.is_some(),
-            };
-            let can_drop = self.can_drop.take();
-            let any_view = self.reorder_any_view;
-            let reorder = self
-                .reorder
-                .take()
-                .map(|make| make(tree, can_drop, any_view));
-            let items = Box::new(items::Keyed::new(self, engine));
-            widget::insert(options, items, tree, modifiers, reorder)
-        })
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        build(tree, self.plain)
     }
+}
+
+#[inline(never)]
+fn build<K: Clone + Eq + Hash + 'static>(tree: &mut UiTree, mut plain: Box<Plain<K>>) -> NodeId {
+    tree.mount(move |tree| {
+        let modifiers = std::mem::take(&mut plain.modifiers);
+        if plain.local_checks && plain.checked.is_none() {
+            plain.checked = Some(reactive::signal(CheckSet::default()));
+        }
+        assert!(
+            plain.behavior != CheckBehavior::Custom || plain.on_check.is_some(),
+            "custom checking requires on_check"
+        );
+        assert!(
+            plain.behavior == CheckBehavior::Custom || plain.check_state.is_none(),
+            "check_state requires CheckBehavior::Custom"
+        );
+        let source = plain.source.take().expect("a tree is built once");
+        let engine = Engine::over(source, plain.name.clone(), Rules::default());
+        engine.start();
+        let options = Options {
+            behavior: plain.behavior,
+            several_keys: plain.several_keys,
+            check_visible_only: plain.check_visible_only,
+            activate_on_click: plain.activate_on_click,
+            toggle_on_label_click: plain.toggle_on_label_click,
+            expand_on_click: plain.expand_on_click,
+            status: std::mem::take(&mut plain.status),
+            on_source_change: plain.on_source_change,
+            scroll_handle: plain.scroll_handle,
+            filter_text: plain.filter_text.take(),
+            row_height: plain.row_height,
+            lines: plain.lines,
+            group_roots: plain.group_roots,
+            has_checks: plain.checked.is_some() || plain.check_state.is_some(),
+            custom_marks: plain.check_state.is_some(),
+            has_filter: plain.filter.is_some(),
+            has_row: plain.render.is_some(),
+            has_trailing: plain.trailing.is_some(),
+        };
+        let can_drop = plain.can_drop.take();
+        let any_view = plain.reorder_any_view;
+        let reorder = plain
+            .reorder
+            .take()
+            .map(|make| make(tree, can_drop, any_view));
+        let items = Box::new(items::Keyed::new(plain, engine));
+        widget::insert(options, items, tree, modifiers, reorder)
+    })
 }

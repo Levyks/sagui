@@ -236,3 +236,52 @@ impl FrameDiagnostics {
         &self.published
     }
 }
+
+/// What the application got wrong and a widget copes with, such as two rows with
+/// the same key. Widgets tell in debug builds only. A test fails when there is one,
+/// and the inspector lists them.
+#[doc(hidden)]
+pub mod mistakes {
+    use std::{cell::RefCell, rc::Rc, rc::Weak};
+
+    /// Stands as long as the widget keeps what [`tell`] gave it.
+    #[derive(Clone)]
+    pub struct Mistake {
+        pub widget: &'static str,
+        pub what: String,
+        pub source: Option<String>,
+    }
+
+    thread_local! {
+        static TOLD: RefCell<Vec<(Mistake, Weak<()>)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    impl std::fmt::Display for Mistake {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "sagui: {}", self.what)?;
+            match &self.source {
+                Some(source) => write!(f, " ({source})"),
+                None => Ok(()),
+            }
+        }
+    }
+
+    /// Prints it, and lists it until the result is dropped.
+    pub fn tell(mistake: Mistake) -> Rc<()> {
+        eprintln!("{mistake}");
+        let stands = Rc::new(());
+        TOLD.with(|told| {
+            told.borrow_mut().push((mistake, Rc::downgrade(&stands)));
+        });
+        stands
+    }
+
+    /// Those that stand on this thread.
+    pub fn all() -> Vec<Mistake> {
+        TOLD.with(|told| {
+            let mut told = told.borrow_mut();
+            told.retain(|(_, stands)| stands.strong_count() > 0);
+            told.iter().map(|(mistake, _)| mistake.clone()).collect()
+        })
+    }
+}

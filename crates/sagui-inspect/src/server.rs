@@ -475,7 +475,8 @@ fn shot(
             b: 0x23,
             a: 255,
         };
-        for p in problems::all(tree, pixels.as_ref()) {
+        let problems = problems::all(tree, pixels.as_ref());
+        for p in problems.iter().filter(|p| !p.target.is_empty()) {
             let [x0, y0, x1, y1] = p.bounds;
             marks.push(RenderCommand::StrokeRect {
                 rect: Rect::new(x0, y0, x1, y1).inset(-1.5),

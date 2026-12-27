@@ -2,6 +2,7 @@
 //! `TransitionContentControl`, `ItemsControl`, `AdornerLayer`, and `BusyIndicator`).
 
 use crate::label::{IntoTextSource, TextSource};
+use crate::repeated::{Made, Told};
 use crate::stack::Orientation;
 use rustc_hash::FxHashSet;
 use sagui_core::animation::{AnimatedValue, Easing};
@@ -14,6 +15,7 @@ use sagui_core::tree::{NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, Vi
 use smallvec::{SmallVec, smallvec};
 use std::f64::consts::TAU;
 use std::hash::Hash;
+use std::marker::PhantomData;
 use std::time::Duration;
 
 // ---------------------------------------------------------------------------
@@ -223,12 +225,42 @@ impl Widget for EitherWidget {
 // dyn_view(key_fn, builder) — dynamic subtree mounting/unmounting (ContentControl)
 // ---------------------------------------------------------------------------
 
+/// The key and the builder of a view that is swapped, without their types: the
+/// widget over it is compiled once.
+trait Swap {
+    /// Reads the key, and returns whether it is another one.
+    fn poll(&mut self) -> bool;
+    fn build(&self, tree: &mut UiTree) -> NodeId;
+}
+
+struct ByKey<K, F, B> {
+    key_fn: F,
+    builder: B,
+    key: Option<K>,
+}
+
+impl<K: PartialEq, V: View, F: Fn() -> K, B: Fn(&K) -> V> Swap for ByKey<K, F, B> {
+    fn poll(&mut self) -> bool {
+        let next = Some((self.key_fn)());
+        let changed = self.key != next;
+        self.key = next;
+        changed
+    }
+    fn build(&self, tree: &mut UiTree) -> NodeId {
+        let key = self
+            .key
+            .as_ref()
+            .expect("a view is built once its key is known");
+        (self.builder)(key).build(tree)
+    }
+}
+
 /// Dynamically unmounts the previous subtree and mounts a freshly built view whenever `key_fn`
 /// produces a new `K` (equivalent to MewUI's `ContentControl` / Solid's `<Switch>`).
 pub struct DynView<K, V> {
     modifiers: sagui_core::tree::Modifiers,
-    key_fn: Box<dyn Fn() -> K>,
-    builder: Box<dyn Fn(&K) -> V>,
+    swap: Box<dyn Swap>,
+    types: PhantomData<fn(K) -> (K, V)>,
 }
 
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
@@ -238,15 +270,17 @@ pub fn dyn_view<K: PartialEq + 'static, V: View + 'static>(
 ) -> DynView<K, V> {
     DynView {
         modifiers: Default::default(),
-        key_fn: Box::new(key_fn),
-        builder: Box::new(builder),
+        swap: Box::new(ByKey {
+            key_fn,
+            builder,
+            key: None,
+        }),
+        types: PhantomData,
     }
 }
 
-struct DynViewWidget<K, V> {
-    key_fn: Box<dyn Fn() -> K>,
-    builder: Box<dyn Fn(&K) -> V>,
-    cached_key: Option<K>,
+struct DynViewWidget {
+    swap: Box<dyn Swap>,
     needs_rebuild: bool,
     control: Option<(f64, f64)>,
 }
@@ -258,50 +292,44 @@ impl<K: PartialEq + 'static, V: View + 'static> DynView<K, V> {
     common_size!();
 }
 impl<K: PartialEq + 'static, V: View + 'static> View for DynView<K, V> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
-        let id = {
-            tree.insert_widget(
-                DynViewWidget {
-                    key_fn: self.key_fn,
-                    builder: self.builder,
-                    cached_key: None,
-                    needs_rebuild: true,
-                    control: None,
-                },
-                SmallVec::new(),
-            )
-        };
-        modifiers.apply(tree, id)
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        build_dyn(tree, self.swap, self.modifiers)
     }
 }
 
-impl<K: PartialEq + 'static, V: View + 'static> Widget for DynViewWidget<K, V> {
+#[inline(never)]
+fn build_dyn(
+    tree: &mut UiTree,
+    swap: Box<dyn Swap>,
+    modifiers: sagui_core::tree::Modifiers,
+) -> NodeId {
+    let widget = DynViewWidget {
+        swap,
+        needs_rebuild: false,
+        control: None,
+    };
+    let id = tree.insert_widget(widget, SmallVec::new());
+    modifiers.apply(tree, id)
+}
+
+impl Widget for DynViewWidget {
     fn hit_test_visible(&self) -> bool {
         false
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let (next, deps) = reactive::track_reads(|| (self.key_fn)());
-        let changed = self.cached_key.as_ref() != Some(&next);
-        if changed {
-            self.cached_key = Some(next);
-            self.needs_rebuild = true;
-        }
+        let (changed, deps) = reactive::track_reads(|| self.swap.poll());
+        self.needs_rebuild |= changed;
         (changed, deps)
     }
 
     fn update_dynamic_children(&mut self, tree: &mut UiTree, self_id: NodeId) -> bool {
-        if !self.needs_rebuild {
+        if !std::mem::take(&mut self.needs_rebuild) {
             return false;
         }
-        self.needs_rebuild = false;
-        if let Some(ref key) = self.cached_key {
-            let child_id = tree.mount(|tree| (self.builder)(key).build(tree));
-            tree.replace_children(self_id, smallvec![child_id]);
-            return true;
-        }
-        false
+        let child_id = tree.mount(|tree| self.swap.build(tree));
+        tree.replace_children(self_id, smallvec![child_id]);
+        true
     }
 
     fn measure(
@@ -350,10 +378,10 @@ pub enum ContentTransitionKind {
 /// Dynamic content container that plays a smooth slide/fade transition whenever `key_fn` changes.
 pub struct TransitionContent<K, V> {
     modifiers: sagui_core::tree::Modifiers,
-    key_fn: Box<dyn Fn() -> K>,
-    builder: Box<dyn Fn(&K) -> V>,
+    swap: Box<dyn Swap>,
     kind: ContentTransitionKind,
     duration: Duration,
+    types: PhantomData<fn(K) -> (K, V)>,
 }
 
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
@@ -364,10 +392,14 @@ pub fn transition_content<K: PartialEq + 'static, V: View + 'static>(
 ) -> TransitionContent<K, V> {
     TransitionContent {
         modifiers: Default::default(),
-        key_fn: Box::new(key_fn),
-        builder: Box::new(builder),
+        swap: Box::new(ByKey {
+            key_fn,
+            builder,
+            key: None,
+        }),
         kind,
         duration: Duration::from_millis(220),
+        types: PhantomData,
     }
 }
 
@@ -379,12 +411,12 @@ impl<K, V> TransitionContent<K, V> {
     }
 }
 
-struct TransitionContentWidget<K, V> {
-    key_fn: Box<dyn Fn() -> K>,
-    builder: Box<dyn Fn(&K) -> V>,
+struct TransitionContentWidget {
+    swap: Box<dyn Swap>,
+    /// Whether there was a view before.
+    shown: bool,
     kind: ContentTransitionKind,
     duration: Duration,
-    cached_key: Option<K>,
     needs_rebuild: bool,
     progress: AnimatedValue,
     pending_animate: bool,
@@ -403,12 +435,11 @@ impl<K: PartialEq + 'static, V: View + 'static> View for TransitionContent<K, V>
         let id = {
             tree.insert_widget(
                 TransitionContentWidget {
-                    key_fn: self.key_fn,
-                    builder: self.builder,
+                    swap: self.swap,
+                    shown: false,
                     kind: self.kind,
                     duration: self.duration,
-                    cached_key: None,
-                    needs_rebuild: true,
+                    needs_rebuild: false,
                     progress: AnimatedValue::new(1.0, self.duration, Easing::EaseOutCubic),
                     pending_animate: false,
                     last_now: Duration::ZERO,
@@ -420,7 +451,7 @@ impl<K: PartialEq + 'static, V: View + 'static> View for TransitionContent<K, V>
     }
 }
 
-impl<K: PartialEq + 'static, V: View + 'static> Widget for TransitionContentWidget<K, V> {
+impl Widget for TransitionContentWidget {
     fn hit_test_visible(&self) -> bool {
         false
     }
@@ -430,13 +461,11 @@ impl<K: PartialEq + 'static, V: View + 'static> Widget for TransitionContentWidg
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let (next, deps) = reactive::track_reads(|| (self.key_fn)());
-        let had_prev = self.cached_key.is_some();
-        let changed = self.cached_key.as_ref() != Some(&next);
+        let (changed, deps) = reactive::track_reads(|| self.swap.poll());
         if changed {
-            self.cached_key = Some(next);
             self.needs_rebuild = true;
-            if had_prev && self.kind != ContentTransitionKind::None {
+            if std::mem::replace(&mut self.shown, true) && self.kind != ContentTransitionKind::None
+            {
                 self.progress = AnimatedValue::new(0.0, self.duration, Easing::EaseOutCubic);
                 self.pending_animate = true;
             }
@@ -453,12 +482,9 @@ impl<K: PartialEq + 'static, V: View + 'static> Widget for TransitionContentWidg
             self.progress.snap(1.0);
             self.pending_animate = false;
         }
-        if let Some(ref key) = self.cached_key {
-            let child_id = tree.mount(|tree| (self.builder)(key).build(tree));
-            tree.replace_children(self_id, smallvec![child_id]);
-            return true;
-        }
-        false
+        let child_id = tree.mount(|tree| self.swap.build(tree));
+        tree.replace_children(self_id, smallvec![child_id]);
+        true
     }
 
     fn tick(&mut self, now: Duration) -> (bool, bool) {
@@ -580,14 +606,11 @@ pub fn for_each<T: Clone + 'static, V: View + 'static>(
 
 /// Builds each row once per key while the key remains present.
 ///
-/// The template receives a live index and item. Keys must be unique and stable
-/// across updates. Duplicate keys panic before reconciliation. Removing a key
-/// unmounts the row and releases its index and item signals.
-///
-/// # Panics
-///
-/// When two items have the same key.
-#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
+/// The template receives a live index and item. Keys should be unique and stable
+/// across updates. Items with the same key are all shown, told apart by their
+/// order; a debug build says so on standard error, and a headless test fails.
+/// Removing a key unmounts the row and releases its index and item signals.
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn for_each_keyed<T, K, V>(
     items: impl IntoReactive<Vec<T>>,
     key: impl Fn(&T) -> K + 'static,
@@ -603,43 +626,72 @@ where
         index: RwSignal<usize>,
         item: RwSignal<T>,
     }
+    /// The rows with one key, which is one row but for a mistake.
+    struct Rows<T: 'static> {
+        first: Row<T>,
+        more: Vec<Row<T>>,
+        /// How many of them the items of this update have so far.
+        seen: usize,
+    }
 
-    let mut rows = sagui_core::map::Map::<K, Row<T>>::default();
+    let (made, told) = (Made::here("keyed list"), Told::default());
+    let mut rows = sagui_core::map::Map::<K, Rows<T>>::default();
     let reconcile = move |tree: &mut UiTree, parent, items: Vec<T>| {
-        let keys: Vec<K> = items.iter().map(&key).collect();
-        let unique: sagui_core::map::Set<_> = keys.iter().collect();
-        assert_eq!(
-            unique.len(),
-            keys.len(),
-            "Sagui collection keys must be unique"
-        );
-        rows.retain(|key, _| unique.contains(key));
-
         let mut children = SmallVec::with_capacity(items.len());
-        for (index, (key, item)) in keys.into_iter().zip(items).enumerate() {
-            let node = match rows.get_mut(&key) {
-                Some(row) => {
-                    if row.index.get_untracked() != index {
-                        row.index.set(index);
+        let mut same = None;
+        for (index, item) in items.into_iter().enumerate() {
+            let key = key(&item);
+            let known = rows.get_mut(&key);
+            let row = known.and_then(|known| {
+                known.seen += 1;
+                match known.seen {
+                    1 => Some(&known.first),
+                    nth => {
+                        same = same.or_else(|| {
+                            let all = children.iter();
+                            let first =
+                                all.enumerate().find(|(_, node)| **node == known.first.node);
+                            Some((first?.0, index))
+                        });
+                        known.more.get(nth - 2)
                     }
-                    if row.item.with(|previous| previous != &item) {
-                        row.item.set(item);
-                    }
-                    row.node
                 }
-                None => {
-                    let mut scope = ReactiveScope::new();
-                    let index = scope.signal(index);
-                    let item = scope.signal(item);
-                    let node = tree
-                        .mount(|tree| template(index.read_only(), item.read_only()).build(tree));
-                    tree.attach_reactive_scope(node, scope);
-                    rows.insert(key, Row { node, index, item });
-                    node
+            });
+            if let Some(row) = row {
+                if row.index.get_untracked() != index {
+                    row.index.set(index);
                 }
-            };
+                if row.item.with(|previous| previous != &item) {
+                    row.item.set(item);
+                }
+                children.push(row.node);
+                continue;
+            }
+            let mut scope = ReactiveScope::new();
+            let index = scope.signal(index);
+            let item = scope.signal(item);
+            let node = tree.mount(|tree| template(index.read_only(), item.read_only()).build(tree));
+            tree.attach_reactive_scope(node, scope);
             children.push(node);
+            let row = Row { node, index, item };
+            match rows.get_mut(&key) {
+                Some(known) => known.more.push(row),
+                None => {
+                    let known = Rows {
+                        first: row,
+                        more: Vec::new(),
+                        seen: 1,
+                    };
+                    rows.insert(key, known);
+                }
+            }
         }
+        rows.retain(|_, known| {
+            let seen = std::mem::take(&mut known.seen);
+            known.more.truncate(seen.saturating_sub(1));
+            seen > 0
+        });
+        told.check(made, same);
         if tree.children_of(parent) == children {
             return false;
         }
