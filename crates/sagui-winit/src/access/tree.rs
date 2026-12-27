@@ -1,13 +1,13 @@
 //! What a window says about itself, and how UI Automation calls it.
 
-// The names of `windows`.
+// The names of Windows.
 #![allow(non_upper_case_globals)]
 
 use accesskit::{
     Action, AriaCurrent, HasPopup, Live, Node, NodeId, Orientation, Role, SortDirection, Toggled,
     TreeUpdate,
 };
-use windows::Win32::UI::Accessibility::*;
+use windows_sys::Win32::UI::Accessibility::*;
 
 /// The nodes of a window. A new one takes the place of the old with every change.
 pub(super) struct Tree {
@@ -164,6 +164,11 @@ impl<'a> At<'a> {
     fn below(self) -> impl DoubleEndedIterator<Item = Self> {
         let children = self.node().children().iter();
         children.filter_map(move |id| self.tree.find(*id))
+    }
+
+    /// The node with the keyboard, wherever it is.
+    pub fn focus(self) -> Option<Self> {
+        self.tree.focus()
     }
 
     fn focused(self) -> bool {
@@ -482,7 +487,7 @@ impl<'a> At<'a> {
             when(UIA_RangeValuePatternId, &|| value.clone())
         };
         match property {
-            UIA_ControlTypePropertyId => Value::Int(kind(node.role()).0.0),
+            UIA_ControlTypePropertyId => Value::Int(kind(node.role()).0),
             UIA_AriaRolePropertyId => match kind(node.role()).1 {
                 "" => Value::None,
                 role => Value::Text(role.to_owned()),
