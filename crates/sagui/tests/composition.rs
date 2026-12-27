@@ -535,3 +535,86 @@ fn a_hidden_button_of_a_group_leaves_no_line_and_no_room() {
     assert_eq!(lines(&ui) + 1, before.0);
     assert!(ui.button("Month").bounds().x0 < before.1 - 20.0);
 }
+
+#[test]
+fn an_alignment_and_a_margin_count_in_every_slot() {
+    use sagui::core::{geometry::Rect, style::Alignment::*};
+    // The box of the view, and its size on its own.
+    let place = |make: &dyn Fn(AnyView) -> AnyView, view: AnyView| {
+        let view = make(view.test_id("it").boxed());
+        let mut ui = TestApp::builder().size(400, 300).mount(move || view);
+        ui.expect_no_overflow();
+        ui.by_test_id("it").bounds()
+    };
+    let own = {
+        let mut ui = TestApp::builder()
+            .size(400, 300)
+            .mount(|| col![row![text("middle").test_id("it")]]);
+        ui.by_test_id("it").bounds().size()
+    };
+    // Each gives its child all of the area on the right.
+    type Slot = (&'static str, Box<dyn Fn(AnyView) -> AnyView>, Rect);
+    let whole = Rect::new(0.0, 0.0, 400.0, 300.0);
+    let slots: Vec<Slot> = vec![
+        ("root", Box::new(|v| v), whole),
+        (
+            "rest of a dock",
+            Box::new(|v| dock![spacer().height(40).dock_top(), v].boxed()),
+            Rect::new(0.0, 40.0, 400.0, 300.0),
+        ),
+        ("stack", Box::new(|v| stack![v].boxed()), whole),
+        (
+            "show in a flexible border",
+            Box::new(|v| {
+                col![border(show(true, v)).padding(10).flex(1)]
+                    .stretch()
+                    .boxed()
+            }),
+            Rect::new(10.0, 10.0, 390.0, 290.0),
+        ),
+        (
+            "splitter",
+            Box::new(|v| vsplitter(signal(0.5), v, text("below")).boxed()),
+            Rect::new(0.0, 0.0, 400.0, 149.5),
+        ),
+    ];
+    for (name, make, slot) in &slots {
+        for (at, along) in [(Start, 0.0), (Center, 0.5), (End, 1.0)] {
+            let view = text("middle").align_self(at, at).margin(5).boxed();
+            let found = place(make, view);
+            let x = slot.x0 + 5.0 + (slot.width() - 10.0 - own.width) * along;
+            let y = slot.y0 + 5.0 + (slot.height() - 10.0 - own.height) * along;
+            let near = (found.x0 - x).abs() < 1.5 && (found.y0 - y).abs() < 1.5;
+            assert!(near, "{name} {at:?}: {found:?}, wanted {x} {y}");
+            let same = (found.width() - own.width).abs() + (found.height() - own.height).abs();
+            assert!(same < 0.01, "{name} {at:?}: {found:?}");
+        }
+        // One without a side fills the slot, and so does a field.
+        let filled = place(make, text("middle").boxed());
+        assert!((filled.width() - slot.width()).abs() < 1.0, "{name}");
+        assert!((filled.height() - slot.height()).abs() < 4.0, "{name}");
+        let field = text_box(signal(String::new())).align_self(Center, Center);
+        let field = place(make, field.boxed());
+        if *name != "stack" {
+            assert!((field.width() - slot.width()).abs() < 1.0, "{name}");
+        }
+        assert!(field.height() < 60.0, "{name}");
+    }
+
+    // A docked child across its edge, and a flexible one along its row or column.
+    let docked = |v: AnyView| dock![v.dock_top(), spacer()].boxed();
+    let found = place(&docked, text("middle").h_align(End).boxed());
+    assert_eq!((found.x1, found.y0), (400.0, 0.0));
+    let docked = |v: AnyView| dock![v.dock_left(), spacer()].boxed();
+    let found = place(&docked, text("middle").v_align(End).boxed());
+    assert_eq!((found.x0, found.y1), (0.0, 300.0));
+    let row = |v: AnyView| row![spacer().width(100), v].boxed();
+    let found = place(&row, text("middle").h_align(End).flex(1).boxed());
+    assert_eq!(
+        (found.x1, found.width().round()),
+        (400.0, own.width.round())
+    );
+    let column = |v: AnyView| col![spacer().height(100), v].boxed();
+    let found = place(&column, text("middle").v_align(End).flex(1).boxed());
+    assert_eq!((found.y1, found.height()), (300.0, own.height));
+}

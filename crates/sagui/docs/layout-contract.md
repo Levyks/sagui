@@ -215,7 +215,8 @@ While a scrollbar is shown, `scroll`, `virtual_list` and `virtual_grid` give the
 
 `.h_align(Alignment::Center)` (or `End`, `Start`) on a child of a column places it in the width of the column at its own size, whatever `.align(…)` the column has. A child that fills the width, with `.fill_width()` or because controls of its kind do, is given all of it and places itself inside, up to its maximum.
 
-In a row and in a line of a `wrap_panel`, `.v_align(…)` does the same up and down, and in a cell of a `grid` or `uniform_grid` both do.
+In a row and in a line of a `wrap_panel`, `.v_align(…)` does the same up and down. Everywhere else a view gets a slot, both do: a cell of a `grid` or `uniform_grid`, a side or the rest of a `dock!`, the inside of a `border`, a pane of a splitter, the window, and the part of a row or column that `.flex(…)` gives. A view with a `max_width` or `max_height` still takes its slot up to that.
+
 
 `.centered(560.)` is short for `.fill_width().max_width(560.).h_align(Alignment::Center)`: a centred page of at most 560, which takes the whole window when that is narrower.
 

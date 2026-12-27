@@ -20,6 +20,8 @@ What people write before reading the guides now does what they meant, and progra
 
 - A view that only wraps another keeps its width: a list, field or card in `stack!`, `show`, `when`, `either`, `switch`, `for_each`, `border`, `drop_zone`, `toast_host`, `context_menu`, `busy_indicator` and the like fills a column as it does on its own. It shrank to its content before. `.hug_width()` on the wrapper brings that back.
 - In a row, a button, text or field without a label stands beside the box of a labelled field, not beside its label. `.align(Alignment::Start)` on the row brings everything back to the top.
+- `.h_align(..)` and `.v_align(..)` work wherever a view gets more room than it needs: in a `dock!`, a `border`, a splitter pane, the window and with `.flex(..)`. Outside of a stack, grid, column or row they did nothing without a size or maximum. Look for calls that had no effect: they move things now.
+
 
 **Changed**
 

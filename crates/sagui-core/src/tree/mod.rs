@@ -1435,8 +1435,25 @@ impl Node {
         self.props.cached_visible && self.widget.as_ref().is_none_or(|w| !w.is_collapsed())
     }
 
+    /// Whether it is as wide and as tall as it measured, at a side or the middle of
+    /// the slot its parent gives it. One with a size or a maximum goes up to that, and
+    /// one that fills the width of a column fills the slot.
+    #[inline(never)]
+    fn keeps_own_size(&self) -> (bool, bool) {
+        let p = &self.props;
+        let stretch = crate::style::Alignment::Stretch;
+        (
+            p.h_align != stretch
+                && p.width.is_none()
+                && p.max_width.is_none()
+                && !self.fills_width(),
+            p.v_align != stretch && p.height.is_none() && p.max_height.is_none(),
+        )
+    }
+
     /// Whether a column gives it all of its width.
     #[inline(never)]
+
     fn fills_width(&self) -> bool {
         self.props.width.is_none()
             && self.props.fill_width.unwrap_or_else(|| {

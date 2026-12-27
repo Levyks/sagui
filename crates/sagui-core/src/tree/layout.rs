@@ -259,7 +259,20 @@ impl UiTree {
     }
 
     pub(super) fn measure_node(&mut self, id: NodeId, constraints: BoxConstraints) -> Size {
-        let (mut widget, children, visible, margin, width, height, min_w, min_h, max_w, max_h) = {
+        let (
+            mut widget,
+            children,
+            visible,
+            margin,
+            width,
+            height,
+            min_w,
+            min_h,
+            max_w,
+            max_h,
+            free_w,
+            free_h,
+        ) = {
             let Some(node) = self.nodes.get_mut(id) else {
                 return Size::ZERO;
             };
@@ -271,8 +284,9 @@ impl UiTree {
             if !node.flags.contains(NodeFlags::NEEDS_LAYOUT)
                 && node.last_constraints == Some(constraints)
             {
-                return node.last_measured;
+                return constraints.constrain(node.last_measured);
             }
+            let (free_w, free_h) = node.keeps_own_size();
             let Some(widget) = node.widget.take() else {
                 return Size::ZERO;
             };
@@ -287,6 +301,8 @@ impl UiTree {
                 node.props.min_height,
                 node.props.max_width,
                 node.props.max_height,
+                free_w,
+                free_h,
             )
         };
         if !visible {
@@ -295,15 +311,17 @@ impl UiTree {
 
         let mh = margin.x_value();
         let mv = margin.y_value();
+        // What is placed at a side of its slot need not be as large as the slot.
+        let floor = |free: bool, least: f64| if free { 0.0 } else { least.max(0.0) };
         let (min_width, max_width) = resolve_axis(
-            (constraints.min.width - mh).max(0.0),
+            floor(free_w, constraints.min.width - mh),
             (constraints.max.width - mh).max(0.0),
             width,
             min_w,
             max_w,
         );
         let (min_height, max_height) = resolve_axis(
-            (constraints.min.height - mv).max(0.0),
+            floor(free_h, constraints.min.height - mv),
             (constraints.max.height - mv).max(0.0),
             height,
             min_h,
@@ -327,13 +345,13 @@ impl UiTree {
         self.in_line = in_line;
 
         let measured = inner_constraints.constrain(size);
-        let total = constraints.constrain(Size::new(measured.width + mh, measured.height + mv));
+        let total = Size::new(measured.width + mh, measured.height + mv);
         if let Some(node) = self.nodes.get_mut(id) {
             node.widget = Some(widget);
             node.last_constraints = Some(constraints);
             node.last_measured = total;
         }
-        total
+        constraints.constrain(total)
     }
 
     pub(super) fn arrange_node(&mut self, id: NodeId, bounds: Rect) {
@@ -357,6 +375,8 @@ impl UiTree {
             }
 
             let m = node.props.margin;
+            let own = node.last_measured;
+            let (free_w, free_h) = node.keeps_own_size();
             let avail = Rect::new(
                 bounds.x0 + m.x0,
                 bounds.y0 + m.y0,
@@ -365,16 +385,17 @@ impl UiTree {
             );
             // The slot is both what the parent wants filled and all the room there is.
             let p = &node.props;
+            let room = |free: bool, slot: f64, own: f64| if free { own.min(slot) } else { slot };
             let (_, target_w) = resolve_axis(
                 avail.width(),
-                avail.width(),
+                room(free_w, avail.width(), own.width - m.x_value()),
                 p.width,
                 p.min_width,
                 p.max_width,
             );
             let (_, target_h) = resolve_axis(
                 avail.height(),
-                avail.height(),
+                room(free_h, avail.height(), own.height - m.y_value()),
                 p.height,
                 p.min_height,
                 p.max_height,
