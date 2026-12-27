@@ -12,10 +12,11 @@ use super::{drop, ime, proc, theme};
 pub use crate::sys::names::{
     CursorIcon, Fullscreen, Icon, ResizeDirection, Theme, WindowAttributes, WindowLevel,
 };
+use std::mem::ManuallyDrop;
 use std::num::NonZeroIsize;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicIsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     ClientToScreen, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST,
@@ -231,6 +232,16 @@ pub(super) struct State {
     props: Mutex<Props>,
 }
 
+struct Held<'a>(ManuallyDrop<MutexGuard<'a, Props>>);
+
+impl std::ops::Drop for Held<'_> {
+    #[inline(never)]
+    fn drop(&mut self) {
+        // SAFETY: once, and nothing uses it after.
+        unsafe { ManuallyDrop::drop(&mut self.0) };
+    }
+}
+
 impl State {
     pub fn window(&self) -> HWND {
         self.window.load(Ordering::Acquire) as HWND
@@ -243,7 +254,15 @@ impl State {
     /// Reads or changes what it remembers. `f` calls nothing of Windows, which could
     /// come back here.
     pub fn with<R>(&self, f: impl FnOnce(&mut Props) -> R) -> R {
-        f(&mut self.props.lock().unwrap_or_else(PoisonError::into_inner))
+        f(&mut self.lock().0)
+    }
+
+    /// Taking and letting go of the lock are once in the program, not in each caller.
+    #[inline(never)]
+    fn lock(&self) -> Held<'_> {
+        Held(ManuallyDrop::new(
+            self.props.lock().unwrap_or_else(PoisonError::into_inner),
+        ))
     }
 
     pub fn styles(&self) -> (u32, u32) {
