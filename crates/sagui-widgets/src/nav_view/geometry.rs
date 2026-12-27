@@ -3,7 +3,7 @@
 use super::{BAR_PLACES, NavigationViewWidget, PaneDisplayMode, Room};
 use crate::scroll::ScrollbarOutcome;
 use sagui_core::event::Event;
-use sagui_core::geometry::{Point, Rect};
+use sagui_core::geometry::{Point, Rect, Vec2};
 use sagui_core::id::NodeId;
 use sagui_core::style::Theme;
 use sagui_core::tree::Cx;
@@ -261,7 +261,35 @@ impl NavigationViewWidget {
                 Rect::ZERO
             };
         }
-        self.row_rect(bounds, bounds.y0 + self.look.margin)
+        let mut rect = self.row_rect(bounds, bounds.y0 + self.look.margin);
+        if self.header_is_beside() {
+            // As wide as when folded, so that the button stays where it is.
+            rect.x1 = bounds.x0 + self.look.collapsed - self.look.margin;
+            let down = (self.header_band() - rect.height()) / 2.0;
+            rect = rect + Vec2::new(0.0, down);
+        }
+        rect
+    }
+
+    /// Whether the header is in the row of the pane button. Folded to icons there is
+    /// no room for both, and it goes under the button.
+    pub(super) fn header_is_beside(&self) -> bool {
+        self.header_beside && self.header.is_some() && !self.folded()
+    }
+
+    /// Height of the row that the pane button and the header share.
+    fn header_band(&self) -> f64 {
+        self.look.row.max(self.header_h)
+    }
+
+    /// Width the header is laid out for.
+    pub(super) fn header_width(&self) -> f64 {
+        let before = if self.header_is_beside() {
+            self.look.collapsed
+        } else {
+            self.look.margin
+        };
+        (self.part_width() - before - self.look.margin).max(0.0)
     }
 
     /// Finds the place of each scrolling row and title.
@@ -305,6 +333,9 @@ impl NavigationViewWidget {
         let rows = self.footer_count() as f64 * (look.row + look.space);
         let mut h = look.margin * 3.0 + look.row + self.content_h + look.space + rows;
         h += self.under_header();
+        if self.header_is_beside() {
+            h += self.header_band() - look.row - self.header_h - look.margin;
+        }
         for part in [(self.header, self.header_h), (self.footer, self.footer_h)] {
             if part.0.is_some() {
                 h += part.1 + look.margin;
@@ -335,7 +366,13 @@ impl NavigationViewWidget {
         let margin = self.look.margin;
         let (x0, x1) = (bounds.x0 + margin, bounds.x0 + self.part_width() - margin);
         let top = bounds.y0 + margin * 2.0 + self.look.row;
-        let header = Rect::new(x0, top, x1.max(x0), top + self.header_h);
+        let header = if self.header_is_beside() {
+            let left = bounds.x0 + self.look.collapsed;
+            let top = bounds.y0 + margin + (self.header_band() - self.header_h) / 2.0;
+            Rect::new(left, top, left + self.header_width(), top + self.header_h)
+        } else {
+            Rect::new(x0, top, x1.max(x0), top + self.header_h)
+        };
         let end = bounds.y1 - margin;
         let footer = Rect::new(x0, (end - self.footer_h).max(header.y1), x1.max(x0), end);
         (header, footer)
@@ -356,7 +393,9 @@ impl NavigationViewWidget {
     pub(super) fn rows_area(&self, bounds: Rect) -> Rect {
         let look = self.look;
         let mut top = self.toggle_rect(bounds).y1 + look.margin;
-        if self.header.is_some() {
+        if self.header_is_beside() {
+            top = bounds.y0 + look.margin * 2.0 + self.header_band() + self.under_header();
+        } else if self.header.is_some() {
             top += self.header_h + look.margin + self.under_header();
         }
         let bottom = if self.footer_count() > 0 {

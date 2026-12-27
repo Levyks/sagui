@@ -301,3 +301,33 @@ fn every_mode_fits_at_both_presets_of_size_and_scale() {
         }
     }
 }
+
+#[test]
+fn a_header_beside_the_button_saves_its_row() {
+    let open = |beside: bool, folded: bool| {
+        let view = acme_nav(signal(0)).collapsed(folded);
+        let view = if beside {
+            view.header_beside_button()
+        } else {
+            view
+        };
+        app(1200.0, 700.0, view)
+    };
+    let (mut under, mut ui) = (open(false, false), open(true, false));
+    let button = ui.button("Toggle navigation").bounds();
+    let name = ui.by_text("Acme").bounds();
+    assert!(name.x0 >= button.x1, "{name:?} {button:?}");
+    assert!((name.center().y - button.center().y).abs() < 1.0);
+    assert!(centre(&mut ui, "Home").y < centre(&mut under, "Home").y - 15.0);
+    // A press on the name is not one on the button.
+    ui.click_at(name.center());
+    assert!(shows(&ui, "Acme"));
+    ui.expect_no_overflow();
+
+    // Folded there is no room beside the button, which stays where it was.
+    ui.button("Toggle navigation").click();
+    assert!(shows(&ui, "A") && !shows(&ui, "Acme"));
+    assert!((ui.button("Toggle navigation").bounds().x0 - button.x0).abs() < 1.0);
+    let (mut under, mut ui) = (open(false, true), open(true, true));
+    assert_eq!(centre(&mut ui, "Home"), centre(&mut under, "Home"));
+}
