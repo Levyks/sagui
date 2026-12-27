@@ -372,16 +372,14 @@ impl TextAgent {
             ] {
                 field.set_attribute(name, value).ok()?;
             }
-            // 16px or more, or iOS zooms in on the field.
-            field
-                .set_attribute(
-                    "style",
-                    "position:absolute;left:0;top:0;width:1px;height:1em;margin:0;padding:0;\
-                     border:0;outline:0;opacity:0;resize:none;overflow:hidden;\
-                     pointer-events:none;caret-color:transparent;font-size:16px;\
-                     scroll-margin:24px 8px",
-                )
-                .ok()?;
+            // 16px or more, or iOS zooms in on the field. A style attribute would need
+            // `unsafe-inline` in the policy of the page.
+            field.style().set_css_text(
+                "position:absolute;left:0;top:0;width:1px;height:1em;margin:0;padding:0;\
+                 border:0;outline:0;opacity:0;resize:none;overflow:hidden;\
+                 pointer-events:none;caret-color:transparent;font-size:16px;\
+                 scroll-margin:24px 8px",
+            );
             parent
                 .insert_before(&field, canvas.next_sibling().as_ref())
                 .ok()?;

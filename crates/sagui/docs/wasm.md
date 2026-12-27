@@ -89,6 +89,14 @@ mount.contains(document.activeElement)
 
 A WebAssembly instance runs one application. A second `App::run` panics. To show two applications on one page, load two instances, each with its own `mount_id`: two bundles, or one bundle imported twice under different URLs (`./pkg/app.js?first` and `./pkg/app.js?second`), each initialized with `init()`.
 
+A strict Content Security Policy works without `'unsafe-inline'`. This one is enough for an application whose files come from the same server:
+
+```text
+default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'
+```
+
+`'wasm-unsafe-eval'` lets the browser compile the module, and `connect-src` lets the page fetch it. Add the servers your application talks to, and `font-src` for `@font-face`. The startup script has to be a file of its own, since the policy also blocks a `<script>` with its code in the page. A `web_view` needs `frame-src` for the address it shows. One made from markup gets the policy of the page, so its scripts and styles, and with them its messages, need `'unsafe-inline'`.
+
 The page around the canvas keeps what the application has no use for, without an option:
 
 - The wheel scrolls the application while something under the pointer can still scroll that way, and otherwise the page, with the browser's own scrolling. A gesture stays where it began until it pauses, so reaching the end of a list does not throw the page away. Ctrl and wheel, which is also a pinch on a touchpad, zooms the page unless a widget takes it. The built-in scrolling widgets leave it alone here; a widget of your own that zooms returns `Propagation::Stop` for it.
@@ -147,11 +155,12 @@ Copy-Item crates/sagui-wasm-demo/examples/web_fields.html target/web-tools/field
 node scripts/browser-smoke.mjs
 node scripts/ime-smoke.mjs
 node scripts/touch-smoke.mjs
+node scripts/policy-smoke.mjs
 ```
 
 `browser-smoke.mjs` tests focus, typing, hover, idle behavior and partial presentation at 100% and 125%, and compares partial redraws with full ones. Pass `--renderer=sw` when the build has `--no-default-features --features sw`, and `--browser=firefox` to run in an installed Firefox, which gets a temporary profile under `target/`. Set `FIREFOX` if it is not in the default Windows location.
 
-`ime-smoke.mjs` replays what Gboard sends on Android, and checks that the page keeps the wheel, the finger (Chrome only) and the shortcuts the application does not use. `touch-smoke.mjs`, for Chrome only, holds a word with a finger and drags a handle of the selection, pinches a `zoomable` and the page around it, asks for a share, a file and a permission, and cuts, copies and pastes through the system's clipboard.
+`ime-smoke.mjs` replays what Gboard sends on Android, and checks that the page keeps the wheel, the finger (Chrome only) and the shortcuts the application does not use. `touch-smoke.mjs`, for Chrome only, holds a word with a finger and drags a handle of the selection, pinches a `zoomable` and the page around it, asks for a share, a file and a permission, and cuts, copies and pastes through the system's clipboard. `policy-smoke.mjs` serves the page with the [policy above](#put-it-on-a-page) and fails if the browser refuses anything. It takes `--browser=firefox` too, and also checks a web view if the example for `webview-smoke.mjs` is staged.
 
 The [routes](navigation.md) are checked on a second page, at the root and under a folder:
 
