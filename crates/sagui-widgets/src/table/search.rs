@@ -28,7 +28,7 @@ struct Search {
 }
 
 /// Whether a row has the text searched for.
-pub(super) fn matcher<T: 'static>(readers: Rc<Readers<T>>, marks: Rc<Cell<Marks>>) -> Matcher<T> {
+pub(super) fn matcher(readers: Rc<Readers>, marks: Rc<Cell<Marks>>) -> Matcher {
     let finder = RefCell::new(crate::fold::Finder::default());
     Rc::new(move |item, text| {
         let marks = marks.get();
@@ -38,7 +38,7 @@ pub(super) fn matcher<T: 'static>(readers: Rc<Readers<T>>, marks: Rc<Cell<Marks>
     })
 }
 
-/// The part that is the same for every item type. Call once the matcher is set.
+/// The rest of the search. Call once the matcher is set.
 #[inline(never)]
 pub(super) fn plugin<K: Clone + Eq + Hash + 'static>(
     engine: Keyed<K>,

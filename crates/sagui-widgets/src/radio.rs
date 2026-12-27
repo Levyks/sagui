@@ -462,10 +462,15 @@ type Rule<T, R> = Box<dyn Fn(&T) -> R>;
 /// The text of options that were given no label: strings show themselves. Anything
 /// else has none, which debug builds say once for each control.
 pub(crate) fn own_text<T: 'static>() -> Label<T> {
+    let text = text_of(std::any::type_name::<T>());
+    Rc::new(move |item| text(item))
+}
+
+/// [`own_text`] for items of the type with this name.
+pub(crate) fn text_of(_name: &'static str) -> crate::engine::Read<String> {
     #[cfg(debug_assertions)]
     let told = Cell::new(false);
     Rc::new(move |item| {
-        let item: &dyn std::any::Any = item;
         if let Some(text) = item.downcast_ref::<&'static str>() {
             return (*text).to_owned();
         }
@@ -475,9 +480,8 @@ pub(crate) fn own_text<T: 'static>() -> Label<T> {
         #[cfg(debug_assertions)]
         if !told.replace(true) {
             eprintln!(
-                "sagui: options of type `{}` show no text. Say what they show with `.label(..)` \
-                 or `.format_label(..)`.",
-                std::any::type_name::<T>()
+                "sagui: options of type `{_name}` show no text. Say what they show with \
+                 `.label(..)` or `.format_label(..)`."
             );
         }
         String::new()

@@ -1,7 +1,6 @@
 //! Sorting and visible order, over slot indices.
-use smallvec::SmallVec;
-use std::cmp::Ordering;
-use std::rc::Rc;
+use super::{AnyItem, Items};
+use std::{any::Any, cmp::Ordering, rc::Rc};
 
 /// A value computed once per item, so sorting does not format or lowercase on
 /// every comparison. Numbers sort before text.
@@ -29,52 +28,67 @@ impl SortValue {
             (Self::Text(a), Self::Text(b)) => a.cmp(b),
         }
     }
-}
 
-type Compare<T> = Rc<dyn Fn(&T, &T) -> Ordering>;
-type IsSorted<T> = fn(&[T], &[Rank<'_, T>], &[u32]) -> bool;
-type Sort<T> = fn(&[T], &[Rank<'_, T>], &mut [u32]);
-
-/// A comparison of two items, and the sort made for their type. A sort is some
-/// kilobytes, so it is named here, where a comparison is given, and not by every
-/// table: sorting by cached values needs none of it.
-pub(crate) struct Comparer<T> {
-    compare: Compare<T>,
-    is_sorted: IsSorted<T>,
-    sort: Sort<T>,
-}
-
-impl<T> Comparer<T> {
-    pub fn new(compare: Compare<T>) -> Self {
-        // Compiled per item type, so that a comparison stays one call.
-        Self {
-            compare,
-            is_sorted: |items, ranks, rows| {
-                let at = |row: u32| (&items[row as usize], row);
-                rows.is_sorted_by(|a, b| {
-                    self::compare(ranks, &at(*a), &at(*b)) != Ordering::Greater
-                })
-            },
-            sort: |items, ranks, rows| {
-                let at = |row: u32| (&items[row as usize], row);
-                let less = |a, b| self::compare(ranks, &at(a), &at(b)) == Ordering::Less;
-                if repair(rows, &less) {
-                    return;
-                }
-                // The items go along, which saves looking them up for every
-                // comparison. Not `sort_u32_by`: a table may have many
-                // thousands of rows.
-                let mut sorted: Vec<(&T, u32)> = rows
-                    .iter()
-                    .map(|&row| (&items[row as usize], row))
-                    .collect();
-                sorted.sort_by(|a, b| self::compare(ranks, a, b));
-                for (row, (_, sorted)) in rows.iter_mut().zip(sorted) {
-                    *row = sorted;
-                }
-            },
+    /// A number in the order of the values: a smaller value never has a larger
+    /// one. Values with the same may still differ.
+    fn rank(&self) -> u64 {
+        // The top bit puts text after numbers, which costs either the last bit.
+        match self {
+            Self::Number(number) => {
+                let bits = number.to_bits();
+                let flip = if bits >> 63 == 1 { u64::MAX } else { 1 << 63 };
+                (bits ^ flip) >> 1
+            }
+            Self::Text(text) => {
+                let mut start = [0; 8];
+                let len = text.len().min(8);
+                start[..len].copy_from_slice(&text.as_bytes()[..len]);
+                1 << 63 | u64::from_be_bytes(start) >> 1
+            }
         }
     }
+}
+
+/// Puts rows in the order of their number, byte by byte from the last. A sort by
+/// comparison is some kilobytes for each kind of element it is given.
+fn sort_ranked(rows: &mut Vec<(u64, u32)>) {
+    let mut other = rows.clone();
+    for shift in (0..64).step_by(8) {
+        let byte = |rank: u64| (rank >> shift) as usize & 0xff;
+        let mut starts = [0; 256];
+        for (rank, _) in &*rows {
+            starts[byte(*rank)] += 1;
+        }
+        if starts.contains(&rows.len()) {
+            continue;
+        }
+        let mut next = 0;
+        for start in &mut starts {
+            next += std::mem::replace(start, next);
+        }
+        for row in &*rows {
+            let at = &mut starts[byte(row.0)];
+            other[*at] = *row;
+            *at += 1;
+        }
+        std::mem::swap(rows, &mut other);
+    }
+}
+
+/// The order of the items in two slots.
+type Order<'a> = Box<dyn Fn(u32, u32) -> Ordering + 'a>;
+/// Gives the order of some items. So their type is asked for once and not for
+/// every comparison.
+pub(crate) type Compare = Rc<dyn for<'a> Fn(&'a dyn Items) -> Order<'a>>;
+
+pub(crate) fn comparer<T: 'static>(compare: impl Fn(&T, &T) -> Ordering + 'static) -> Compare {
+    let compare = Rc::new(compare);
+    Rc::new(move |items| {
+        let items = items.whole().and_then(<dyn Any>::downcast_ref::<Vec<T>>);
+        let items = items.expect("only local items are sorted");
+        let compare = compare.clone();
+        Box::new(move |a, b| compare(&items[a as usize], &items[b as usize]))
+    })
 }
 
 /// Puts rows that were in order before in order again, in one pass: after a
@@ -123,122 +137,35 @@ pub(crate) struct Sorter {
     pub compares: bool,
 }
 
-/// How one sorted column orders two items.
-struct Rank<'a, T> {
-    by: RankBy<'a, T>,
-    descending: bool,
-}
-
-enum RankBy<'a, T> {
-    /// The cached values, by slot.
-    Values(&'a [SortValue]),
-    Compare(&'a dyn Fn(&T, &T) -> Ordering),
-}
-
-/// The order of two items and their slots by every column, then by source
-/// position.
-#[inline]
-fn compare<T>(ranks: &[Rank<'_, T>], a: &(&T, u32), b: &(&T, u32)) -> Ordering {
-    for rank in ranks {
-        let order = match rank.by {
-            RankBy::Values(values) => values[a.1 as usize].compare(&values[b.1 as usize]),
-            RankBy::Compare(compare) => compare(a.0, b.0),
-        };
-        let order = if rank.descending {
-            order.reverse()
-        } else {
-            order
-        };
-        if order != Ordering::Equal {
-            return order;
-        }
-    }
-    a.1.cmp(&b.1)
-}
-
 /// What the columns of a widget sort by.
-pub(crate) trait SortColumns<T> {
+pub(crate) trait SortColumns {
     /// The value of a column that has no comparison.
-    fn value(&self, column: usize, item: &T) -> SortValue;
-    fn comparer(&self, column: usize) -> Option<&Comparer<T>>;
+    fn value(&self, column: usize, item: &AnyItem) -> SortValue;
+    fn comparer(&self, column: usize) -> Option<&Compare>;
 }
 
-impl<T, C: SortColumns<T>> super::SortItems<T> for C {
-    fn sort(&self, items: &[T], by: &[Sorter], sorted: &mut Sorted, force: bool) -> bool {
-        let columns = self;
-        sorted.sort(&Sorting { items, columns, by }, by, force)
-    }
-}
-
-/// The items while they are sorted. Sorting by cached values is compiled once
-/// behind this, not for every item type.
-trait Columns {
-    fn rows(&self) -> usize;
-    /// The value of a column in a slot.
-    fn value(&self, column: usize, slot: usize) -> SortValue;
-    /// For items with a comparator column: whether `rows` is in order, and
-    /// putting it in order.
-    fn is_sorted(&self, rows: &[u32], values: &[Vec<SortValue>]) -> bool;
-    fn sort(&self, rows: &mut [u32], values: &[Vec<SortValue>]);
-}
-
-struct Sorting<'a, T, C> {
-    items: &'a [T],
-    columns: &'a C,
-    by: &'a [Sorter],
-}
-
-impl<'a, T, C: SortColumns<T>> Sorting<'a, T, C> {
-    fn ranks(&self, values: &'a [Vec<SortValue>]) -> SmallVec<[Rank<'a, T>; 2]> {
-        let ranks = self.by.iter().zip(values).map(|(sorter, values)| Rank {
-            by: match self.columns.comparer(sorter.column) {
-                Some(by) if sorter.compares => RankBy::Compare(&*by.compare),
-                _ => RankBy::Values(values),
-            },
-            descending: sorter.sort.descending,
-        });
-        ranks.collect()
-    }
-
-    /// The first comparison among the columns. All of them carry the same sort.
-    fn comparer(&self) -> Option<&'a Comparer<T>> {
-        let by = self.by.iter().find(|sorter| sorter.compares)?;
-        self.columns.comparer(by.column)
-    }
-}
-
-impl<T, C: SortColumns<T>> Columns for Sorting<'_, T, C> {
-    fn rows(&self) -> usize {
-        self.items.len()
-    }
-
-    fn value(&self, column: usize, slot: usize) -> SortValue {
-        self.columns.value(column, &self.items[slot])
-    }
-
-    fn is_sorted(&self, rows: &[u32], values: &[Vec<SortValue>]) -> bool {
-        self.comparer()
-            .is_none_or(|by| (by.is_sorted)(self.items, &self.ranks(values), rows))
-    }
-
-    fn sort(&self, rows: &mut [u32], values: &[Vec<SortValue>]) {
-        if let Some(by) = self.comparer() {
-            (by.sort)(self.items, &self.ranks(values), rows);
-        }
+impl<C: SortColumns> super::SortItems for C {
+    fn sort(&self, items: &dyn Items, by: &[Sorter], sorted: &mut Sorted, force: bool) -> bool {
+        sorted.sort(self, items, by, force)
     }
 }
 
 /// Brings the cached values of a column up to date and returns whether one
 /// changed.
-fn refresh(cache: &mut Vec<SortValue>, columns: &dyn Columns, column: usize) -> bool {
-    let rows = columns.rows();
-    if cache.len() != rows {
-        *cache = (0..rows).map(|slot| columns.value(column, slot)).collect();
+fn refresh(
+    cache: &mut Vec<SortValue>,
+    columns: &dyn SortColumns,
+    items: &dyn Items,
+    column: usize,
+) -> bool {
+    let value = |slot| columns.value(column, items.at(slot).expect("a local row is loaded"));
+    if cache.len() != items.count() {
+        *cache = (0..items.count()).map(value).collect();
         return true;
     }
     let mut changed = false;
     for (slot, old) in cache.iter_mut().enumerate() {
-        let new = columns.value(column, slot);
+        let new = value(slot);
         if old.compare(&new) != Ordering::Equal {
             *old = new;
             changed = true;
@@ -270,40 +197,50 @@ impl Sorted {
     /// Re-sorts only if a value changed, the comparators say the current order
     /// is wrong, or `force` is set. Ties keep source order. Returns true if the
     /// rows changed.
-    fn sort(&mut self, columns: &dyn Columns, by: &[Sorter], force: bool) -> bool {
-        let count = columns.rows();
+    fn sort(
+        &mut self,
+        columns: &dyn SortColumns,
+        items: &dyn Items,
+        by: &[Sorter],
+        force: bool,
+    ) -> bool {
+        let count = items.count();
         let mut stale = force || self.rows.len() != count;
         self.values.resize_with(by.len(), Vec::new);
-        // `typed` once a column has a comparator, which caches nothing.
-        let mut typed = false;
         for (sorter, cache) in by.iter().zip(&mut self.values) {
+            // A comparison caches nothing.
             if sorter.compares {
                 cache.clear();
-                typed = true;
             } else {
-                stale |= refresh(cache, columns, sorter.column);
+                stale |= refresh(cache, columns, items, sorter.column);
             }
         }
-        let values = &self.values;
-        // Cached values only, compiled once.
-        let by_value = |&a: &u32, &b: &u32| {
-            for (sorter, values) in by.iter().zip(values) {
-                let order = values[a as usize].compare(&values[b as usize]);
-                let order = if sorter.sort.descending {
-                    order.reverse()
-                } else {
-                    order
+        let ranks = by.iter().zip(&self.values).map(|(sorter, values)| {
+            let comparer = columns.comparer(sorter.column);
+            let order = comparer.filter(|_| sorter.compares);
+            let order = order.map(|comparer| comparer(items));
+            (order, values, sorter.sort.descending)
+        });
+        let ranks: Vec<_> = ranks.collect();
+        // By every column, then by source position.
+        let compare = |a: u32, b: u32| {
+            for (order, values, descending) in &ranks {
+                let order = match order {
+                    Some(order) => order(a, b),
+                    None => values[a as usize].compare(&values[b as usize]),
                 };
                 if order != Ordering::Equal {
-                    return order;
+                    return if *descending { order.reverse() } else { order };
                 }
             }
             a.cmp(&b)
         };
-        // A typed comparator has nothing to cache: one pass over the current
-        // order shows whether it still holds.
-        if !stale && typed && !columns.is_sorted(&self.rows, values) {
-            stale = true;
+        // A comparison has nothing to cache: one pass over the current order
+        // shows whether it still holds.
+        if !stale && by.iter().any(|sorter| sorter.compares) {
+            stale = !self
+                .rows
+                .is_sorted_by(|&a, &b| compare(a, b) != Ordering::Greater);
         }
         if !stale {
             return false;
@@ -313,11 +250,30 @@ impl Sorted {
         let (old, len) = (self.rows.len() as u32, count as u32);
         self.rows.retain(|&row| row < len);
         self.rows.extend(old..len);
-        // Starting from the previous order makes a small change close to linear.
-        if typed {
-            columns.sort(&mut self.rows, values);
-        } else {
-            self.rows.sort_by(by_value);
+        if !repair(&mut self.rows, &|a, b| compare(a, b) == Ordering::Less) {
+            let sort = |rows: &mut [u32]| sagui_core::sort_u32_by(rows, &mut |a, b| compare(a, b));
+            match &ranks[..] {
+                // Most of the order comes from the start of the first values, which
+                // leaves only those that start the same to be compared.
+                [(None, values, descending), ..] => {
+                    let turn = if *descending { u64::MAX } else { 0 };
+                    let rank = |&row: &u32| (values[row as usize].rank() ^ turn, row);
+                    let mut ranked = self.rows.iter().map(rank).collect();
+                    sort_ranked(&mut ranked);
+                    let mut at = 0;
+                    for same in ranked.chunk_by(|a, b| a.0 == b.0) {
+                        let rows = &mut self.rows[at..at + same.len()];
+                        for (row, (_, sorted)) in rows.iter_mut().zip(same) {
+                            *row = *sorted;
+                        }
+                        if rows.len() > 1 {
+                            sort(rows);
+                        }
+                        at += rows.len();
+                    }
+                }
+                _ => sort(&mut self.rows),
+            }
         }
         before != self.rows
     }

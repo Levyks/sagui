@@ -9,9 +9,8 @@ use sagui_core::{
     render::PaintCx,
     tree::{AnyView, Cx, NodeFlags, TreeLayoutCx, View, ViewExt},
 };
-use std::{cell::Cell, rc::Rc};
+use std::cell::Cell;
 
-pub(crate) type EditorFactory<T> = Rc<dyn Fn(&T) -> CellEditor>;
 type Validate = Box<dyn Fn() -> Result<(), String>>;
 type Done = Box<dyn FnOnce()>;
 

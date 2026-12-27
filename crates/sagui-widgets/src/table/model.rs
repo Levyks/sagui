@@ -1,11 +1,10 @@
-//! The only part of the table that knows the item and key types. The widget
+//! The only part of the table that knows the key type. The widget
 //! works with row numbers and row tokens through [`Model`], so its layout,
-//! painting and input code exists once in a program. [`Items`] needs only the
-//! keys; what reads an item is in [`Typed`], behind [`Cells`].
+//! painting and input code exists once in a program.
 use super::column::{Marks, Readers, Value};
 use super::edit::CellEditor;
 use super::picks::Picks;
-use crate::engine::{Engine, Keyed, Sort, Sorter, Status};
+use crate::engine::{Engine, Sort, Sorter, Status, mount_row};
 use crate::scroll::RowKey;
 use crate::{BadgeTone, CheckState, MenuItem};
 use sagui_core::{id::NodeId, tree::TreeLayoutCx};
@@ -88,12 +87,6 @@ struct Tokens<K> {
     last: u64,
 }
 
-/// What reads the items: once for each item type.
-pub(crate) struct Typed<T: 'static, K: 'static> {
-    pub engine: Engine<T, K>,
-    pub readers: Rc<Readers<T>>,
-}
-
 /// A question about the item of a row.
 #[derive(Clone, Copy)]
 pub(crate) enum Ask {
@@ -114,21 +107,6 @@ pub(crate) enum Answer {
     Tone(BadgeTone),
 }
 
-/// What [`Model`] asks of the items. One method for the small questions, as each
-/// method is compiled again for every item type.
-pub(crate) trait Cells<K> {
-    fn engine(&self) -> &Keyed<K>;
-    fn ask(&self, row: usize, ask: Ask, marks: Marks) -> Option<Answer>;
-    /// The view of a cell, or the detail view without a column.
-    fn mount(&self, cx: &mut TreeLayoutCx<'_>, key: K, column: Option<usize>) -> Option<Mounted>;
-    /// Over the visible rows in `range`, or all of them.
-    fn footer(&self, column: usize, range: Option<std::ops::Range<usize>>) -> Option<String>;
-    /// See [`Data::sorts`](super::column::Data::sorts).
-    fn sorts(&self, column: usize) -> Option<bool>;
-    fn has_row_heights(&self) -> bool;
-    fn editable(&self, column: usize) -> bool;
-}
-
 /// The separators before the language is known.
 pub(crate) fn plain_marks() -> Rc<std::cell::Cell<Marks>> {
     Rc::new(std::cell::Cell::new(Marks {
@@ -140,9 +118,9 @@ pub(crate) fn plain_marks() -> Rc<std::cell::Cell<Marks>> {
 }
 
 pub(crate) struct Items<K: 'static> {
-    engine: Keyed<K>,
+    engine: Engine<K>,
     picks: Box<dyn Picks<K>>,
-    cells: Box<dyn Cells<K>>,
+    readers: Rc<Readers>,
     on_activate: Option<Rc<dyn Fn(K)>>,
     tokens: RefCell<Tokens<K>>,
     /// The column that names a row when there is no label.
@@ -153,9 +131,9 @@ pub(crate) struct Items<K: 'static> {
 
 impl<K: Clone + Eq + Hash + 'static> Items<K> {
     pub fn new(
-        engine: Keyed<K>,
+        engine: Engine<K>,
         picks: Box<dyn Picks<K>>,
-        cells: Box<dyn Cells<K>>,
+        readers: Rc<Readers>,
         on_activate: Option<Rc<dyn Fn(K)>>,
         name_column: Option<usize>,
         marks: Rc<std::cell::Cell<Marks>>,
@@ -163,7 +141,7 @@ impl<K: Clone + Eq + Hash + 'static> Items<K> {
         Self {
             engine,
             picks,
-            cells,
+            readers,
             on_activate,
             name_column,
             marks,
@@ -175,27 +153,13 @@ impl<K: Clone + Eq + Hash + 'static> Items<K> {
         }
     }
 
+    /// See [`Data::sorts`](super::column::Data::sorts).
+    fn sorts(&self, column: usize) -> Option<bool> {
+        self.readers.column(column)?.sorts()
+    }
+
     fn ask(&self, row: usize, ask: Ask) -> Option<Answer> {
-        self.cells.ask(row, ask, self.marks.get())
-    }
-
-    fn mount(
-        &self,
-        cx: &mut TreeLayoutCx<'_>,
-        row: usize,
-        column: Option<usize>,
-    ) -> Option<Mounted> {
-        self.cells.mount(cx, self.engine.key(row)?, column)
-    }
-}
-
-impl<T: 'static, K: Clone + Eq + Hash + 'static> Cells<K> for Typed<T, K> {
-    fn engine(&self) -> &Keyed<K> {
-        &self.engine
-    }
-
-    fn ask(&self, row: usize, ask: Ask, marks: Marks) -> Option<Answer> {
-        let readers = &*self.readers;
+        let (readers, marks) = (&*self.readers, self.marks.get());
         let mut answer = None;
         self.engine.item(row, &mut |item| {
             answer = match (ask, &readers.label) {
@@ -220,7 +184,13 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Cells<K> for Typed<T, K> {
         answer
     }
 
-    fn mount(&self, cx: &mut TreeLayoutCx<'_>, key: K, column: Option<usize>) -> Option<Mounted> {
+    /// The view of a cell, or the detail view without a column.
+    fn mount(
+        &self,
+        cx: &mut TreeLayoutCx<'_>,
+        row: usize,
+        column: Option<usize>,
+    ) -> Option<Mounted> {
         let build = match column {
             None => self.readers.detail.as_ref()?,
             Some(column) => match &self.readers.column(column)?.value {
@@ -228,31 +198,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Cells<K> for Typed<T, K> {
                 _ => return None,
             },
         };
-        let (node, touch) = self.engine.mount(cx, key, &**build);
+        let read = self.engine.reads(self.engine.key(row)?);
+        let (node, touch) = mount_row(cx, read, &**build);
         Some(Mounted { node, touch })
-    }
-
-    fn footer(&self, column: usize, range: Option<std::ops::Range<usize>>) -> Option<String> {
-        let footer = self.readers.column(column)?.footer.as_ref()?;
-        let mut text = None;
-        self.engine.read_slots(&mut |items, slots| {
-            let slots = range.clone().map_or(slots, |range| &slots[range]);
-            text = Some(footer(items, slots));
-        });
-        text
-    }
-
-    fn sorts(&self, column: usize) -> Option<bool> {
-        self.readers.column(column)?.sorts()
-    }
-
-    fn has_row_heights(&self) -> bool {
-        self.readers.height.is_some()
-    }
-
-    fn editable(&self, column: usize) -> bool {
-        let column = self.readers.column(column);
-        column.is_some_and(|column| column.editor.is_some())
     }
 }
 
@@ -333,7 +281,7 @@ impl<K: Clone + Eq + Hash + 'static> Model for Items<K> {
     }
 
     fn has_row_heights(&self) -> bool {
-        self.cells.has_row_heights()
+        self.readers.height.is_some()
     }
 
     fn row_height(&self, row: usize) -> Option<f64> {
@@ -395,7 +343,7 @@ impl<K: Clone + Eq + Hash + 'static> Model for Items<K> {
     }
 
     fn sortable(&self, column: usize, asked: bool) -> bool {
-        self.cells.sorts(column).is_some() || asked && self.engine.is_remote()
+        self.sorts(column).is_some() || asked && self.engine.is_remote()
     }
 
     fn set_sort(&mut self, sort: &[(usize, bool)], ids: &[String]) {
@@ -405,7 +353,7 @@ impl<K: Clone + Eq + Hash + 'static> Model for Items<K> {
             .zip(ids)
             .filter_map(|(&(column, descending), id)| {
                 Some(Sorter {
-                    compares: match self.cells.sorts(column) {
+                    compares: match self.sorts(column) {
                         // A remote source orders the rows itself.
                         None if !remote => return None,
                         compares => compares == Some(true),
@@ -421,7 +369,13 @@ impl<K: Clone + Eq + Hash + 'static> Model for Items<K> {
     }
 
     fn footer(&self, column: usize, range: Option<std::ops::Range<usize>>) -> Option<String> {
-        self.cells.footer(column, range)
+        let footer = self.readers.column(column)?.footer.as_ref()?;
+        let mut text = None;
+        self.engine.read_slots(&mut |items, slots| {
+            let slots = range.clone().map_or(slots, |range| &slots[range]);
+            text = Some(footer(items, slots));
+        });
+        text
     }
 
     fn groups(&self) -> Vec<(usize, Rc<str>)> {
@@ -452,7 +406,8 @@ impl<K: Clone + Eq + Hash + 'static> Model for Items<K> {
     }
 
     fn editable(&self, column: usize) -> bool {
-        self.cells.editable(column)
+        let column = self.readers.column(column);
+        column.is_some_and(|column| column.editor.is_some())
     }
 
     fn editor(&self, row: usize, column: usize) -> Option<CellEditor> {

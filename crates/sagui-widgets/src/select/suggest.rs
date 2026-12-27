@@ -5,8 +5,8 @@
 
 use super::Choice;
 use crate::{
-    engine::{Engine, Grouping, IntoSource, Rules, Status},
-    list::{ListData, ListItems, ListPane, PaneStyle, Picker, Rows},
+    engine::{Engine, Grouping, IntoSource, Read, Rules, Status, reader, typed},
+    list::{ListData, ListPane, PaneStyle, Picker, Rows},
     status::StatusViews,
     textbox::{Suggest, SuggestFactory},
 };
@@ -15,13 +15,15 @@ use sagui_core::{
     reactive::{self, RwSignal, signal},
     tree::{CloseReason, Cx, PopupHandle, UiTree, View},
 };
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, hash::Hash, rc::Rc};
 
 /// Rows the list shows before it scrolls.
 const MAX_ROWS: usize = 8;
 
-struct Suggestions<T: Choice> {
-    engine: Engine<T, T::Key>,
+struct Suggestions<K: 'static> {
+    engine: Engine<K>,
+    label: Read<String>,
+    description: Read<Option<String>>,
     /// The text the list is for.
     query: RwSignal<String>,
     /// A suggestion the user took, for the input to apply.
@@ -46,20 +48,24 @@ pub(crate) fn factory<T: Choice>(source: impl IntoSource<T> + 'static) -> Sugges
         let finder = std::cell::RefCell::new(crate::fold::Finder::default());
         let rules = Rules {
             filter: None,
-            disabled: Some(Rc::new(T::disabled)),
-            group: Some(Grouping::new(Rc::new(|item: &T| {
+            disabled: Some(reader(T::disabled)),
+            group: Some(Grouping::new(reader(|item: &T| {
                 item.group().map(|g| g.into_owned()).unwrap_or_default()
             }))),
-            matcher: Some(Rc::new(move |item: &T, text: &str| {
-                finder.borrow_mut().matches(text, [item.label()])
+            matcher: Some(Rc::new(move |item, text| {
+                finder
+                    .borrow_mut()
+                    .matches(text, [typed::<T>(item).label()])
             })),
             columns: None,
         };
-        let engine = Engine::new(source, T::key, rules);
+        let engine = Engine::new(source, reader(T::key), rules);
         engine.set_narrowing();
         engine.start_lazy();
         Box::new(Suggestions {
             engine,
+            label: reader(|item: &T| item.label().into_owned()),
+            description: reader(|item: &T| item.description().map(|d| d.into_owned())),
             query: signal(String::new()),
             picked: signal(None),
             open: Rc::default(),
@@ -69,7 +75,7 @@ pub(crate) fn factory<T: Choice>(source: impl IntoSource<T> + 'static) -> Sugges
     })
 }
 
-impl<T: Choice> Suggestions<T> {
+impl<K: Clone + Eq + Hash + 'static> Suggestions<K> {
     /// Whether there is something to show for the text.
     fn worth_showing(&self, text: &str) -> bool {
         if self.engine.is_remote() {
@@ -85,8 +91,8 @@ impl<T: Choice> Suggestions<T> {
         let text = self.query.get();
         self.engine.status() == Status::Ready && self.engine.len() == 1 && {
             let mut same = false;
-            let mut compare = |item: &T| same = item.label() == text.as_str();
-            self.engine.item(0, &mut compare);
+            self.engine
+                .item(0, &mut |item| same = (self.label)(item) == text);
             same
         }
     }
@@ -103,8 +109,13 @@ impl<T: Choice> Suggestions<T> {
             return;
         }
         let (engine, query, picked) = (self.engine.clone(), self.query, self.picked);
+        let rows = Rows {
+            label: Some(self.label.clone()),
+            description: Some(self.description.clone()),
+            ..Rows::default()
+        };
         let pane = Pane(Box::new(move |tree: &mut UiTree| {
-            tree.mount(move |tree| build_pane(tree, engine, query, picked))
+            tree.mount(move |tree| build_pane(tree, engine, rows, query, picked))
         }));
         let open = self.open.clone();
         open.set(true);
@@ -122,7 +133,7 @@ impl<T: Choice> Suggestions<T> {
     }
 }
 
-impl<T: Choice> Suggest for Suggestions<T> {
+impl<K: Clone + Eq + Hash + 'static> Suggest for Suggestions<K> {
     fn edited(&mut self, cx: &mut Cx<'_>, text: &str) {
         // Empty text asks a remote source nothing; Down does.
         if text.is_empty() && self.engine.is_remote() {
@@ -174,30 +185,24 @@ impl<T: Choice> Suggest for Suggestions<T> {
     }
 }
 
-fn build_pane<T: Choice>(
+fn build_pane<K: Clone + Eq + Hash + 'static>(
     tree: &mut UiTree,
-    engine: Engine<T, T::Key>,
+    engine: Engine<K>,
+    rows: Rows<K>,
     query: RwSignal<String>,
     picked: RwSignal<Option<String>>,
 ) -> NodeId {
-    let items = Box::new(ListItems {
-        engine: engine.clone(),
-        rows: Rows {
-            label: Some(Rc::new(|item: &T| item.label().into_owned())),
-            description: Some(Rc::new(|item: &T| {
-                item.description().map(|d| d.into_owned())
-            })),
-            ..Rows::default()
-        },
-    });
-    let mut data = ListData::new(items, None);
+    let label = rows.label.clone();
+    let mut data = ListData::new(engine.clone(), rows, None);
     data.query = Some(query);
     data.mark = Some(crate::fold::find);
     data.keep_missing = true;
-    data.on_activate = Some(Rc::new(move |key: &T::Key| {
+    data.on_activate = Some(Rc::new(move |key: &K| {
         let mut text = None;
         reactive::untracked(|| {
-            engine.item_of(key, &mut |item| text = Some(item.label().into_owned()));
+            engine.item_of(key, &mut |item| {
+                text = label.as_ref().map(|label| label(item))
+            });
         });
         picked.set(text);
     }));

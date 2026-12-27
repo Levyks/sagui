@@ -1,14 +1,14 @@
-//! The one part of the tree that knows the item and key types. It walks the
+//! The one part of the tree that knows the key type. It walks the
 //! source into the model and reads and writes what is keyed, so that everything
 //! else is compiled once, whatever the items are.
 
 use super::{
-    CheckState, Load, Loads, Tree, TreeLoad, TreeRow,
+    CheckState, Load, Loading, Loads, Plain, TreeRow,
     memory::{Remember, identity},
     model::{Item, LoadState, Model, RowData},
 };
 use crate::{
-    engine::{Engine, Many, Status},
+    engine::{AnyItem, Engine, Items, Many, Predicate, Status},
     scroll::RowKey,
 };
 use sagui_core::{
@@ -100,7 +100,7 @@ pub(super) trait TreeItems {
 }
 
 // Every `with` and `update` of a signal is compiled once per closure. These
-// make that once per value type, which is what a second kind of tree costs.
+// make that once per value type, which is what a second kind of key costs.
 #[inline(always)]
 fn read<T: 'static>(signal: RwSignal<T>, f: &mut dyn FnMut(&T)) {
     signal.with(|value| f(value));
@@ -116,13 +116,13 @@ fn revision<T: 'static>(signal: RwSignal<T>) -> u64 {
     signal.revision()
 }
 
-pub(super) struct Keyed<T: 'static, K: 'static> {
-    config: Tree<T, K>,
-    engine: Rc<Engine<T, K>>,
+pub(super) struct Keyed<K: 'static> {
+    config: Box<Plain<K>>,
+    engine: Engine<K>,
     selected: RwSignal<Option<K>>,
     multi: Option<Box<dyn Many<K>>>,
     expanded: RwSignal<HashSet<K>>,
-    loads: Loads<T, K>,
+    loads: Loads<K>,
     /// The key of each entry of the model. Notes have none.
     keys: Vec<Option<K>>,
     index: sagui_core::map::Map<K, usize>,
@@ -132,8 +132,8 @@ pub(super) struct Keyed<T: 'static, K: 'static> {
     memory: Option<Box<dyn Remember<K>>>,
 }
 
-impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
-    pub(super) fn new(mut config: Tree<T, K>, engine: Engine<T, K>) -> Self {
+impl<K: Clone + Eq + Hash + 'static> Keyed<K> {
+    pub(super) fn new(mut config: Box<Plain<K>>, engine: Engine<K>) -> Self {
         Self {
             selected: config.selected.unwrap_or_else(|| signal(None)),
             multi: config.selected_many.take(),
@@ -146,7 +146,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
                 .memory
                 .filter(|_| !engine.is_remote())
                 .map(|new| new()),
-            engine: Rc::new(engine),
+            engine,
             config,
         }
     }
@@ -155,42 +155,72 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
         self.keys.get(i)?.as_ref()
     }
 
+    /// Whether `key` has a row, or had one that a load can bring back.
+    fn present(&self, key: &K) -> bool {
+        self.index.contains_key(key) || self.memory.as_ref().is_some_and(|memory| memory.holds(key))
+    }
+}
+
+/// One walk over the items.
+struct Walk<'a, K: 'static> {
+    config: &'a Plain<K>,
+    loads: &'a sagui_core::map::Map<K, Load>,
+    keys: &'a mut Vec<Option<K>>,
+    index: &'a mut sagui_core::map::Map<K, usize>,
+    model: &'a mut Model,
+}
+
+impl<K: Clone + Eq + Hash + 'static> Walk<'_, K> {
     /// Room for items about to be walked, so that a long list is not copied
     /// over and over while it grows.
-    fn reserve(&mut self, model: &mut Model, more: usize) {
-        model.entries.reserve(more);
+    fn reserve(&mut self, more: usize) {
+        self.model.entries.reserve(more);
         self.keys.reserve(more);
         self.index.reserve(more);
     }
 
-    fn walk(
+    fn item(&mut self, item: &AnyItem, key: K, parent: Option<usize>) {
+        let (config, loads) = (self.config, self.loads);
+        let load = loads.get(&key);
+        if let Some(Load::Ready(children)) = load {
+            return self.with_children(item, key, parent, load, &**children);
+        }
+        let Some(children) = &config.children else {
+            return self.with_children(item, key, parent, load, &NONE);
+        };
+        let mut key = Some(key);
+        children(item, &mut |children| {
+            if let Some(key) = key.take() {
+                self.with_children(item, key, parent, load, children);
+            }
+        });
+    }
+
+    fn with_children(
         &mut self,
-        model: &mut Model,
-        loads: &sagui_core::map::Map<K, Load<T>>,
-        item: &T,
+        item: &AnyItem,
         key: K,
         parent: Option<usize>,
+        load: Option<&Load>,
+        children: &dyn Items,
     ) {
         let index = self.keys.len();
         assert!(
             self.index.insert(key.clone(), index).is_none(),
             "duplicate tree key at position {index}"
         );
-        let load = loads.get(&key);
-        let children = match load {
-            Some(Load::Ready(children)) => children.as_slice(),
-            _ => (self.config.children)(item),
-        };
-        let config = &self.config;
-        model.open(
+        let config = self.config;
+        let is = |rule: &Option<Predicate>| rule.as_ref().map(|rule| rule(item));
+        let count = children.count();
+        self.model.open(
             parent,
             Item {
-                label: (config.label)(item),
+                label: config.label.as_ref().map_or_else(String::new, |f| f(item)),
                 icon: config.icon.as_ref().and_then(|icon| icon(item)),
-                disabled: (config.disabled)(item),
-                checkable: (config.checkable)(item),
-                accepted: config.filter.as_ref().is_none_or(|keep| keep(item)),
-                lazy: (config.lazy)(item) && children.is_empty(),
+                disabled: is(&config.disabled).unwrap_or(false),
+                checkable: is(&config.checkable).unwrap_or(true),
+                accepted: is(&config.filter).unwrap_or(true),
+                lazy: is(&config.lazy).unwrap_or(false) && count == 0,
                 load: match load {
                     None => LoadState::None,
                     Some(Load::Pending(_)) => LoadState::Pending,
@@ -201,23 +231,20 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
             },
         );
         self.keys.push(Some(key));
-        self.reserve(model, children.len());
-        for child in children {
-            let key = (self.config.key)(child);
-            self.walk(model, loads, child, key, Some(index));
+        self.reserve(count);
+        for child in (0..count).filter_map(|at| children.at(at)) {
+            self.item(child, (config.key)(child), Some(index));
         }
-        if model.close(index) {
+        if self.model.close(index) {
             self.keys.push(None);
         }
     }
-
-    /// Whether `key` has a row, or had one that a load can bring back.
-    fn present(&self, key: &K) -> bool {
-        self.index.contains_key(key) || self.memory.as_ref().is_some_and(|memory| memory.holds(key))
-    }
 }
 
-impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
+/// The children of a leaf.
+const NONE: &[()] = &[];
+
+impl<K: Clone + Eq + Hash + 'static> TreeItems for Keyed<K> {
     fn revision(&self) -> u64 {
         self.engine.revision()
     }
@@ -252,15 +279,20 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
     fn collect(&mut self, model: &mut Model) {
         self.old = std::mem::take(&mut self.keys);
         self.index.clear();
-        let loads = self.loads;
-        // A second handle leaves `self` free to write during the walk.
-        let engine = self.engine.clone();
-        engine.with(|rows| {
-            read(loads, &mut |loads| {
-                self.reserve(model, rows.len());
+        let (config, keys, index) = (&*self.config, &mut self.keys, &mut self.index);
+        self.engine.with(&mut |rows| {
+            read(self.loads, &mut |loads| {
+                let mut walk = Walk {
+                    config,
+                    loads,
+                    keys,
+                    index,
+                    model,
+                };
+                walk.reserve(rows.len());
                 for row in 0..rows.len() {
                     if let (Some(item), Some(key)) = (rows.item(row), rows.key(row)) {
-                        self.walk(model, loads, item, key.clone(), None);
+                        walk.item(item, key.clone(), None);
                     }
                 }
             })
@@ -347,7 +379,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
         write(self.loads, &mut |loads| {
             loads.insert(key.clone(), Load::Pending(ticket));
         });
-        let request = TreeLoad {
+        let request = Loading {
             key: key.clone(),
             ticket,
             ancestors: ancestors

@@ -1,9 +1,10 @@
 //! Where the items of a data widget come from.
+use super::Items;
 use sagui_core::{
     id::SignalId,
     reactive::{Memo, ReadSignal, RwSignal, signal},
 };
-use std::rc::Rc;
+use std::marker::PhantomData;
 
 /// The items of a data widget: a local `Vec` signal or memo, a
 /// [`remote`](crate::remote) loader, or a plain `Vec` or array for items that do
@@ -19,12 +20,18 @@ pub trait IntoSource<T: 'static> {
 }
 
 /// Not nameable outside the crate, which seals [`IntoSource`].
-pub struct Source<T: 'static>(pub(crate) Kind<T>);
+pub struct Source<T: 'static>(pub(crate) Kind, PhantomData<fn(T) -> T>);
 
-pub(crate) enum Kind<T: 'static> {
-    Local(Local<T>),
+impl<T: 'static> Source<T> {
+    pub(super) fn new(kind: Kind) -> Self {
+        Self(kind, PhantomData)
+    }
+}
+
+pub(crate) enum Kind {
+    Local(Local),
     /// Boxed so that the loading code is linked only when `remote` is used.
-    Remote(Box<dyn FnOnce() -> Box<dyn super::remote::Driver<T>>>),
+    Remote(Box<dyn FnOnce() -> Box<dyn super::remote::Driver>>),
 }
 
 /// For a widget that is configured before it builds its engine.
@@ -34,37 +41,20 @@ impl<T: 'static> IntoSource<T> for Source<T> {
     }
 }
 
-/// Hands the items to the function it is given.
-type Read<T> = Rc<dyn Fn(&mut dyn FnMut(&[T]))>;
-
 /// A tracked reader of a model that lives in the application.
-pub(crate) struct Local<T> {
+pub(crate) struct Local {
     pub id: SignalId,
-    read: Read<T>,
-}
-
-impl<T> Clone for Local<T> {
-    fn clone(&self) -> Self {
-        Self {
-            id: self.id,
-            read: self.read.clone(),
-        }
-    }
-}
-
-impl<T> Local<T> {
-    pub fn read(&self, f: &mut dyn FnMut(&[T])) {
-        (self.read)(f);
-    }
+    /// Hands the items to the function it is given.
+    pub read: Box<dyn Fn(&mut dyn FnMut(&dyn Items))>,
 }
 
 macro_rules! local_source {
     ($($signal:ident),+) => {$(
         impl<T: 'static> IntoSource<T> for $signal<Vec<T>> {
             fn into_source(self) -> Source<T> {
-                Source(Kind::Local(Local {
+                Source::new(Kind::Local(Local {
                     id: self.id(),
-                    read: Rc::new(move |f| self.with(|items| f(items))),
+                    read: Box::new(move |f| self.with(|items| f(items))),
                 }))
             }
         }

@@ -1,9 +1,44 @@
 //! The handle a custom row view reads its item through.
+use super::{AnyItem, typed};
 use sagui_core::reactive::{RwSignal, signal, untracked};
-use std::rc::Rc;
+use std::{marker::PhantomData, rc::Rc};
 
 /// Gives the item to the function, or does nothing when the source no longer has it.
-type Read<T> = Rc<dyn Fn(&mut dyn FnMut(&T))>;
+pub(crate) type ReadRow = Rc<dyn Fn(&mut dyn FnMut(&AnyItem))>;
+
+/// A [`Row`] whose type only its reader knows.
+#[derive(Clone, Copy)]
+pub(crate) struct AnyRow {
+    // A signal so that the handle is `Copy` and reading it can be tracked.
+    read: RwSignal<ReadRow>,
+}
+
+impl AnyRow {
+    /// Create inside the scope that owns the row's view. `read` runs untracked:
+    /// call [`AnyRow::touch`] when the item may have changed.
+    pub fn new(read: ReadRow) -> Self {
+        Self { read: signal(read) }
+    }
+
+    /// Tells the readers to read again.
+    pub fn touch(self) {
+        self.read.update(|_| {});
+    }
+
+    /// Reads the item, tracked.
+    #[inline(never)]
+    pub fn read(self, f: &mut dyn FnMut(&AnyItem)) {
+        let read = self.read.with(Rc::clone);
+        untracked(|| read(f));
+    }
+
+    pub fn of<T: 'static>(self) -> Row<T> {
+        Row {
+            row: self,
+            item: PhantomData,
+        }
+    }
+}
 
 /// One item of a data widget, as its custom view sees it.
 ///
@@ -17,8 +52,8 @@ type Read<T> = Rc<dyn Fn(&mut dyn FnMut(&T))>;
 /// to read again. The handle is `Copy` and belongs to the row's view, like a
 /// signal made in it: do not keep it after the view is gone.
 pub struct Row<T: 'static> {
-    // A signal so that the handle is `Copy` and reading it can be tracked.
-    read: RwSignal<Read<T>>,
+    row: AnyRow,
+    item: PhantomData<fn(T) -> T>,
 }
 
 impl<T> Clone for Row<T> {
@@ -30,24 +65,11 @@ impl<T> Clone for Row<T> {
 impl<T> Copy for Row<T> {}
 
 impl<T> Row<T> {
-    /// Create inside the scope that owns the row's view. `read` runs untracked:
-    /// call [`Row::touch`] when the item may have changed.
-    pub(crate) fn new(read: impl Fn(&mut dyn FnMut(&T)) + 'static) -> Self {
-        Self {
-            read: signal(Rc::new(read)),
-        }
-    }
-
-    /// Tells the readers to read again.
-    pub(crate) fn touch(self) {
-        self.read.update(|_| {});
-    }
-
     /// Reads the item, tracked. `None` once the source no longer has it.
     pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Option<R> {
-        let read = self.read.with(Rc::clone);
         let (mut f, mut result) = (Some(f), None);
-        untracked(|| read(&mut |item| result = f.take().map(|f| f(item))));
+        self.row
+            .read(&mut |item| result = f.take().map(|f| f(typed(item))));
         result
     }
 

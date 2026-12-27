@@ -6,13 +6,12 @@
 //! both plus the filter. Selecting an item touches none of them.
 //!
 //! Most of it needs only the keys: [`Core`] and the [`Keyed`] handle are
-//! compiled once for each key type, which applications have few of. What reads
-//! the items is in [`Typed`], once for each item type, behind [`Items`]. Its
-//! methods are whole passes over the rows, so that no loop calls through an
-//! object for each item.
+//! compiled once for each key type, which applications have few of. An
+//! [`Engine`] can read the items too, without their type, see [`item`].
 
 mod diff;
 mod immutable;
+mod item;
 mod navigation;
 mod order;
 mod remote;
@@ -23,11 +22,13 @@ pub(crate) mod source;
 mod tests;
 
 pub(crate) use diff::Changed;
+pub(crate) use item::{AnyItem, Items, Read, reader, typed};
 pub(crate) use navigation::{Move, TypeAhead, step};
-pub(crate) use order::{Comparer, Headings, SortColumns, SortValue, Sorter, hide};
+pub(crate) use order::{Compare, Headings, SortColumns, SortValue, Sorter, comparer, hide};
 pub(crate) use remote::{Control, Delivery, Driver, Status, request};
 pub use remote::{Query, Remote, Reply, Sort, remote};
 pub use row::Row;
+pub(crate) use row::{AnyRow, ReadRow};
 pub(crate) use selection::Many;
 pub use selection::SelectedKeys;
 pub(crate) use selection::{Selection, Selector};
@@ -45,11 +46,10 @@ use sagui_core::{
 use source::{Kind, Local};
 use std::{cell::RefCell, hash::Hash, rc::Rc};
 
-type KeyOf<T, K> = Rc<dyn Fn(&T) -> K>;
-pub(crate) type Predicate<T> = Rc<dyn Fn(&T) -> bool>;
+pub(crate) type KeyOf<K> = Read<K>;
+pub(crate) type Predicate = Read<bool>;
 /// Gets the item and the search text in lower case.
-pub(crate) type Matcher<T> = Rc<dyn Fn(&T, &str) -> bool>;
-type GroupOf<T> = Rc<dyn Fn(&T) -> String>;
+pub(crate) type Matcher = Rc<dyn Fn(&AnyItem, &str) -> bool>;
 /// Leaves rows of the sorted ones out, given the groups. The last argument says
 /// which rows are not loaded yet.
 type Fold = Rc<dyn Fn(Vec<u32>, Headings, &dyn Fn(u32) -> bool) -> (Vec<u32>, Headings)>;
@@ -63,14 +63,14 @@ struct GroupBy {
 
 /// Grouping, and the functions that do it. Only [`Grouping::new`] names them, so
 /// that an application without groups links neither.
-pub(crate) struct Grouping<T> {
-    label: GroupOf<T>,
+pub(crate) struct Grouping {
+    label: Read<String>,
     by: GroupBy,
 }
 
-impl<T> Grouping<T> {
+impl Grouping {
     /// Call where grouping is asked for, not where a widget is built.
-    pub fn new(label: GroupOf<T>) -> Self {
+    pub fn new(label: Read<String>) -> Self {
         Self {
             label,
             by: GroupBy {
@@ -82,36 +82,25 @@ impl<T> Grouping<T> {
 }
 
 /// What the application says about the items when it makes a widget.
-pub(crate) struct Rules<T> {
+#[derive(Default)]
+pub(crate) struct Rules {
     /// Hides local items it rejects. Signals it reads are tracked. A remote
     /// source is never filtered.
-    pub filter: Option<Predicate<T>>,
-    pub disabled: Option<Predicate<T>>,
+    pub filter: Option<Predicate>,
+    pub disabled: Option<Predicate>,
     /// Puts rows with the same label together. Remote rows keep their order and
     /// get a heading wherever the label changes.
-    pub group: Option<Grouping<T>>,
+    pub group: Option<Grouping>,
     /// How [`Keyed::set_text`] matches local items.
-    pub matcher: Option<Matcher<T>>,
+    pub matcher: Option<Matcher>,
     /// What [`Keyed::set_sort`] sorts by. An application that sorts nothing
     /// links none of the sort.
-    pub columns: Option<Rc<dyn SortItems<T>>>,
+    pub columns: Option<Rc<dyn SortItems>>,
 }
 
-impl<T> Default for Rules<T> {
-    fn default() -> Self {
-        Self {
-            filter: None,
-            disabled: None,
-            group: None,
-            matcher: None,
-            columns: None,
-        }
-    }
-}
-
-enum Backend<T: 'static> {
-    Local(Local<T>),
-    Remote(Box<dyn Driver<T>>),
+enum Backend {
+    Local(Local),
+    Remote(Box<dyn Driver>),
 }
 
 /// Which rules there are, for the code that knows no items.
@@ -123,7 +112,7 @@ struct Asked {
 }
 
 impl Asked {
-    fn of<T>(rules: &Rules<T>) -> Self {
+    fn of(rules: &Rules) -> Self {
         Self {
             filters: rules.filter.is_some(),
             searches: rules.matcher.is_some(),
@@ -183,7 +172,7 @@ impl View {
     }
 
     /// The slots the filter and the search leave, in screen order.
-    fn filter(&mut self, items: &dyn Ask) -> Vec<u32> {
+    fn filter(&mut self, items: &Reading<'_>) -> Vec<u32> {
         let text = self.search();
         let searches = !text.is_empty();
         // A filter reads what it likes, so it always sees every item.
@@ -196,7 +185,7 @@ impl View {
                 _ => &self.sorted.rows,
             };
             let mut rows = from.clone();
-            items.filter(&mut rows, text);
+            rows.retain(|&slot| items.keep(slot as usize, text));
             rows
         };
         self.matched = narrows.then(|| (self.text.clone(), rows.clone()));
@@ -211,7 +200,7 @@ impl View {
 
 /// The part of the engine's state that knows keys but no items.
 struct Core<K: 'static> {
-    items: Rc<dyn Items<K>>,
+    items: Rc<Data<K>>,
     keys: Keys<K>,
     view: View,
     changed: diff::Changed<K>,
@@ -222,116 +211,16 @@ struct Core<K: 'static> {
 }
 
 /// The items, and what the application said about them.
-struct Typed<T: 'static, K> {
-    backend: Backend<T>,
-    key: KeyOf<T, K>,
-    rules: RefCell<Rules<T>>,
+struct Data<K> {
+    backend: Backend,
+    key: KeyOf<K>,
+    rules: RefCell<Rules>,
 }
 
-/// Sorts the items of one type. See [`Rules::columns`].
-pub(crate) trait SortItems<T> {
+/// Sorts the items. See [`Rules::columns`].
+pub(crate) trait SortItems {
     /// Brings `sorted` in the order of `by` and returns whether it changed.
-    fn sort(&self, items: &[T], by: &[Sorter], sorted: &mut Sorted, force: bool) -> bool;
-}
-
-/// What [`Core`] and [`Keyed`] ask of the items. Whatever does not read one is
-/// not in here: this is what one more item type costs.
-trait Items<K> {
-    /// The keys of a local source, or `None` when they are still `old`.
-    fn keys(&self, old: &[Option<K>]) -> Option<Vec<Option<K>>>;
-    /// Places the pages a remote source delivered. Returns whether any came.
-    fn deliver(&self, keys: &mut Keys<K>, changed: &mut Changed<K>) -> bool;
-    fn sort(&self, by: &[Sorter], sorted: &mut Sorted, force: bool) -> bool;
-    /// Gives `f` the answers about single items, while they are read.
-    fn ask(&self, f: &mut dyn FnMut(&dyn Ask));
-}
-
-/// Answers about the item in a slot.
-pub(crate) trait Ask {
-    /// Whether the filter and the search for `text`, if it is not empty, leave
-    /// the item.
-    fn keep(&self, slot: usize, text: &str) -> bool;
-    /// Leaves the slots to [`keep`](Self::keep). A whole pass, so that it does
-    /// not call through an object for each item.
-    fn filter(&self, rows: &mut Vec<u32>, text: &str) {
-        let mut kept = 0;
-        for at in 0..rows.len() {
-            let slot = rows[at];
-            rows[kept] = slot;
-            kept += usize::from(self.keep(slot as usize, text));
-        }
-        rows.truncate(kept);
-    }
-    /// Whether the row is loaded and not disabled.
-    fn enabled(&self, slot: usize) -> bool;
-    fn loaded(&self, slot: usize) -> bool;
-    /// The group of a loaded row.
-    fn group(&self, slot: usize) -> Option<String>;
-}
-
-/// The items while they are read, by slot.
-pub(crate) enum Slots<'a, T> {
-    Local(&'a [T]),
-    /// `None` for a row that is not loaded.
-    Remote(&'a [Option<T>]),
-}
-
-impl<T> Clone for Slots<'_, T> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<T> Copy for Slots<'_, T> {}
-
-impl<'a, T> Slots<'a, T> {
-    #[inline]
-    pub fn get(&self, slot: usize) -> Option<&'a T> {
-        match self {
-            Self::Local(items) => items.get(slot),
-            Self::Remote(rows) => rows.get(slot)?.as_ref(),
-        }
-    }
-
-    /// The items of a local source.
-    fn local(&self) -> &'a [T] {
-        match self {
-            Self::Local(items) => items,
-            Self::Remote(_) => &[],
-        }
-    }
-}
-
-/// [`Typed`] behind an engine, which so has the same code for every item type.
-trait Store<T> {
-    /// Gives the item in a slot to `f`, if there is one.
-    fn item(&self, slot: usize, f: &mut dyn FnMut(&T));
-    fn read(&self, f: &mut dyn FnMut(Slots<'_, T>));
-    /// Widgets give their rules when they make the engine.
-    #[cfg(test)]
-    fn rules(&self) -> &RefCell<Rules<T>>;
-}
-
-impl<T: 'static, K> Store<T> for Typed<T, K> {
-    fn item(&self, slot: usize, f: &mut dyn FnMut(&T)) {
-        self.read(&mut |items| {
-            if let Some(item) = items.get(slot) {
-                f(item);
-            }
-        });
-    }
-
-    fn read(&self, f: &mut dyn FnMut(Slots<'_, T>)) {
-        match &self.backend {
-            Backend::Local(source) => source.read(&mut |items| f(Slots::Local(items))),
-            Backend::Remote(driver) => driver.read(&mut |rows| f(Slots::Remote(rows))),
-        }
-    }
-
-    #[cfg(test)]
-    fn rules(&self) -> &RefCell<Rules<T>> {
-        &self.rules
-    }
+    fn sort(&self, items: &dyn Items, by: &[Sorter], sorted: &mut Sorted, force: bool) -> bool;
 }
 
 /// What the memos ask of the keyed state.
@@ -444,13 +333,14 @@ impl<K: 'static> Clone for Keyed<K> {
     }
 }
 
-pub(crate) struct Engine<T: 'static, K: 'static> {
+/// The rows of a widget and their items.
+pub(crate) struct Engine<K: 'static> {
     keyed: Keyed<K>,
-    items: Rc<dyn Store<T>>,
+    items: Rc<Data<K>>,
 }
 
 /// Another handle to the same rows.
-impl<T: 'static, K: 'static> Clone for Engine<T, K> {
+impl<K: 'static> Clone for Engine<K> {
     fn clone(&self) -> Self {
         Self {
             keyed: self.keyed.clone(),
@@ -459,7 +349,7 @@ impl<T: 'static, K: 'static> Clone for Engine<T, K> {
     }
 }
 
-impl<T: 'static, K: 'static> std::ops::Deref for Engine<T, K> {
+impl<K: 'static> std::ops::Deref for Engine<K> {
     type Target = Keyed<K>;
 
     fn deref(&self) -> &Keyed<K> {
@@ -467,21 +357,17 @@ impl<T: 'static, K: 'static> std::ops::Deref for Engine<T, K> {
     }
 }
 
-impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
+impl<K: Clone + Eq + Hash + 'static> Engine<K> {
     /// Create inside a mounted view, which owns the engine's memos. Set the
     /// initial sort, then call [`Keyed::start`].
-    pub fn new(
-        source: impl IntoSource<T>,
-        key: impl Fn(&T) -> K + 'static,
-        rules: Rules<T>,
-    ) -> Self {
-        Self::over(source.into_source(), Rc::new(key), rules)
+    pub fn new<T: 'static>(source: impl IntoSource<T>, key: KeyOf<K>, rules: Rules) -> Self {
+        Self::over(source.into_source().0, key, rules)
     }
 
-    /// [`new`](Self::new), once for each item type.
+    /// [`new`](Self::new), once for all item types.
     #[inline(never)]
-    fn over(source: Source<T>, key: KeyOf<T, K>, rules: Rules<T>) -> Self {
-        let (backend, id, control) = match source.0 {
+    pub fn over(source: Kind, key: KeyOf<K>, rules: Rules) -> Self {
+        let (backend, id, control) = match source {
             Kind::Local(local) => {
                 let id = local.id;
                 (Backend::Local(local), Some(id), None)
@@ -493,7 +379,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
             }
         };
         let asked = Asked::of(&rules);
-        let items = Rc::new(Typed {
+        let items = Rc::new(Data {
             backend,
             key,
             rules: RefCell::new(rules),
@@ -506,65 +392,43 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
 
     /// Reads the current rows. Tracked, like a signal. Do not call back into the
     /// engine from `f`.
-    pub fn with<R>(&self, f: impl FnOnce(Rows<'_, T, K>) -> R) -> R {
-        // A shell around `read`: there are many closures and every item type
-        // would repeat the rest for each of them.
-        let (mut f, mut result) = (Some(f), None);
-        self.read(&mut |rows| result = f.take().map(|f| f(rows)));
-        result.expect("a source reads its items once")
-    }
-
-    fn read(&self, f: &mut dyn FnMut(Rows<'_, T, K>)) {
+    pub fn with(&self, f: &mut dyn FnMut(Rows<'_, K>)) {
         let _ = self.signals.view.get();
         let core = self.core.borrow();
         self.items.read(&mut |items| f(Rows { core: &core, items }));
     }
 
+    /// Gives the item in a slot to `f`, if there is one.
+    fn at(&self, slot: Option<usize>, f: &mut dyn FnMut(&AnyItem)) {
+        let Some(slot) = slot else { return };
+        self.items.read(&mut |items| {
+            if let Some(item) = items.at(slot) {
+                f(item);
+            }
+        });
+    }
+
     /// Gives the item of a row on screen to `f`, if it is loaded. Tracked. Do
     /// not call back into the engine from `f`.
-    pub fn item(&self, row: usize, f: &mut dyn FnMut(&T)) {
-        if let Some(slot) = self.keyed.slot(row) {
-            self.items.item(slot, f);
-        }
+    pub fn item(&self, row: usize, f: &mut dyn FnMut(&AnyItem)) {
+        self.at(self.keyed.slot(row), f);
     }
 
     /// [`item`](Self::item) for a key, shown or not.
-    pub fn item_of(&self, key: &K, f: &mut dyn FnMut(&T)) {
-        if let Some(slot) = self.keyed.slot_of(key) {
-            self.items.item(slot, f);
-        }
+    pub fn item_of(&self, key: &K, f: &mut dyn FnMut(&AnyItem)) {
+        self.at(self.keyed.slot_of(key), f);
     }
 
     /// Gives `f` the items while they are read, and the slots of the rows on
     /// screen. Tracked. Do not call back into the engine from `f`.
-    pub fn read_slots(&self, f: &mut dyn FnMut(Slots<'_, T>, &[u32])) {
-        self.read(&mut |rows| f(rows.items, &rows.core.view.visible.rows));
+    pub fn read_slots(&self, f: &mut dyn FnMut(&dyn Items, &[u32])) {
+        self.with(&mut |rows| f(rows.items, &rows.core.view.visible.rows));
     }
 
-    /// Mounts a view of the item with this key, made inside the view's scope,
-    /// with a way to refresh it.
-    #[inline(never)]
-    pub fn mount(
-        &self,
-        cx: &mut TreeLayoutCx<'_>,
-        key: K,
-        make: &dyn Fn(Row<T>) -> AnyView,
-    ) -> (NodeId, Box<dyn Fn()>) {
-        let mut handle = None;
-        let node = mount_view(cx, &mut || {
-            let row = self.row(key.clone());
-            handle = Some(row);
-            make(row)
-        });
-        let row = handle.expect("a view is made once");
-        (node, Box::new(move || row.touch()))
-    }
-
-    /// The handle a row view reads this key through. Create inside the scope
-    /// that owns the view, and [`Row::touch`] it when the rows change.
-    pub fn row(&self, key: K) -> Row<T> {
+    /// What reads the item with this key, for a [`Row`].
+    pub fn reads(&self, key: K) -> ReadRow {
         let engine = self.clone();
-        Row::new(move |read| engine.item_of(&key, read))
+        Rc::new(move |read| engine.item_of(&key, read))
     }
 }
 
@@ -572,7 +436,7 @@ impl<K: Clone + Eq + Hash + 'static> Keyed<K> {
     #[inline(never)]
     fn new(
         control: Option<Rc<dyn Control>>,
-        items: Rc<dyn Items<K>>,
+        items: Rc<Data<K>>,
         local: Option<SignalId>,
         asked: Asked,
     ) -> Self {
@@ -902,93 +766,96 @@ impl<K: Clone + Eq + Hash + 'static> Keyed<K> {
     }
 }
 
-/// Mounting, once for all item types.
+/// Mounts a view of the item that `read` gives, made inside the view's scope,
+/// with a way to refresh it.
 #[inline(never)]
-fn mount_view(cx: &mut TreeLayoutCx<'_>, make: &mut dyn FnMut() -> AnyView) -> NodeId {
-    cx.mount_child(make)
+pub(crate) fn mount_row(
+    cx: &mut TreeLayoutCx<'_>,
+    read: ReadRow,
+    make: &dyn Fn(AnyRow) -> AnyView,
+) -> (NodeId, Box<dyn Fn()>) {
+    let mut handle = None;
+    let node = cx.mount_child(|| {
+        let row = AnyRow::new(read);
+        handle = Some(row);
+        make(row)
+    });
+    let row = handle.expect("a view is made once");
+    (node, Box::new(move || row.touch()))
 }
 
-/// The keys of the rows that a remote source delivers, whatever type they are.
-pub(crate) trait Places<T> {
-    /// Forgets every row.
-    fn clear(&mut self);
-    /// Gives the items of a page their slots, `None` for one past the total.
-    fn place(&mut self, page: &Page, items: &[T]) -> Vec<Option<u32>>;
-    /// How many slots there are.
-    fn len(&self) -> usize;
-}
-
-struct Placing<'a, T: 'static, K> {
-    key: &'a KeyOf<T, K>,
-    keys: &'a mut Keys<K>,
-    changed: &'a mut Changed<K>,
-}
-
-impl<T: 'static, K: Clone + Eq + Hash> Places<T> for Placing<'_, T, K> {
-    fn clear(&mut self) {
-        let old = std::mem::take(self.keys);
-        self.keys.note_changes(old, self.changed);
+impl<K: Clone + Eq + Hash> Data<K> {
+    fn read(&self, f: &mut dyn FnMut(&dyn Items)) {
+        match &self.backend {
+            Backend::Local(source) => (source.read)(f),
+            Backend::Remote(driver) => driver.read(f),
+        }
     }
 
-    fn place(&mut self, page: &Page, items: &[T]) -> Vec<Option<u32>> {
-        let key = self.key;
-        self.keys.replace(page, &|i| key(&items[i]), self.changed)
-    }
-
-    fn len(&self) -> usize {
-        self.keys.slots.len()
-    }
-}
-
-impl<T: 'static, K: Clone + Eq + Hash> Items<K> for Typed<T, K> {
+    /// The keys of a local source, or `None` when they are still `old`.
     fn keys(&self, old: &[Option<K>]) -> Option<Vec<Option<K>>> {
         let key = &self.key;
         let mut keys = None;
         self.read(&mut |items| {
-            let items = items.local();
-            let same = items.len() == old.len()
-                && items
-                    .iter()
-                    .zip(old)
-                    .all(|(item, old)| old.as_ref() == Some(&key(item)));
+            let items = || (0..items.count()).filter_map(|slot| items.at(slot));
+            let mut rest = old.iter();
+            let same = items().all(|item| {
+                rest.next()
+                    .is_some_and(|old| old.as_ref() == Some(&key(item)))
+            }) && rest.next().is_none();
             if !same {
-                keys = Some(items.iter().map(|item| Some(key(item))).collect());
+                let mut new = Vec::with_capacity(old.len());
+                new.extend(items().map(|item| Some(key(item))));
+                keys = Some(new);
             }
         });
         keys
     }
 
+    /// Places the pages a remote source delivered. Returns whether any came.
     fn deliver(&self, keys: &mut Keys<K>, changed: &mut Changed<K>) -> bool {
-        let key = &self.key;
-        match &self.backend {
-            Backend::Local(_) => false,
-            Backend::Remote(driver) => driver.deliver(&mut Placing { key, keys, changed }),
-        }
+        let Backend::Remote(driver) = &self.backend else {
+            return false;
+        };
+        driver.deliver(&mut |page| match page {
+            Some((page, items)) => {
+                let key = |i| (self.key)(items.at(i).expect("a page has all its items"));
+                (keys.replace(page, &key, changed), keys.slots.len())
+            }
+            None => {
+                let old = std::mem::take(keys);
+                keys.note_changes(old, changed);
+                (Vec::new(), 0)
+            }
+        })
     }
 
     fn sort(&self, by: &[Sorter], sorted: &mut Sorted, force: bool) -> bool {
         let mut moved = false;
         if let Some(columns) = &self.rules.borrow().columns {
-            self.read(&mut |items| moved = columns.sort(items.local(), by, sorted, force));
+            self.read(&mut |items| moved = columns.sort(items, by, sorted, force));
         }
         moved
     }
 
-    fn ask(&self, f: &mut dyn FnMut(&dyn Ask)) {
+    /// Gives `f` the answers about single items, while they are read.
+    fn ask(&self, f: &mut dyn FnMut(&Reading<'_>)) {
         let rules = &*self.rules.borrow();
         self.read(&mut |items| f(&Reading { rules, items }));
     }
 }
 
-struct Reading<'a, T> {
-    rules: &'a Rules<T>,
-    items: Slots<'a, T>,
+/// Answers about the item in a slot.
+struct Reading<'a> {
+    rules: &'a Rules,
+    items: &'a dyn Items,
 }
 
-impl<T> Ask for Reading<'_, T> {
-    #[inline]
+impl Reading<'_> {
+    /// Whether the filter and the search for `text`, if it is not empty, leave
+    /// the item.
     fn keep(&self, slot: usize, text: &str) -> bool {
-        let Some(item) = self.items.get(slot) else {
+        let Some(item) = self.items.at(slot) else {
             return false;
         };
         let rules = self.rules;
@@ -1000,19 +867,17 @@ impl<T> Ask for Reading<'_, T> {
                     .is_none_or(|matches| matches(item, text)))
     }
 
+    /// Whether the row is loaded and not disabled.
     fn enabled(&self, slot: usize) -> bool {
         let off = self.rules.disabled.as_ref();
         self.items
-            .get(slot)
+            .at(slot)
             .is_some_and(|item| off.is_none_or(|off| !off(item)))
     }
 
-    fn loaded(&self, slot: usize) -> bool {
-        self.items.get(slot).is_some()
-    }
-
+    /// The group of a loaded row.
     fn group(&self, slot: usize) -> Option<String> {
-        Some((self.rules.group.as_ref()?.label)(self.items.get(slot)?))
+        Some((self.rules.group.as_ref()?.label)(self.items.at(slot)?))
     }
 }
 
@@ -1082,7 +947,7 @@ impl<K: Clone + Eq + Hash> Model for Core<K> {
         if let Some(fold) = self.fold.as_ref().filter(|_| !groups.is_empty()) {
             self.items.ask(&mut |items| {
                 // A remote row still to come is in no group yet.
-                let late = |slot: u32| !items.loaded(slot as usize);
+                let late = |slot: u32| items.items.at(slot as usize).is_none();
                 (rows, groups) = fold(
                     std::mem::take(&mut rows),
                     std::mem::take(&mut groups),
@@ -1095,12 +960,12 @@ impl<K: Clone + Eq + Hash> Model for Core<K> {
 }
 
 /// The rows as a widget sees them. Row numbers are positions on screen.
-pub(crate) struct Rows<'a, T: 'static, K: 'static> {
+pub(crate) struct Rows<'a, K: 'static> {
     core: &'a Core<K>,
-    items: Slots<'a, T>,
+    items: &'a dyn Items,
 }
 
-impl<'a, T, K: Eq + Hash> Rows<'a, T, K> {
+impl<'a, K: Eq + Hash> Rows<'a, K> {
     pub fn len(&self) -> usize {
         self.core.view.visible.rows.len()
     }
@@ -1110,8 +975,8 @@ impl<'a, T, K: Eq + Hash> Rows<'a, T, K> {
     }
 
     /// `None` past the end and for a row that is not loaded.
-    pub fn item(&self, row: usize) -> Option<&'a T> {
-        self.items.get(self.slot(row)?)
+    pub fn item(&self, row: usize) -> Option<&'a AnyItem> {
+        self.items.at(self.slot(row)?)
     }
 
     pub fn key(&self, row: usize) -> Option<&'a K> {
@@ -1130,8 +995,8 @@ impl<'a, T, K: Eq + Hash> Rows<'a, T, K> {
     }
 
     /// The item with this key, shown or not.
-    pub fn item_of(&self, key: &K) -> Option<&'a T> {
-        self.items.get(*self.core.keys.by_key.get(key)? as usize)
+    pub fn item_of(&self, key: &K) -> Option<&'a AnyItem> {
+        self.items.at(*self.core.keys.by_key.get(key)? as usize)
     }
 
     /// The first row and label of each group.
@@ -1144,7 +1009,7 @@ impl<'a, T, K: Eq + Hash> Rows<'a, T, K> {
 pub(crate) struct RowKeys<'a, K> {
     visible: &'a Visible,
     keys: &'a Keys<K>,
-    items: &'a dyn Ask,
+    items: &'a Reading<'a>,
 }
 
 impl<'a, K: Eq + Hash> RowKeys<'a, K> {
