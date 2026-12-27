@@ -250,6 +250,17 @@ fn text_that_is_wider_than_its_widget_is_a_problem() {
 }
 
 #[test]
+fn a_control_too_narrow_for_its_parts_is_a_problem() {
+    let ui = app(600., 400., || {
+        segmented(["Day", "Week", "Month"], signal("Day")).width(20)
+    });
+    let found = problems::all(&ui.tree, None);
+    assert!(!found.is_empty());
+    // Once, and not as something that sticks out of itself.
+    assert!(found.iter().all(|p| p.kind != "overflow"), "{found:#?}");
+}
+
+#[test]
 fn text_with_more_lines_than_its_widget_has_room_for_is_a_problem() {
     let ui = app(600., 400., || {
         col![

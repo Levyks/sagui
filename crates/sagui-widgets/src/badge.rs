@@ -212,6 +212,8 @@ struct BadgeWidget {
     source: Badge,
     text: String,
     text_size: Size,
+    /// How much of the text is cut.
+    unfit: f64,
     shown_tone: BadgeTone,
 }
 
@@ -223,6 +225,7 @@ impl View for Badge {
                 source: self,
                 text: String::new(),
                 text_size: Size::ZERO,
+                unfit: 0.0,
                 shown_tone: BadgeTone::Neutral,
             },
             SmallVec::new(),
@@ -274,7 +277,12 @@ impl Widget for BadgeWidget {
         };
         let height = f64::from(caption.line_height + theme.badge.padding_y * 2.0);
         let width = lead + self.text_size.width + f64::from(theme.badge.padding_x) * 2.0;
+        self.unfit = cx.cut_off(lead + self.text_size.width, constraints);
         constraints.constrain(Size::new(width.max(height), height))
+    }
+
+    fn unfit_width(&self) -> f64 {
+        self.unfit
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {

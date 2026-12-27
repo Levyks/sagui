@@ -533,6 +533,15 @@ impl<'a> TreeLayoutCx<'a> {
         size
     }
 
+    /// How much of something `width` wide is cut off within `constraints`, for
+    /// [`Widget::unfit_width`]. Zero in a cell of a table, which cuts what is in it.
+    pub fn cut_off(&self, width: f64, constraints: BoxConstraints) -> f64 {
+        if self.tree.squeeze.is_some() {
+            return 0.0;
+        }
+        (width - constraints.max.width).max(0.0)
+    }
+
     /// Set while measuring under [`measure_squeezed`](Self::measure_squeezed).
     #[doc(hidden)]
     pub fn squeeze(&self) -> Option<Squeeze> {
@@ -1453,7 +1462,6 @@ impl Node {
 
     /// Whether a column gives it all of its width.
     #[inline(never)]
-
     fn fills_width(&self) -> bool {
         self.props.width.is_none()
             && self.props.fill_width.unwrap_or_else(|| {

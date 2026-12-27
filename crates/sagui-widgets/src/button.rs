@@ -431,6 +431,8 @@ struct ButtonWidget {
     slot: Option<Rc<Slot>>,
     /// The text as drawn where there is no room for all of it, and its width.
     short: Option<(String, f64)>,
+    /// How much of the content is cut, outside of a group.
+    unfit: f64,
 }
 
 impl Button {
@@ -456,6 +458,7 @@ impl View for Button {
             let view = ButtonWidget {
                 slot: slot.clone(),
                 short: None,
+                unfit: 0.0,
                 joined: self.variant == ButtonVariant::Secondary
                     && self.style.is_none()
                     && GROUP.with(|group| {
@@ -628,6 +631,12 @@ impl Widget for ButtonWidget {
             let width = parts.iter().sum::<f64>() + gap * present.saturating_sub(1) as f64;
             let height = self.text_size.height;
             self.content = Size::new(width, height);
+            // A group shortens the text.
+            self.unfit = if self.slot.is_some() {
+                0.0
+            } else {
+                cx.cut_off(width, constraints)
+            };
         }
         // MewUI contract: a leaf control never reports a desired size larger than the
         // constraints it was offered; painting clips the text to the arranged bounds
@@ -647,6 +656,10 @@ impl Widget for ButtonWidget {
             shorten(self, cx, b.width());
         }
     }
+    fn unfit_width(&self) -> f64 {
+        self.unfit
+    }
+
     fn child_clip(&self, b: Rect, _: usize) -> Option<sagui_core::tree::ChildClip> {
         Some(sagui_core::tree::ChildClip::rect(b))
     }

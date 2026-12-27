@@ -2,7 +2,7 @@
 
 ## 0.6.0
 
-What people write before reading the guides now does what they meant, and programs are smaller. Two changes affect the layout of an application.
+What people write before reading the guides now does what they meant, and programs are smaller. Some changes affect the layout of an application.
 
 **Smaller**
 
@@ -21,7 +21,8 @@ What people write before reading the guides now does what they meant, and progra
 - A view that only wraps another keeps its width: a list, field or card in `stack!`, `show`, `when`, `either`, `switch`, `for_each`, `border`, `drop_zone`, `toast_host`, `context_menu`, `busy_indicator` and the like fills a column as it does on its own. It shrank to its content before. `.hug_width()` on the wrapper brings that back.
 - In a row, a button, text or field without a label stands beside the box of a labelled field, not beside its label. `.align(Alignment::Start)` on the row brings everything back to the top.
 - `.h_align(..)` and `.v_align(..)` work wherever a view gets more room than it needs: in a `dock!`, a `border`, a splitter pane, the window and with `.flex(..)`. Outside of a stack, grid, column or row they did nothing without a size or maximum. Look for calls that had no effect: they move things now.
-
+- The label of a checkbox, radio button or switch wraps in the width it gets, with the mark beside its first line. It was cut off before. In a row it stays on one line, as the row gives each view its own width.
+- A `GridLength::Auto` row is as tall as the text that wraps in its cells. It had room for one line only.
 
 **Changed**
 
@@ -32,8 +33,8 @@ What people write before reading the guides now does what they meant, and progra
 - The line and the dots under the pointer in a `line_chart` glide from one time to the next, the values follow the pointer, and all of them fade in and out. They jumped before.
 - `navigation_view(..).header_beside_button()` puts the header in the row of the pane button.
 - `LinearGradient` and `RadialGradient` turn into a `Brush`, so `cx.fill_rect(bounds, gradient)` works.
-- `PaintCx::faded` paints something
- at a part of its strength, for a widget of your own in which something comes or goes.
+- `PaintCx::faded` paints something at a part of its strength, for a widget of your own in which something comes or goes.
+- `expect_no_overflow` and the overflow count of the developer tools notice text that is cut off without an ellipsis or a tooltip to say so, in a label, text block, button, badge, checkbox, radio button or switch. A test that passed may fail for it.
 - `assert_accessible` in headless tests fails for a radio button or segment without a name.
 - A widget of your own that wraps a view measures it with `TreeLayoutCx::measure_wrapped`, or calls `wraps` after measuring, to keep its width too. One that draws a label above its control returns `NodeFlags::CAPTIONED` from `initial_flags`. `NodeFlags` has 16 bits.
 
@@ -44,9 +45,7 @@ What people write before reading the guides now does what they meant, and progra
 - A hidden view takes no gap and no cell in `wrap_panel`, `uniform_grid`, `tool_bar`, `dock!` and `for_each`, as in a row or column, and leaves no line in a `button_group`.
 - The browser host and `sagui-webview` work on a page whose Content Security Policy has `style-src 'self'`. The [browser guide](crates/sagui/docs/wasm.md#put-it-on-a-page) has a whole policy that is enough.
 
-
 ## 0.5.2
-
 
 - What is dragged by holding it with a finger, such as a card or a row, comes along sooner in a browser: after 0.4 seconds, counted from the touch. It took half a second from the next frame, and who moved before that scrolled the page. On Android it also counts from the touch now.
 

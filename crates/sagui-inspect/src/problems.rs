@@ -377,6 +377,21 @@ fn find(
         let (Some(p), Some(c)) = (tree.bounds(parent), tree.bounds(child)) else {
             continue;
         };
+        if parent == child {
+            // Too narrow for what it draws itself. The text has mostly said so above.
+            let id = id_text(child);
+            if !out.iter().any(|p| p.target == id) {
+                out.push(look.problem(
+                    "overflow",
+                    child,
+                    crate::engine::line_of(tree, nodes, child),
+                    c,
+                    "is too narrow for its content".into(),
+                    "Give it more room, or .wrap() or shorten its text.",
+                ));
+            }
+            continue;
+        }
         let x = (p.x0 - c.x0).max(c.x1 - p.x1).max(0.0);
         let y = (p.y0 - c.y0).max(c.y1 - p.y1).max(0.0);
         let mut ways = Vec::new();

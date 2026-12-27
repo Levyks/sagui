@@ -61,7 +61,11 @@ own additions where MewUI is silent (notably overflow diagnostics).
    counts. Popups/overlays are excluded. Use it as a lint: nonzero means either a
    missing `scroll_viewer`/`wrap_panel`, or a missing min-size constraint.
    A control that draws its own parts counts the same way when they do not fit in
-   it: `segmented`, `radio_group`, `breadcrumbs` and the buttons of a `button_group` first give up space around
+   it, and so does text that is cut without an ellipsis or a tooltip to say so: a
+   `label`, `text_block`, `button` or `badge` in less width than it needs. Give it
+   room, `.wrap()` or a `.trimming(..)`. The label of a checkbox, radio button or
+   switch wraps by itself. `segmented`, `radio_group`, `breadcrumbs` and the
+   buttons of a `button_group` first give up space around
    their texts, then end the texts in an ellipsis, and are reported (and draw
    nothing outside themselves) only when not even the ellipses fit. A cut option
    of a `segmented`, `radio_group` or `button_group` shows its whole text when the pointer rests
@@ -216,7 +220,6 @@ While a scrollbar is shown, `scroll`, `virtual_list` and `virtual_grid` give the
 `.h_align(Alignment::Center)` (or `End`, `Start`) on a child of a column places it in the width of the column at its own size, whatever `.align(…)` the column has. A child that fills the width, with `.fill_width()` or because controls of its kind do, is given all of it and places itself inside, up to its maximum.
 
 In a row and in a line of a `wrap_panel`, `.v_align(…)` does the same up and down. Everywhere else a view gets a slot, both do: a cell of a `grid` or `uniform_grid`, a side or the rest of a `dock!`, the inside of a `border`, a pane of a splitter, the window, and the part of a row or column that `.flex(…)` gives. A view with a `max_width` or `max_height` still takes its slot up to that.
-
 
 `.centered(560.)` is short for `.fill_width().max_width(560.).h_align(Alignment::Center)`: a centred page of at most 560, which takes the whole window when that is narrower.
 

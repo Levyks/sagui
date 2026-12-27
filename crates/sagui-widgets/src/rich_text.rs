@@ -552,6 +552,8 @@ struct TextBlockWidget {
     /// Whether any line was shortened at the last measure.
     shortened: bool,
     report: Option<CutTip>,
+    /// How far a line reaches past the bounds, without a tooltip to say so.
+    unfit: f64,
 }
 
 impl TextBlock {
@@ -595,6 +597,7 @@ impl View for TextBlock {
                 own_line_height: None,
                 shortened: false,
                 report,
+                unfit: 0.0,
             };
             match selectable {
                 Some((on, mount)) => mount(tree, widget, on),
@@ -726,6 +729,11 @@ impl Widget for TextBlockWidget {
             .map(|line| line.width)
             .fold(0.0_f64, f64::max);
         let total_h = (self.cached_lines.len().max(1) as f64) * self.line_height;
+        self.unfit = if self.report.is_some() {
+            0.0
+        } else {
+            cx.cut_off(max_w + self.padding.x_value(), constraints)
+        };
         constraints.constrain(Size::new(
             max_w + self.padding.x_value(),
             total_h + self.padding.y_value(),
@@ -742,6 +750,10 @@ impl Widget for TextBlockWidget {
             || self.cached_lines.iter().any(|line| line.width > width)
             || self.cached_lines.len() as f64 * self.line_height > height;
         report(cut.then_some(self.display_text.as_str()));
+    }
+
+    fn unfit_width(&self) -> f64 {
+        self.unfit
     }
 
     fn control_box(&self, size: Size) -> (f64, f64) {
@@ -844,6 +856,10 @@ impl Selectable {
 impl Widget for Selectable {
     fn control_box(&self, size: Size) -> (f64, f64) {
         self.text.control_box(size)
+    }
+
+    fn unfit_width(&self) -> f64 {
+        self.text.unfit_width()
     }
 
     fn localization_changed(&mut self, localization: &Localization) {

@@ -6,7 +6,7 @@ use crate::CheckState;
 use crate::checkbox::CheckStyle;
 use sagui_core::animation::Lerp;
 use sagui_core::color::Color;
-use sagui_core::geometry::{Point, Rect, RoundedRect, Size};
+use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::render::PaintCx;
 use sagui_core::style::{Colors, FontFamily, FontSpec, TextStyle, Theme};
 use sagui_core::tree::{NodeFlags, TreeLayoutCx};
@@ -309,6 +309,102 @@ pub(crate) fn mark_center(bounds: Rect, width: f64, height: f64, scale: f64) -> 
         snap(bounds.x0) + width * 0.5,
         snap(bounds.y0 + (bounds.height() - height) * 0.5) + height * 0.5,
     )
+}
+
+/// Where the mark and the text of a checkbox, radio button or switch go. The text
+/// wraps in the width it gets, with the mark beside its first line.
+#[derive(Default)]
+pub(crate) struct Choice {
+    lines: Vec<String>,
+    /// The widest line, and the height of one.
+    text: Size,
+    mark: Size,
+    /// From the left of the mark to the text.
+    lead: f64,
+    font: f64,
+    pitch: f64,
+    scale: f64,
+    unfit: f64,
+}
+
+impl Choice {
+    pub fn measure(
+        &mut self,
+        cx: &TreeLayoutCx<'_>,
+        text: &str,
+        font: Option<f64>,
+        mark: Size,
+        constraints: BoxConstraints,
+    ) -> Size {
+        let theme = cx.theme();
+        self.font = font.unwrap_or_else(|| f64::from(theme.typography.body.size));
+        self.pitch = self.font * 1.4;
+        self.scale = cx.dpi_scale();
+        self.mark = mark;
+        self.lead = mark.width + f64::from(theme.check.gap);
+        let room = constraints.max.width - self.lead + 0.01;
+        let width = |line: &str| cx.measure_text(line, self.font).width;
+        self.text = cx.measure_text(text, self.font);
+        self.lines.clear();
+        if self.text.width <= room {
+            self.lines.push(text.to_owned());
+        } else {
+            self.lines = crate::rich_text::broken(text, true, &|line| width(line) <= room);
+            self.text = Size::new(
+                self.lines
+                    .iter()
+                    .map(|line| width(line))
+                    .fold(0.0, f64::max),
+                cx.measure_text("Ag", self.font).height,
+            );
+        }
+        self.unfit = cx.cut_off(self.lead + self.text.width, constraints);
+        // The first line is where the only one would be.
+        let row = labelled_height(theme, self.text.height.max(mark.height), text);
+        constraints.constrain(Size::new(self.lead + self.text.width, row + self.more()))
+    }
+
+    /// How much taller the lines after the first make it.
+    fn more(&self) -> f64 {
+        self.lines.len().saturating_sub(1) as f64 * self.pitch
+    }
+
+    /// The part of `bounds` with the mark and the first line.
+    fn row(&self, bounds: Rect) -> Rect {
+        Rect::new(bounds.x0, bounds.y0, bounds.x1, bounds.y1 - self.more())
+    }
+
+    pub fn control_box(&self, size: Size) -> (f64, f64) {
+        (0.0, size.height - self.more())
+    }
+
+    pub fn unfit_width(&self) -> f64 {
+        self.unfit
+    }
+
+    pub fn mark_center(&self, bounds: Rect) -> Point {
+        mark_center(
+            self.row(bounds),
+            self.mark.width,
+            self.mark.height,
+            self.scale,
+        )
+    }
+
+    pub fn paint_text(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
+        let c = cx.theme().colors;
+        let color = if state.contains(NodeFlags::DISABLED) {
+            c.disabled_text
+        } else {
+            c.text
+        };
+        let mut row = self.row(bounds);
+        for line in &self.lines {
+            choice_text(cx, row, self.lead, line, self.text, self.font, color);
+            row.y0 += self.pitch;
+            row.y1 += self.pitch;
+        }
+    }
 }
 
 /// The text beside a check mark, starting `inset` from the left of `bounds` and
