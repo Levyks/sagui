@@ -123,6 +123,11 @@ impl HostWindow {
         self.window.as_ref().map(|window| window.id())
     }
 
+    #[cfg(test)]
+    pub fn window(&self) -> &Window {
+        self.window.as_ref().unwrap()
+    }
+
     fn scale(&self) -> f64 {
         self.window.as_ref().map_or(1.0, |w| w.scale_factor())
     }
@@ -279,6 +284,7 @@ impl HostWindow {
                 self.used = self.tree.event_used();
             }
             WindowEvent::Touch(touch) => {
+                let pos = logical_point(touch.location, self.scale());
                 // A hold counts from the touch, and is over when its time is, also if no
                 // frame came in between.
                 self.tree.tick_timers(now);
@@ -286,7 +292,7 @@ impl HostWindow {
                     &mut self.tree,
                     map_touch_phase(touch.phase),
                     touch.id,
-                    logical_point(touch.location, self.scale()),
+                    pos,
                     now,
                     modifiers,
                 );
@@ -426,7 +432,8 @@ impl HostWindow {
         }
         // At once while widgets or a fling move.
         let wait = moves.then_some(Duration::ZERO);
-        self.schedule.presented(wait.or_else(|| tree.next_frame_in()));
+        self.schedule
+            .presented(wait.or_else(|| tree.next_frame_in()));
         tree.take_dirty_region();
         let render = lap(&mut start);
         tree.finish_frame(HostFrameTimings {

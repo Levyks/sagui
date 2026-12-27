@@ -230,8 +230,8 @@ impl WinitAppHandler {
             return;
         };
         // A browser draws no hidden tab, so there may have been no first frame.
-        if self.window.is_some() && self.tree.viewport().width <= 0.0 {
-            self.tree.layout(self.initial_size);
+        if self.main.window.is_some() && self.main.tree.viewport().width <= 0.0 {
+            self.main.tree.layout(self.initial_size);
         }
         let after = {
             let backend = self.active_backend();
@@ -248,38 +248,26 @@ impl WinitAppHandler {
                 })
             };
             let mut windows = Vec::new();
-            if let Some(window) = &self.window {
-                let picture = painter(self.background, window.scale_factor());
-                windows.push(Lent {
-                    key: window.id().into(),
-                    info: info(window, &self.tree),
-                    tree: &mut self.tree,
-                    picture,
-                });
-            }
-            let mut others: Vec<_> = Vec::new();
-            for w in &self.secondary_windows {
-                others.push(painter(None, w.window.scale_factor()));
-            }
-            for (w, picture) in self.secondary_windows.iter_mut().zip(others) {
-                windows.push(Lent {
-                    key: w.window.id().into(),
-                    info: info(&w.window, &w.tree),
-                    tree: &mut w.tree,
-                    picture,
-                });
+            for it in self.all_windows().filter(|it| !it.popup) {
+                if let Some(window) = &it.window {
+                    windows.push(Lent {
+                        key: window.id().into(),
+                        info: info(window, &it.tree),
+                        picture: painter(it.background, window.scale_factor()),
+                        tree: &mut it.tree,
+                    });
+                }
             }
             inspector.connector.answer(&mut windows)
         };
         self.inspector = Some(inspector);
-        let main = usize::from(self.window.is_some());
+        let slots = self.slots();
         for &index in &after.touched {
-            if index < main {
-                if self.process_window_commands(event_loop) {
-                    return;
-                }
-            } else if index - main < self.secondary_windows.len() {
-                self.finish_secondary_event(event_loop, index - main);
+            // One of those before it may have closed.
+            if let Some(slot) = slots.get(index).filter(|slot| self.slots().contains(slot))
+                && self.settle(event_loop, *slot, true)
+            {
+                return;
             }
         }
         if after.redraw || !after.touched.is_empty() {
@@ -308,20 +296,16 @@ impl WinitAppHandler {
     }
 
     fn nth_window(&self, index: usize) -> Option<&Arc<Window>> {
-        self.window
-            .iter()
-            .chain(self.secondary_windows.iter().map(|w| &w.window))
+        std::iter::once(&self.main)
+            .chain(&self.secondary_windows)
+            .filter_map(|it| it.window.as_ref())
             .nth(index)
     }
 
     fn repaint_for_inspector(&mut self) {
-        self.tree.invalidate_all_paint();
-        if let Some(window) = &self.window {
-            window.request_redraw();
-        }
-        for w in &mut self.secondary_windows {
-            w.tree.invalidate_all_paint();
-            w.window.request_redraw();
+        for it in self.all_windows() {
+            it.tree.invalidate_all_paint();
+            it.request_redraw();
         }
     }
 
@@ -391,13 +375,13 @@ impl WinitAppHandler {
             return false;
         }
         let key = u64::from(id);
-        let (tree, scale) = if let Some(w) = self.window.as_ref().filter(|w| w.id() == id) {
-            (&self.tree, w.scale_factor())
-        } else if let Some(w) = self.secondary_windows.iter().find(|w| w.window.id() == id) {
-            (&w.tree, w.window.scale_factor())
-        } else {
+        let others = &self.secondary_windows;
+        let mut windows = std::iter::once(&self.main).chain(others);
+        let Some(it) = windows.find(|it| it.id() == Some(id)) else {
             return false;
         };
+        let tree = &it.tree;
+        let scale = it.window.as_ref().map_or(1.0, |w| w.scale_factor());
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 let at = Point::new(position.x / scale, position.y / scale);

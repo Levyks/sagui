@@ -65,9 +65,9 @@ fn run(
 
 /// Redraws the main window `times` times without waiting out the retry delays.
 fn frames(app: &mut WinitAppHandler, el: &ActiveEventLoop, times: usize) {
-    let id = app.window.as_ref().unwrap().id();
+    let id = app.main.window.as_ref().unwrap().id();
     for _ in 0..times {
-        app.schedule.deadline = None;
+        app.main.schedule.deadline = None;
         app.window_event(el, id, WindowEvent::RedrawRequested);
     }
 }
@@ -112,7 +112,7 @@ fn failure_at_start(event_loop: &mut EventLoop<TrayUserEvent>) {
     let reports = Reports::default();
     fault::fail_creation(GDI);
     run(event_loop, &[GDI, SW], &reports, |app, _| {
-        assert_eq!(app.tree.backend_name(), Some("sw"));
+        assert_eq!(app.main.tree.backend_name(), Some("sw"));
     });
     assert_eq!(
         *reports.borrow(),
@@ -126,19 +126,18 @@ fn lost_device_recovers(event_loop: &mut EventLoop<TrayUserEvent>) {
         // Three retries, then a new renderer, which fails once and draws.
         fault::fail_frames(GDI, 5);
         frames(app, el, 4);
-        assert!(app.schedule.recreated.is_some());
-        assert_eq!(app.schedule.failures, 0);
-        let before = app.tree.performance_stats().frame_count;
+        assert!(app.main.schedule.recreated.is_some());
+        assert_eq!(app.main.schedule.failures, 0);
+        let before = app.main.tree.performance_stats().frame_count;
         frames(app, el, 2);
-        assert_eq!(app.tree.performance_stats().frame_count, before + 1);
-        assert_eq!(app.tree.backend_name(), Some("gdi"));
+        assert_eq!(app.main.tree.performance_stats().frame_count, before + 1);
+        assert_eq!(app.main.tree.backend_name(), Some("gdi"));
         // Giving up again right away counts against the backend, and a resize
         // does not make the host forget.
-        let window = app.window.clone().unwrap();
-        app.schedule.reset(&mut app.tree, &window, false);
+        app.main.reset(false);
         fault::fail_frames(GDI, 4);
         frames(app, el, 4);
-        assert_eq!(app.tree.backend_name(), Some("sw"));
+        assert_eq!(app.main.tree.backend_name(), Some("sw"));
     });
     assert_eq!(
         *reports.borrow(),
@@ -169,33 +168,33 @@ fn permanent_failure_moves_on(event_loop: &mut EventLoop<TrayUserEvent>) {
             false,
             false,
         );
-        let id = app.window.as_ref().unwrap().id();
+        let id = app.main.window.as_ref().unwrap().id();
         // A click focuses the probe and opens a popup in the window.
         frames(app, el, 1);
-        app.cursor_pos = Point::new(16., 16.);
+        app.main.cursor_pos = Point::new(16., 16.);
         app.click_hidden(el, id);
-        assert!(app.tree.has_open_popups());
-        let focused = app.tree.focused();
+        assert!(app.main.tree.has_open_popups());
+        let focused = app.main.tree.focused();
         assert!(focused.is_some());
 
         fault::fail_frames(GDI, u32::MAX);
         frames(app, el, 8);
-        assert_eq!(app.tree.backend_name(), Some("sw"));
+        assert_eq!(app.main.tree.backend_name(), Some("sw"));
         assert_eq!(app.secondary_windows[0].tree.backend_name(), Some("sw"));
         assert_eq!(app.tray_popups[0].tree.backend_name(), Some("sw"));
-        assert_eq!(app.tree.focused(), focused);
-        assert!(app.tree.has_open_popups());
+        assert_eq!(app.main.tree.focused(), focused);
+        assert!(app.main.tree.has_open_popups());
 
         // Every window draws again with its new renderer.
         let ids = [
-            app.secondary_windows[0].window.id(),
-            app.tray_popups[0].window.id(),
+            app.secondary_windows[0].window().id(),
+            app.tray_popups[0].window().id(),
         ];
         frames(app, el, 1);
         for id in ids {
             app.window_event(el, id, WindowEvent::RedrawRequested);
         }
-        assert_eq!(app.schedule.failures, 0);
+        assert_eq!(app.main.schedule.failures, 0);
         assert_eq!(app.secondary_windows[0].schedule.failures, 0);
         assert_eq!(app.tray_popups[0].schedule.failures, 0);
 
@@ -211,7 +210,7 @@ fn permanent_failure_moves_on(event_loop: &mut EventLoop<TrayUserEvent>) {
                 builder: Box::new(|tree| tree.insert_widget(Asks(answer), Default::default())),
             },
         );
-        let asking = app.secondary_windows[1].window.id();
+        let asking = app.secondary_windows[1].window().id();
         app.window_event(el, asking, WindowEvent::RedrawRequested);
         app.secondary_windows[1].cursor_pos = Point::new(16., 16.);
         app.click_hidden(el, asking);
@@ -235,15 +234,15 @@ fn all_backends_failing(event_loop: &mut EventLoop<TrayUserEvent>) {
             because("sw", &format!("every render backend failed: {INJECTED}"))
         );
         // It waits, it does not spin.
-        let wait = app.schedule.deadline.expect("keeps trying") - Instant::now();
+        let wait = app.main.schedule.deadline.expect("keeps trying") - Instant::now();
         assert!(wait > SLOW_RETRY / 2 && wait <= SLOW_RETRY);
-        assert!(!app.schedule.ready());
+        assert!(!app.main.schedule.ready());
 
         fault::clear();
         frames(app, el, 1);
         assert_eq!(log.borrow().len(), 4, "{log:?}");
         assert_eq!(log.borrow()[3].1.as_deref(), Some("rendering works again"));
-        assert_eq!(app.schedule.failures, 0);
+        assert_eq!(app.main.schedule.failures, 0);
     });
 }
 
@@ -260,9 +259,9 @@ fn later_window_which_cannot_be_made(event_loop: &mut EventLoop<TrayUserEvent>) 
                 builder: Box::new(|tree| Probe::Secondary.build(tree)),
             },
         );
-        let id = app.secondary_windows[0].window.id();
+        let id = app.secondary_windows[0].window().id();
         app.window_event(el, id, WindowEvent::RedrawRequested);
-        assert_eq!(app.tree.backend_name(), Some("sw"));
+        assert_eq!(app.main.tree.backend_name(), Some("sw"));
         assert_eq!(app.secondary_windows[0].tree.backend_name(), Some("sw"));
         app.secondary_windows.clear();
     });
@@ -280,16 +279,16 @@ fn direct2d(event_loop: &mut EventLoop<TrayUserEvent>) {
         |app, el| {
             fault::fail_frames(RenderBackend::Direct2D, 4);
             frames(app, el, 4);
-            let before = app.tree.performance_stats().frame_count;
+            let before = app.main.tree.performance_stats().frame_count;
             frames(app, el, 1);
-            assert_eq!(app.tree.performance_stats().frame_count, before + 1);
-            assert_eq!(app.tree.backend_name(), Some("d2d"));
+            assert_eq!(app.main.tree.performance_stats().frame_count, before + 1);
+            assert_eq!(app.main.tree.backend_name(), Some("d2d"));
             fault::fail_frames(RenderBackend::Direct2D, u32::MAX);
             frames(app, el, 8);
-            assert_eq!(app.tree.backend_name(), Some("gdi"));
-            let before = app.tree.performance_stats().frame_count;
+            assert_eq!(app.main.tree.backend_name(), Some("gdi"));
+            let before = app.main.tree.performance_stats().frame_count;
             frames(app, el, 1);
-            assert_eq!(app.tree.performance_stats().frame_count, before + 1);
+            assert_eq!(app.main.tree.performance_stats().frame_count, before + 1);
         },
     );
 }

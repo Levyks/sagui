@@ -174,12 +174,10 @@ impl<'a> At<'a> {
         let node = self.node();
         if self.focused() {
             Shown::Yes
-        } else if node.is_hidden() {
+        } else if node.is_hidden() || self.above().is_some_and(|above| above.shown() == Shown::No) {
             Shown::No
         } else if matches!(node.role(), Role::GenericContainer | Role::TextRun) {
             Shown::Children
-        } else if self.above().is_some_and(|above| above.shown() == Shown::No) {
-            Shown::No
         } else {
             Shown::Yes
         }

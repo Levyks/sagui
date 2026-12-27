@@ -6,12 +6,11 @@
 //! failing backends cannot take turns. Once all have failed, one is tried every
 //! few seconds.
 
+use crate::WinitAppHandler;
 use crate::backend::{RenderBackend, WindowRenderer};
-use crate::sys::window::Window;
-use crate::{FrameSchedule, WinitAppHandler};
+use crate::host_window::HostWindow;
+use crate::sys::window::WindowId;
 use sagui_core::render::FrameError;
-use sagui_core::tree::UiTree;
-use std::sync::Arc;
 use std::time::Duration;
 use web_time::Instant;
 
@@ -30,59 +29,29 @@ const ONE_RENDERER: bool = std::mem::size_of::<RenderBackend>() == 0;
 pub(crate) enum Slot {
     Main,
     Secondary(usize),
-    #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
     Popup(usize),
 }
 
-struct Parts<'a> {
-    window: Option<&'a Arc<Window>>,
-    renderer: Option<&'a mut WindowRenderer>,
-    tree: &'a mut UiTree,
-    schedule: &'a mut FrameSchedule,
-}
-
 impl WinitAppHandler {
-    fn slots(&self) -> Vec<Slot> {
-        #[allow(unused_mut)]
-        let mut slots: Vec<Slot> = self
-            .window
-            .iter()
-            .map(|_| Slot::Main)
-            .chain((0..self.secondary_windows.len()).map(Slot::Secondary))
-            .collect();
-        #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
-        slots.extend((0..self.tray_popups.len()).map(Slot::Popup));
-        slots
+    /// All windows that are there.
+    pub(crate) fn slots(&self) -> Vec<Slot> {
+        let main = self.main.window.iter().map(|_| Slot::Main);
+        main.chain((0..self.secondary_windows.len()).map(Slot::Secondary))
+            .chain((0..self.tray_popups.len()).map(Slot::Popup))
+            .collect()
     }
 
-    fn parts(&mut self, slot: Slot) -> Parts<'_> {
+    pub(crate) fn at(&mut self, slot: Slot) -> &mut HostWindow {
         match slot {
-            Slot::Main => Parts {
-                window: self.window.as_ref(),
-                renderer: self.renderer.as_mut(),
-                tree: &mut self.tree,
-                schedule: &mut self.schedule,
-            },
-            Slot::Secondary(index) => {
-                let it = &mut self.secondary_windows[index];
-                Parts {
-                    window: Some(&it.window),
-                    renderer: Some(&mut it.renderer),
-                    tree: &mut it.tree,
-                    schedule: &mut it.schedule,
-                }
-            }
-            #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
-            Slot::Popup(index) => {
-                let it = &mut self.tray_popups[index];
-                Parts {
-                    window: Some(&it.window),
-                    renderer: Some(&mut it.renderer),
-                    tree: &mut it.tree,
-                    schedule: &mut it.schedule,
-                }
-            }
+            Slot::Main => &mut self.main,
+            Slot::Secondary(index) => &mut self.secondary_windows[index],
+            Slot::Popup(index) => &mut self.tray_popups[index],
         }
+    }
+
+    pub(crate) fn slot_of(&mut self, id: WindowId) -> Option<Slot> {
+        let mut slots = self.slots().into_iter();
+        slots.find(|slot| self.at(*slot).id() == Some(id))
     }
 
     /// Makes the renderer of one window from scratch. The old one goes first,
@@ -90,8 +59,8 @@ impl WinitAppHandler {
     fn rebuild(&mut self, slot: Slot, backend: RenderBackend) -> bool {
         let font_family = self.font_family.clone();
         let font_bytes = self.font_bytes.clone();
-        let parts = self.parts(slot);
-        let (Some(window), Some(renderer)) = (parts.window, parts.renderer) else {
+        let parts = self.at(slot);
+        let (Some(window), Some(renderer)) = (&parts.window, &mut parts.renderer) else {
             return false;
         };
         let size = window.inner_size();
@@ -119,7 +88,7 @@ impl WinitAppHandler {
             }
             let measurer =
                 backend.create_text_measurer(self.font_family.as_deref(), self.font_bytes.clone());
-            let parts = self.parts(slot);
+            let parts = self.at(slot);
             parts.tree.set_text_measurer(measurer);
             parts.tree.set_backend_name(backend.name());
         }
@@ -128,12 +97,12 @@ impl WinitAppHandler {
     /// Starts every window's retries over and draws them again, after `delay`.
     fn draw_again(&mut self, delay: Option<Duration>) {
         for slot in self.slots() {
-            let parts = self.parts(slot);
+            let parts = self.at(slot);
             parts.schedule.failures = u8::from(delay.is_some());
             parts.schedule.deadline = delay.map(|delay| Instant::now() + delay);
             parts.tree.invalidate_all_paint();
             if delay.is_none()
-                && let Some(window) = parts.window
+                && let Some(window) = &parts.window
             {
                 window.request_redraw();
             }
@@ -164,18 +133,18 @@ impl WinitAppHandler {
             return;
         }
         let active = self.active_backend();
-        let schedule = self.parts(slot).schedule;
+        let schedule = &mut self.at(slot).schedule;
         if schedule
             .recreated
             .is_none_or(|at| at.elapsed() >= GIVES_UP_AGAIN)
         {
             schedule.recreated = Some(Instant::now());
             if self.rebuild(slot, active) {
-                let parts = self.parts(slot);
+                let parts = self.at(slot);
                 parts.schedule.failures = 0;
                 parts.schedule.deadline = None;
                 parts.tree.invalidate_all_paint();
-                if let Some(window) = parts.window {
+                if let Some(window) = &parts.window {
                     window.request_redraw();
                 }
                 return;
@@ -202,7 +171,7 @@ impl WinitAppHandler {
                 eprintln!("sagui: {reason}; drawing with '{}' instead", next.name());
                 self.adopt(next, Some(slot));
                 for slot in self.slots() {
-                    self.parts(slot).schedule.recreated = None;
+                    self.at(slot).schedule.recreated = None;
                 }
                 self.draw_again(None);
                 self.report_backend(Some(&reason));

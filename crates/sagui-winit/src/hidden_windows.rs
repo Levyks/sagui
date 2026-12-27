@@ -4,8 +4,8 @@ use super::*;
 use crate::sys::event::{DeviceId, Ime, MouseButton as NativeMouseButton};
 use sagui_core::{
     command::{KeyChord, KeySequence, StandardCommands},
-    event::{ImeEvent, Propagation},
-    geometry::BoxConstraints,
+    event::{Event, ImeEvent, Propagation},
+    geometry::{BoxConstraints, Point, Rect},
     id::NodeId,
     reactive::{IntoReactive, RwSignal},
     render::PaintCx,
@@ -134,9 +134,9 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
             return;
         }
         // Without an `App::theme` signal the tree starts on the OS theme.
-        app.tree.set_theme(marked());
+        app.main.tree.set_theme(marked());
         app.resumed(el);
-        let main = app.window.as_ref().expect("main window");
+        let main = app.main.window.as_ref().expect("main window");
         let os = main.theme().expect("Windows reports a theme");
         // `set_theme` holds until the system changes the theme, which a light
         // system does not.
@@ -144,17 +144,17 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
             crate::sys::window::Theme::Light => marked(),
             crate::sys::window::Theme::Dark => builtin(os),
         };
-        assert_eq!(app.tree.theme(), expected, "startup theme");
+        assert_eq!(app.main.tree.theme(), expected, "startup theme");
         assert_eq!(main.is_visible(), Some(false));
         let id = main.id();
         app.window_event(el, id, WindowEvent::RedrawRequested);
-        assert_eq!(app.tree.performance_stats().frame_count, 1);
-        app.cursor_pos = Point::new(16., 16.);
+        assert_eq!(app.main.tree.performance_stats().frame_count, 1);
+        app.main.cursor_pos = Point::new(16., 16.);
         app.click_hidden(el, id);
         let secondary = &mut app.secondary_windows[0];
-        let second = secondary.window.id();
+        let second = secondary.window().id();
         assert_ne!(id, second);
-        assert_eq!(secondary.window.is_visible(), Some(false));
+        assert_eq!(secondary.window().is_visible(), Some(false));
         secondary.cursor_pos = Point::new(16., 16.);
         // A file dialog belongs to the window that has the focus.
         #[cfg(feature = "dialogs")]
@@ -181,7 +181,7 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
                 },
             );
         }
-        assert_eq!(app.cursor_shown, CursorIcon::Pointer);
+        assert_eq!(app.main.cursor_shown, CursorIcon::Pointer);
         assert_eq!(app.secondary_windows[0].cursor_shown, CursorIcon::Text);
         // `App::on_file_drop` hears of a file wherever it was dropped.
         for window in [id, second] {
@@ -190,7 +190,7 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
         assert_eq!(self.dropped.get(), 2);
         app.click_hidden(el, second);
         assert!(app.secondary_windows[0].tree.has_open_popups());
-        assert!(!app.tree.has_open_popups());
+        assert!(!app.main.tree.has_open_popups());
         app.window_event(el, second, WindowEvent::Focused(false));
         assert!(!app.secondary_windows[0].tree.has_open_popups());
 
@@ -211,24 +211,24 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
         if !dispatched {
             return;
         }
-        let main = app.window.as_ref().unwrap().id();
-        let child = app.secondary_windows[0].window.id();
+        let main = app.main.window.as_ref().unwrap().id();
+        let child = app.secondary_windows[0].window().id();
         assert!(self.trigger.get());
-        assert!(app.tree.needs_redraw());
+        assert!(app.main.tree.needs_redraw());
         app.window_event(el, main, WindowEvent::RedrawRequested);
         assert!(
-            app.schedule.deadline.is_some(),
+            app.main.schedule.deadline.is_some(),
             "new worker-driven animation must schedule its next frame"
         );
         app.window_event(el, main, WindowEvent::RedrawRequested);
         assert!(
-            app.schedule.deadline.is_none(),
+            app.main.schedule.deadline.is_none(),
             "completed animation must go idle"
         );
         // Commands produced by IME input must be drained on the same event.
         app.send_ime(el, child, "open");
         assert_eq!(app.secondary_windows.len(), 2);
-        let nested = app.secondary_windows[1].window.id();
+        let nested = app.secondary_windows[1].window().id();
         app.window_event(el, nested, WindowEvent::CloseRequested);
         app.window_event(el, nested, WindowEvent::CloseRequested);
         assert_eq!(
@@ -247,16 +247,16 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
             false,
         );
         let popup = &mut app.tray_popups[0];
-        assert_eq!(popup.window.is_visible(), Some(false));
+        assert_eq!(popup.window().is_visible(), Some(false));
         popup.cursor_pos = Point::new(8., 8.);
-        let id = popup.window.id();
+        let id = popup.window().id();
         app.click_hidden(el, id);
         assert!(app.tray_popups.is_empty());
         assert_eq!(app.secondary_windows.len(), 2);
         assert!(
             app.secondary_windows
                 .iter()
-                .all(|w| w.window.is_visible() == Some(false))
+                .all(|w| w.window().is_visible() == Some(false))
         );
 
         #[cfg(feature = "tray")]
@@ -268,9 +268,9 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
             let action = TrayMenuItem::action("Apply", move || task.set(task.get() + 1));
             app.open_rendered_tray_menu(el, 240., 160., vec![action], None);
             let popup = &mut app.tray_popups[0];
-            assert_eq!(popup.window.is_visible(), Some(false));
+            assert_eq!(popup.window().is_visible(), Some(false));
             popup.cursor_pos = Point::new(10., 10.);
-            let popup_id = popup.window.id();
+            let popup_id = popup.window().id();
             app.click_hidden(el, popup_id);
             assert_eq!(runs.get(), 1);
             assert!(app.tray_popups.is_empty());
@@ -296,11 +296,11 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
 
         #[cfg(all(feature = "locale-en", feature = "locale-pt-br"))]
         {
-            assert_eq!(app.tree.language_tag(), Some("en-US"));
+            assert_eq!(app.main.tree.language_tag(), Some("en-US"));
             self.locale
                 .set(sagui_core::localization::packs::brazilian_portuguese());
             app.request_reactive_redraws();
-            assert_eq!(app.tree.language_tag(), Some("pt-BR"));
+            assert_eq!(app.main.tree.language_tag(), Some("pt-BR"));
             assert_eq!(app.secondary_windows[0].tree.language_tag(), Some("pt-BR"));
         }
         // From a light system, whatever this machine is set to.
@@ -309,7 +309,7 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
             main,
             WindowEvent::ThemeChanged(crate::sys::window::Theme::Light),
         );
-        app.tree.set_theme(Theme::sagui().dark());
+        app.main.tree.set_theme(Theme::sagui().dark());
         app.request_reactive_redraws();
         app.window_event(el, child, WindowEvent::RedrawRequested);
         assert_eq!(app.secondary_windows[0].tree.theme(), Theme::sagui().dark());
@@ -317,14 +317,14 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
         use crate::sys::window::Theme::{Dark, Light};
         for os in [Dark, Light, Dark] {
             app.window_event(el, child, WindowEvent::ThemeChanged(os));
-            assert_eq!(app.tree.theme(), builtin(os));
+            assert_eq!(app.main.tree.theme(), builtin(os));
             assert_eq!(app.secondary_windows[0].tree.theme(), builtin(os));
         }
 
         for id in [main, child] {
             let frame = |app: &WinitAppHandler| {
                 if id == main {
-                    app.tree.performance_stats().frame_count
+                    app.main.tree.performance_stats().frame_count
                 } else {
                     app.secondary_windows[0]
                         .tree
@@ -344,7 +344,7 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
         assert_eq!(app.secondary_windows.len(), 1);
         app.window_event(
             el,
-            app.secondary_windows[0].window.id(),
+            app.secondary_windows[0].window().id(),
             WindowEvent::CloseRequested,
         );
         assert!(app.secondary_windows.is_empty());
@@ -354,7 +354,7 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
         app.send_ime(el, main, "close");
         assert!(!el.exiting());
         assert_eq!(self.close_count.get(), 2);
-        assert!(!app.tree.close_requested());
+        assert!(!app.main.tree.close_requested());
         app.about_to_wait(el);
         assert_eq!(el.control_flow(), ControlFlow::Wait);
         app.send_ime(el, main, "close");
@@ -497,7 +497,7 @@ fn hidden_native_window_lifecycle() {
     exit_case.app.hidden = true;
     event_loop.run_app_on_demand(&mut exit_case).unwrap();
     assert!(exit_case.app.initialized);
-    assert!(exit_case.app.window.is_none() && exit_case.app.renderer.is_none());
+    assert!(exit_case.app.main.window.is_none() && exit_case.app.main.renderer.is_none());
 
     let mut windowless = ShutdownCase {
         app: WinitAppHandler::new(
@@ -510,7 +510,7 @@ fn hidden_native_window_lifecycle() {
     };
     windowless.app.hidden = true;
     event_loop.run_app_on_demand(&mut windowless).unwrap();
-    assert!(windowless.app.initialized && windowless.app.window.is_none());
+    assert!(windowless.app.initialized && windowless.app.main.window.is_none());
 
     // A mounted view gets the host dispatcher, and the loop wakes for a
     // debounced callback without any input.
@@ -633,14 +633,14 @@ impl ApplicationHandler<TrayUserEvent> for BoundThemeCase {
             false,
             false,
         );
-        let main = app.window.as_ref().unwrap().id();
+        let main = app.main.window.as_ref().unwrap().id();
         let check = |app: &WinitAppHandler, expected: Theme| {
-            assert_eq!(app.tree.theme(), expected, "main");
+            assert_eq!(app.main.tree.theme(), expected, "main");
             assert_eq!(app.secondary_windows[0].tree.theme(), expected, "secondary");
             assert_eq!(app.tray_popups[0].tree.theme(), expected, "popup");
         };
-        let child = app.secondary_windows[0].window.id();
-        let popup = app.tray_popups[0].window.id();
+        let child = app.secondary_windows[0].window().id();
+        let popup = app.tray_popups[0].window().id();
         check(app, self.theme.get_untracked());
         for os in [
             crate::sys::window::Theme::Light,
@@ -653,14 +653,14 @@ impl ApplicationHandler<TrayUserEvent> for BoundThemeCase {
         }
         // The title bar follows the theme's `dark` flag, not the OS.
         use crate::sys::window::Theme as Native;
-        let window = app.window.as_ref().unwrap();
+        let window = app.main.window.as_ref().unwrap();
         assert_eq!(window.theme(), Some(Native::Light));
-        assert_eq!(app.title_theme, Some(Native::Light));
+        assert_eq!(app.main.title_theme, Some(Native::Light));
         assert_eq!(app.secondary_windows[0].title_theme, Some(Native::Light));
         self.theme.set(marked().dark());
         app.request_reactive_redraws();
         check(app, marked().dark());
-        assert_eq!(app.title_theme, Some(Native::Dark));
+        assert_eq!(app.main.title_theme, Some(Native::Dark));
         assert_eq!(app.secondary_windows[0].title_theme, Some(Native::Dark));
         self.completed = true;
         el.exit();
@@ -680,7 +680,7 @@ impl ApplicationHandler<TrayUserEvent> for ForcedModeCase {
             return;
         }
         app.resumed(el);
-        let window = app.window.as_ref().unwrap();
+        let window = app.main.window.as_ref().unwrap();
         assert_eq!(window.theme(), Some(crate::sys::window::Theme::Dark));
         let id = window.id();
         for os in [
@@ -688,7 +688,7 @@ impl ApplicationHandler<TrayUserEvent> for ForcedModeCase {
             crate::sys::window::Theme::Dark,
         ] {
             app.window_event(el, id, WindowEvent::ThemeChanged(os));
-            assert_eq!(app.tree.theme(), Theme::sagui().dark());
+            assert_eq!(app.main.tree.theme(), Theme::sagui().dark());
         }
         self.completed = true;
         el.exit();
@@ -711,7 +711,10 @@ impl ApplicationHandler<TrayUserEvent> for ShutdownCase {
                 "windowless startup without a tray must not hang"
             );
         } else {
-            assert_eq!(self.app.window.as_ref().unwrap().is_visible(), Some(false));
+            assert_eq!(
+                self.app.main.window.as_ref().unwrap().is_visible(),
+                Some(false)
+            );
         }
     }
     fn user_event(&mut self, el: &ActiveEventLoop, event: TrayUserEvent) {

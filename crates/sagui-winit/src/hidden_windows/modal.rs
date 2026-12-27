@@ -49,11 +49,11 @@ impl Case {
     /// The window the frames are of.
     fn parts(&mut self) -> (&mut UiTree, &mut FrameSchedule, Arc<Window>) {
         match self.app.secondary_windows.first_mut() {
-            Some(w) if self.secondary => (&mut w.tree, &mut w.schedule, w.window.clone()),
+            Some(w) if self.secondary => (&mut w.tree, &mut w.schedule, w.window.clone().unwrap()),
             _ => (
-                &mut self.app.tree,
-                &mut self.app.schedule,
-                self.app.window.clone().unwrap(),
+                &mut self.app.main.tree,
+                &mut self.app.main.schedule,
+                self.app.main.window.clone().unwrap(),
             ),
         }
     }
@@ -77,7 +77,7 @@ impl ApplicationHandler<TrayUserEvent> for Case {
             );
         }
         // Every window is painted once, so that none has anything new to show.
-        let main = self.app.window.clone().unwrap();
+        let main = self.app.main.window.clone().unwrap();
         let (_, _, window) = self.parts();
         for id in [main.id(), window.id()] {
             self.app.window_event(el, id, WindowEvent::RedrawRequested);
@@ -122,11 +122,11 @@ impl ApplicationHandler<TrayUserEvent> for Case {
                 self.app.send_ime(el, window.id(), "close");
                 assert!(self.app.secondary_windows.is_empty());
             }
-            let main = self.app.window.clone().unwrap();
+            let main = self.app.main.window.clone().unwrap();
             send(&main, self.exit);
             assert!(!active() && !timer_runs());
-            let fired = debounce(&mut self.app.tree);
-            self.app.schedule.presented(Some(Duration::ZERO));
+            let fired = debounce(&mut self.app.main.tree);
+            self.app.main.schedule.presented(Some(Duration::ZERO));
             self.after = Some((fired, Instant::now() + Duration::from_millis(150)));
         }
     }
@@ -151,7 +151,7 @@ impl ApplicationHandler<TrayUserEvent> for Case {
             el.set_control_flow(ControlFlow::WaitUntil(*until));
             return;
         }
-        assert!(!fired.get() && self.app.schedule.deadline.is_some());
+        assert!(!fired.get() && self.app.main.schedule.deadline.is_some());
         assert!(!timer_runs());
         self.completed = true;
         self.app.user_event(el, TrayUserEvent::Shutdown);
