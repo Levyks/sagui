@@ -5,6 +5,7 @@ use super::DragProps;
 use super::{UiTree, View};
 use crate::event::{DragData, DragDropEffects, DropInfo};
 use crate::geometry::Insets;
+use crate::held::Owned;
 use crate::id::{NodeId, SignalId};
 use crate::reactive::{self, IntoReactive, ReactiveProp};
 use crate::style::Alignment;
@@ -282,14 +283,14 @@ impl NodeProps {
 /// Builder wrapper returned by [`ViewExt`] methods to attach universal [`NodeProps`] to any [`View`].
 pub struct StyledView<V> {
     inner: V,
-    apply: Box<dyn FnOnce(&mut NodeProps)>,
+    apply: Owned<dyn FnOnce(&mut NodeProps)>,
     node_ref: Option<NodeRef>,
 }
 
 impl<V: View> View for StyledView<V> {
     fn build(self, tree: &mut UiTree) -> NodeId {
         let id = self.inner.build(tree);
-        tree.modify_node_props(id, self.apply);
+        tree.modify_node_props(id, self.apply.into_inner());
         if let Some(r) = self.node_ref {
             r.bind(tree, id);
         }
@@ -305,9 +306,9 @@ pub trait ViewExt: View + Sized {
         let prop = value.into_reactive();
         StyledView {
             inner: self,
-            apply: Box::new(move |p| {
+            apply: Owned::new(Box::new(move |p| {
                 p.visible_prop = Some(prop);
-            }),
+            })),
             node_ref: None,
         }
     }
@@ -335,9 +336,9 @@ pub trait ViewExt: View + Sized {
         let prop = value.into_reactive();
         StyledView {
             inner: self,
-            apply: Box::new(move |p| {
+            apply: Owned::new(Box::new(move |p| {
                 p.bindings.set().clip_to_bounds = Some(prop);
-            }),
+            })),
             node_ref: None,
         }
     }
@@ -347,9 +348,9 @@ pub trait ViewExt: View + Sized {
         let prop = value.into_reactive();
         StyledView {
             inner: self,
-            apply: Box::new(move |p| {
+            apply: Owned::new(Box::new(move |p| {
                 p.enabled_prop = Some(prop);
-            }),
+            })),
             node_ref: None,
         }
     }
@@ -359,13 +360,13 @@ pub trait ViewExt: View + Sized {
         let prop = value.into_reactive();
         StyledView {
             inner: self,
-            apply: Box::new(move |p| {
+            apply: Owned::new(Box::new(move |p| {
                 let inverted =
                     ReactiveProp::Dynamic(crate::held::Shared::new(std::rc::Rc::new(move || {
                         !prop.eval()
                     })));
                 p.enabled_prop = Some(inverted);
-            }),
+            })),
             node_ref: None,
         }
     }
@@ -375,7 +376,9 @@ pub trait ViewExt: View + Sized {
         let source = value.into_reactive();
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.set().margin = Some(source)),
+            apply: Owned::new(Box::new(move |props| {
+                props.bindings.set().margin = Some(source)
+            })),
             node_ref: None,
         }
     }
@@ -390,10 +393,10 @@ pub trait ViewExt: View + Sized {
         let second = second.into_reactive();
         StyledView {
             inner: self,
-            apply: Box::new(move |props| {
+            apply: Owned::new(Box::new(move |props| {
                 props.bindings.set().h_align = Some(first);
                 props.bindings.set().v_align = Some(second);
-            }),
+            })),
             node_ref: None,
         }
     }
@@ -403,7 +406,9 @@ pub trait ViewExt: View + Sized {
         let source = value.into_reactive();
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.set().h_align = Some(source)),
+            apply: Owned::new(Box::new(move |props| {
+                props.bindings.set().h_align = Some(source)
+            })),
             node_ref: None,
         }
     }
@@ -413,7 +418,9 @@ pub trait ViewExt: View + Sized {
         let source = value.into_reactive();
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.set().v_align = Some(source)),
+            apply: Owned::new(Box::new(move |props| {
+                props.bindings.set().v_align = Some(source)
+            })),
             node_ref: None,
         }
     }
@@ -435,7 +442,9 @@ pub trait ViewExt: View + Sized {
         let source = dimension(value);
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.set().width = Some(source)),
+            apply: Owned::new(Box::new(move |props| {
+                props.bindings.set().width = Some(source)
+            })),
             node_ref: None,
         }
     }
@@ -445,7 +454,9 @@ pub trait ViewExt: View + Sized {
         let source = dimension(value);
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.set().height = Some(source)),
+            apply: Owned::new(Box::new(move |props| {
+                props.bindings.set().height = Some(source)
+            })),
             node_ref: None,
         }
     }
@@ -457,7 +468,9 @@ pub trait ViewExt: View + Sized {
             .map(|size| size.map(|size| size.max(0.0)));
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.set().width = Some(source)),
+            apply: Owned::new(Box::new(move |props| {
+                props.bindings.set().width = Some(source)
+            })),
             node_ref: None,
         }
     }
@@ -469,7 +482,9 @@ pub trait ViewExt: View + Sized {
             .map(|size| size.map(|size| size.max(0.0)));
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.set().height = Some(source)),
+            apply: Owned::new(Box::new(move |props| {
+                props.bindings.set().height = Some(source)
+            })),
             node_ref: None,
         }
     }
@@ -484,10 +499,10 @@ pub trait ViewExt: View + Sized {
         let second = dimension(second);
         StyledView {
             inner: self,
-            apply: Box::new(move |props| {
+            apply: Owned::new(Box::new(move |props| {
                 props.bindings.set().width = Some(first);
                 props.bindings.set().height = Some(second);
-            }),
+            })),
             node_ref: None,
         }
     }
@@ -502,10 +517,10 @@ pub trait ViewExt: View + Sized {
         let second = dimension(second);
         StyledView {
             inner: self,
-            apply: Box::new(move |props| {
+            apply: Owned::new(Box::new(move |props| {
                 props.bindings.set().min_width = Some(first);
                 props.bindings.set().min_height = Some(second);
-            }),
+            })),
             node_ref: None,
         }
     }
@@ -520,10 +535,10 @@ pub trait ViewExt: View + Sized {
         let second = dimension(second);
         StyledView {
             inner: self,
-            apply: Box::new(move |props| {
+            apply: Owned::new(Box::new(move |props| {
                 props.bindings.set().max_width = Some(first);
                 props.bindings.set().max_height = Some(second);
-            }),
+            })),
             node_ref: None,
         }
     }
@@ -533,7 +548,9 @@ pub trait ViewExt: View + Sized {
         let source = dimension(value);
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.set().min_width = Some(source)),
+            apply: Owned::new(Box::new(move |props| {
+                props.bindings.set().min_width = Some(source)
+            })),
             node_ref: None,
         }
     }
@@ -543,7 +560,9 @@ pub trait ViewExt: View + Sized {
         let source = dimension(value);
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.set().max_width = Some(source)),
+            apply: Owned::new(Box::new(move |props| {
+                props.bindings.set().max_width = Some(source)
+            })),
             node_ref: None,
         }
     }
@@ -553,7 +572,9 @@ pub trait ViewExt: View + Sized {
         let source = dimension(value);
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.set().min_height = Some(source)),
+            apply: Owned::new(Box::new(move |props| {
+                props.bindings.set().min_height = Some(source)
+            })),
             node_ref: None,
         }
     }
@@ -563,7 +584,9 @@ pub trait ViewExt: View + Sized {
         let source = dimension(value);
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.set().max_height = Some(source)),
+            apply: Owned::new(Box::new(move |props| {
+                props.bindings.set().max_height = Some(source)
+            })),
             node_ref: None,
         }
     }
@@ -573,7 +596,9 @@ pub trait ViewExt: View + Sized {
         let source = value.into_reactive().map(Some);
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.set().cursor = Some(source)),
+            apply: Owned::new(Box::new(move |props| {
+                props.bindings.set().cursor = Some(source)
+            })),
             node_ref: None,
         }
     }
@@ -583,11 +608,11 @@ pub trait ViewExt: View + Sized {
         let source = value.into_reactive().map(Some);
         StyledView {
             inner: self,
-            apply: Box::new(move |props| {
+            apply: Owned::new(Box::new(move |props| {
                 props.bindings.set().tooltip_text = Some(source);
                 let tooltip = super::Tooltip::text(String::new());
                 props.tooltip = Some(std::rc::Rc::new(tooltip));
-            }),
+            })),
             node_ref: None,
         }
     }
@@ -603,7 +628,7 @@ pub trait ViewExt: View + Sized {
         let label = label.into_reactive();
         StyledView {
             inner: self,
-            apply: Box::new(move |p| match label {
+            apply: Owned::new(Box::new(move |p| match label {
                 ReactiveProp::Static(label) => {
                     p.accessible_label = Some(label);
                     if let Some(bound) = p.bindings.0.as_deref_mut() {
@@ -611,7 +636,7 @@ pub trait ViewExt: View + Sized {
                     }
                 }
                 label => p.bindings.set().accessible_label = Some(label.map(Some)),
-            }),
+            })),
             node_ref: None,
         }
     }
@@ -619,7 +644,7 @@ pub trait ViewExt: View + Sized {
         let id = id.into();
         StyledView {
             inner: self,
-            apply: Box::new(move |p| p.test_id = Some(id)),
+            apply: Owned::new(Box::new(move |p| p.test_id = Some(id))),
             node_ref: None,
         }
     }
@@ -628,7 +653,7 @@ pub trait ViewExt: View + Sized {
         let weight = weight.into_reactive();
         StyledView {
             inner: self,
-            apply: Box::new(move |p| p.bindings.set().flex = Some(weight)),
+            apply: Owned::new(Box::new(move |p| p.bindings.set().flex = Some(weight))),
             node_ref: None,
         }
     }
@@ -636,7 +661,7 @@ pub trait ViewExt: View + Sized {
     fn fill_width(self) -> StyledView<Self> {
         StyledView {
             inner: self,
-            apply: Box::new(move |p| p.fill_width = Some(true)),
+            apply: Owned::new(Box::new(move |p| p.fill_width = Some(true))),
             node_ref: None,
         }
     }
@@ -648,11 +673,11 @@ pub trait ViewExt: View + Sized {
         let align = Alignment::Center.into_reactive();
         StyledView {
             inner: self,
-            apply: Box::new(move |p| {
+            apply: Owned::new(Box::new(move |p| {
                 p.fill_width = Some(true);
                 p.bindings.set().max_width = Some(source);
                 p.bindings.set().h_align = Some(align);
-            }),
+            })),
             node_ref: None,
         }
     }
@@ -660,7 +685,7 @@ pub trait ViewExt: View + Sized {
     fn hug_width(self) -> StyledView<Self> {
         StyledView {
             inner: self,
-            apply: Box::new(move |p| p.fill_width = Some(false)),
+            apply: Owned::new(Box::new(move |p| p.fill_width = Some(false))),
             node_ref: None,
         }
     }
@@ -761,7 +786,7 @@ pub trait ViewExt: View + Sized {
     fn bind_ref(self, node_ref: NodeRef) -> StyledView<Self> {
         StyledView {
             inner: self,
-            apply: Box::new(|_| {}),
+            apply: Owned::new(Box::new(|_| {})),
             node_ref: Some(node_ref),
         }
     }
@@ -772,11 +797,11 @@ impl<V: View + Sized> ViewExt for V {}
 fn drag_modifier<V: View>(inner: V, apply: impl FnOnce(&mut DragProps) + 'static) -> StyledView<V> {
     StyledView {
         inner,
-        apply: Box::new(move |p| {
+        apply: Owned::new(Box::new(move |p| {
             let drag = p.drag.get_or_insert_default();
             drag.driver = Some(&super::drag::DRIVER);
             apply(drag);
-        }),
+        })),
         node_ref: None,
     }
 }
@@ -836,7 +861,7 @@ impl Modifiers {
             }
             tree.modify_node_props(id, |props| {
                 for m in self.list {
-                    (m.apply)(props)
+                    (m.apply.into_inner())(props)
                 }
             });
         }
@@ -852,23 +877,25 @@ pub fn theme_scope<V: View>(
     let value = theme.into_reactive().map(Some);
     StyledView {
         inner: view,
-        apply: Box::new(move |p| match p.bindings.set().outer_theme.take() {
-            // A `theme_scope_with` on the same view starts from this theme.
-            Some(inner) => {
-                reactive::Effect::new(move || {
-                    if let Some(theme) = value.eval() {
-                        inner.set_if_changed(theme);
-                    }
-                });
+        apply: Owned::new(Box::new(move |p| {
+            match p.bindings.set().outer_theme.take() {
+                // A `theme_scope_with` on the same view starts from this theme.
+                Some(inner) => {
+                    reactive::Effect::new(move || {
+                        if let Some(theme) = value.eval() {
+                            inner.set_if_changed(theme);
+                        }
+                    });
+                }
+                // Of two whole themes on one view the inner one counts.
+                None => {
+                    p.bindings
+                        .set()
+                        .theme
+                        .get_or_insert_with(|| ScopeTheme::boxed(value));
+                }
             }
-            // Of two whole themes on one view the inner one counts.
-            None => {
-                p.bindings
-                    .set()
-                    .theme
-                    .get_or_insert_with(|| ScopeTheme::boxed(value));
-            }
-        }),
+        })),
         node_ref: None,
     }
 }

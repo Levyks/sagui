@@ -71,7 +71,7 @@ fn replace_edges(
 }
 
 type SignalValue = Rc<RefCell<dyn Any>>;
-type MemoCompute = Box<dyn FnMut(&mut dyn Any) -> bool>;
+type MemoCompute = crate::held::Owned<dyn FnMut(&mut dyn Any) -> bool>;
 
 enum SignalKind {
     State,
@@ -89,7 +89,7 @@ struct SignalEntry {
 }
 
 struct EffectEntry {
-    callback: Box<dyn FnMut()>,
+    callback: crate::held::Owned<dyn FnMut()>,
     deps: FxHashSet<SignalId>,
 }
 
@@ -305,10 +305,10 @@ impl Effect {
     /// with `.get(i)`, not `[i]`.
     pub fn new(mut f: impl FnMut() + 'static) -> Self {
         let (_, deps) = track_reads(&mut f);
-        Self::register(Box::new(f), deps)
+        Self::register(crate::held::Owned::new(Box::new(f)), deps)
     }
 
-    fn register(callback: Box<dyn FnMut()>, deps: FxHashSet<SignalId>) -> Self {
+    fn register(callback: crate::held::Owned<dyn FnMut()>, deps: FxHashSet<SignalId>) -> Self {
         let id = RUNTIME.with(|rt| {
             let mut runtime = rt.borrow_mut();
             let id = runtime.effects.insert(EffectEntry {
@@ -384,7 +384,10 @@ pub fn flush_effects() {
                 let mut runtime = rt.borrow_mut();
                 let id = EffectId::from(runtime.pending_effects.pop()?);
                 let effect = runtime.effects.get_mut(id)?;
-                let callback = std::mem::replace(&mut effect.callback, Box::new(|| {}));
+                let callback = std::mem::replace(
+                    &mut effect.callback,
+                    crate::held::Owned::new(Box::new(|| {})),
+                );
                 Some((id, callback))
             });
             let Some((id, mut callback)) = next else {
@@ -825,7 +828,7 @@ impl<T: PartialEq + 'static> Memo<T> {
     pub fn new(mut compute: impl FnMut() -> T + 'static) -> Self {
         let (initial, deps) = track_reads(&mut compute);
         let epoch = current_epoch();
-        let boxed_compute: MemoCompute = Box::new(move |slot| {
+        let boxed_compute: MemoCompute = crate::held::Owned::new(Box::new(move |slot| {
             let next = compute();
             let current = slot.downcast_mut::<T>().expect("Memo type mismatch");
             if *current != next {
@@ -834,7 +837,7 @@ impl<T: PartialEq + 'static> Memo<T> {
             } else {
                 false
             }
-        });
+        }));
         Self {
             id: insert_memo(Rc::new(RefCell::new(initial)), boxed_compute, deps, epoch),
             _marker: PhantomData,
