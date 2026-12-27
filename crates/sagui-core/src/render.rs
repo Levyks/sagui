@@ -623,6 +623,8 @@ impl RenderList {
         self.commands.clear();
     }
 
+    // A call, as a copy at each place that draws would also clean the command up there.
+    #[inline(never)]
     pub fn push(&mut self, cmd: RenderCommand) {
         self.commands.push(cmd);
     }
