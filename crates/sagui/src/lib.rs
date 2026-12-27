@@ -87,6 +87,9 @@ pub use sagui_d2d as d2d;
 #[cfg(feature = "headless")]
 pub use sagui_headless as headless;
 
+mod allocator;
+pub use allocator::Allocator;
+
 pub use sagui_core::app::App;
 
 /// Whether this is the first copy of the application that runs for this user's
