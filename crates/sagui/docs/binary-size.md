@@ -13,7 +13,7 @@ toolchain, not guarantees.
 Sizes of two examples. "Stock" is `cargo build --release` in a project with no
 profile settings.
 
-| Settings | counter | 755,200 | 813,568 | 573,440 |
+| Settings | counter | form |
 |---|---:|---:|
 | stock | 0.78 MiB | 1.81 MiB |
 | `lto = "fat"`, `codegen-units = 1` | 0.72 MiB | 1.70 MiB |
@@ -91,7 +91,7 @@ Sizes in bytes. "fat LTO" is the profile of this repository (`lto = "fat"`,
 
 | Example | fat LTO | stock | abort |
 |---|---:|---:|---:|
-| counter | 1,042,944 | 1,197,056 | 817,152 |
+| counter | 755,200 | 813,568 | 573,440 |
 | permissions | 1,582,592 | 1,693,184 | 1,155,584 |
 | form | 1,785,344 | 1,898,496 | 1,271,808 |
 | data_table | 1,621,504 | 1,729,536 | 1,200,128 |
