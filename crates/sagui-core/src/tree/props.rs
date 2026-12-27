@@ -808,17 +808,17 @@ fn drag_modifier<V: View>(inner: V, apply: impl FnOnce(&mut DragProps) + 'static
 
 /// A view of any type, made by [`ViewExt::boxed`]. Containers hold their children
 /// like this. Consumed once, with no effect on subsequent layout passes.
-pub struct AnyView(Box<dyn FnOnce(&mut UiTree) -> NodeId>);
+pub struct AnyView(Owned<dyn FnOnce(&mut UiTree) -> NodeId>);
 
 impl AnyView {
     pub(super) fn new(view: impl View) -> Self {
-        Self(Box::new(move |tree| view.build(tree)))
+        Self(Owned::new(Box::new(move |tree| view.build(tree))))
     }
 }
 
 impl View for AnyView {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        (self.0)(tree)
+        (self.0.into_inner())(tree)
     }
 
     fn into_child(self) -> AnyView {
