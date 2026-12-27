@@ -54,6 +54,38 @@ sagui itself uses `catch_unwind` in its reactive runtime and in the tree update,
 only to put its own state back and then raise the same panic again. No sagui
 feature depends on continuing after a panic.
 
+## The allocator
+
+Two lines in `main.rs` make a program about a tenth smaller, on Windows and in the
+browser, and change nothing about how it fails:
+
+```rust
+#[global_allocator]
+static ALLOCATOR: sagui::Allocator = sagui::Allocator::system();
+```
+
+| `lto = "fat"`, `codegen-units = 1` | without | with |
+|---|---:|---:|
+| counter | COUNTER0 | COUNTER1 |
+| form | FORM0 | FORM1 |
+| gallery | GALLERY0 | GALLERY1 |
+
+Memory comes from the system as before. Rust puts the system's calls, and what happens
+when no memory is left, at every place that makes or drops a string, a list or a box.
+`sagui::Allocator` has them once, and tells the compiler that a request never fails, so
+that it leaves out the rest. It needs `lto = "fat"`: without it the standard library is
+already compiled.
+
+A program that runs out of memory ends with the same message as before. Only
+`Vec::try_reserve` and the like differ: they end the program too, instead of returning an
+error. An application has one allocator, so sagui leaves the choice to you. If yours has
+another already, wrap that:
+
+```rust
+#[global_allocator]
+static ALLOCATOR: sagui::Allocator<MiMalloc> = sagui::Allocator::over(MiMalloc);
+```
+
 ## What makes an application grow
 
 The example above is a starting cost. After it, each **kind** of widget you use
