@@ -667,9 +667,49 @@ pub(crate) trait Look: 'static {
     fn horizontal(&self) -> bool;
 }
 
-struct ChoiceWidget<T: 'static, L> {
+/// What the options are, read again whenever they may have changed.
+struct Listed {
+    labels: Vec<String>,
+    disabled: Vec<bool>,
+    icons: Vec<Option<Icon>>,
+    selected: Option<usize>,
+}
+
+/// What needs the type of the options, so that the widget is compiled once for
+/// each look and not for each type.
+trait Options {
+    fn read(&mut self) -> Listed;
+    fn choose(&self, index: usize);
+}
+
+struct Typed<T: 'static> {
     choices: Choices<T>,
     items: Vec<T>,
+}
+
+impl<T: Clone + PartialEq + 'static> Options for Typed<T> {
+    fn read(&mut self) -> Listed {
+        self.items = self.choices.items.eval();
+        let (choices, items) = (&self.choices, &self.items);
+        let is_off = |item| choices.disabled.as_ref().is_some_and(|f| f(item));
+        let icon = |item| choices.icon.as_ref().and_then(|f| f(item));
+        Listed {
+            labels: items.iter().map(|item| (choices.label)(item)).collect(),
+            disabled: items.iter().map(is_off).collect(),
+            icons: items.iter().map(icon).collect(),
+            selected: choices
+                .selected
+                .with(|value| items.iter().position(|item| item == value)),
+        }
+    }
+
+    fn choose(&self, index: usize) {
+        self.choices.selected.set(self.items[index].clone());
+    }
+}
+
+struct ChoiceWidget<L> {
+    options: Box<dyn Options>,
     state: ChoiceState,
     look: L,
     layout_changed: bool,
@@ -695,8 +735,10 @@ pub(crate) fn insert_choices<T: Clone + PartialEq + 'static, L: Look>(
     let widget = ChoiceWidget {
         tip: Tip::new(move || waker.update(|n| *n += 1)),
         waker,
-        choices,
-        items: Vec::new(),
+        options: Box::new(Typed {
+            choices,
+            items: Vec::new(),
+        }),
         state,
         look,
         layout_changed: false,
@@ -704,13 +746,13 @@ pub(crate) fn insert_choices<T: Clone + PartialEq + 'static, L: Look>(
     options.insert(tree, binding, widget)
 }
 
-impl<T: Clone + PartialEq + 'static, L: Look> ChoiceWidget<T, L> {
+impl<L: Look> ChoiceWidget<L> {
     fn choose(&mut self, cx: &mut Cx<'_>, index: usize) {
         if self.state.disabled.get(index) != Some(&false) || self.state.selected == Some(index) {
             return;
         }
         self.state.selected = Some(index);
-        self.choices.selected.set(self.items[index].clone());
+        self.options.choose(index);
         cx.request_paint();
     }
 
@@ -726,7 +768,7 @@ impl<T: Clone + PartialEq + 'static, L: Look> ChoiceWidget<T, L> {
     }
 }
 
-impl<T: Clone + PartialEq + 'static, L: Look> Widget for ChoiceWidget<T, L> {
+impl<L: Look> Widget for ChoiceWidget<L> {
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
     }
@@ -746,21 +788,12 @@ impl<T: Clone + PartialEq + 'static, L: Look> Widget for ChoiceWidget<T, L> {
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         reactive::track_reads(|| {
             self.waker.get();
-            self.items = self.choices.items.eval();
-            let items = &self.items;
-            let labels: Vec<String> = items.iter().map(|t| (self.choices.label)(t)).collect();
-            let disabled: Vec<bool> = items
-                .iter()
-                .map(|t| self.choices.disabled.as_ref().is_some_and(|f| f(t)))
-                .collect();
-            let icons: Vec<Option<Icon>> = items
-                .iter()
-                .map(|t| self.choices.icon.as_ref().and_then(|f| f(t)))
-                .collect();
-            let selected = self
-                .choices
-                .selected
-                .with(|value| items.iter().position(|item| item == value));
+            let Listed {
+                labels,
+                disabled,
+                icons,
+                selected,
+            } = self.options.read();
             self.layout_changed = labels != self.state.labels || icons != self.state.icons;
             let changed = self.layout_changed
                 || disabled != self.state.disabled
@@ -769,7 +802,7 @@ impl<T: Clone + PartialEq + 'static, L: Look> Widget for ChoiceWidget<T, L> {
             self.state.disabled = disabled;
             self.state.icons = icons;
             self.state.selected = selected;
-            self.state.hovered = self.state.hovered.filter(|&i| i < self.items.len());
+            self.state.hovered = self.state.hovered.filter(|&i| i < self.state.labels.len());
             changed
         })
     }
