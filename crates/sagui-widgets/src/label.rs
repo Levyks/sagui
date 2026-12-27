@@ -46,9 +46,7 @@ impl IntoReactive<String> for TextSource {
     fn into_reactive(self) -> ReactiveProp<String> {
         match self {
             Self::Static(text) => ReactiveProp::Static(text),
-            Self::Dynamic(read) => {
-                ReactiveProp::Dynamic(RcFn::new(std::rc::Rc::new(move || read())))
-            }
+            Self::Dynamic(read) => ReactiveProp::Dynamic(read),
         }
     }
 }
@@ -99,9 +97,7 @@ impl IntoTextSource for ReactiveProp<String> {
     fn into_text_source(self) -> TextSource {
         match self {
             ReactiveProp::Static(value) => TextSource::Static(value),
-            ReactiveProp::Dynamic(read) => {
-                TextSource::Dynamic(RcFn::new(std::rc::Rc::new(move || read())))
-            }
+            ReactiveProp::Dynamic(read) => TextSource::Dynamic(read),
         }
     }
 }

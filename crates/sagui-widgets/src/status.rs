@@ -12,7 +12,7 @@ use sagui_core::{
 };
 use std::cell::Cell;
 
-pub(crate) type Retry = RcFn<dyn Fn()>;
+pub(crate) type Retry = std::rc::Rc<dyn Fn()>;
 
 type FailedView = fn(String, Retry, f64) -> AnyView;
 

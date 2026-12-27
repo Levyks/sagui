@@ -15,7 +15,7 @@ pub(crate) enum Cluster {
     Extend,
     /// An `Extend` that ties the consonants of some Indic scripts.
     Linker,
-    ZWJ,
+    Zwj,
     RegionalIndicator,
     Prepend,
     SpacingMark,
@@ -36,7 +36,7 @@ pub(crate) enum Word {
     LF,
     Newline,
     Extend,
-    ZWJ,
+    Zwj,
     Format,
     RegionalIndicator,
     Katakana,
@@ -146,18 +146,18 @@ fn parted(
         (CR | LF | Control, _) | (_, CR | LF | Control) => true,
         (L, L | V | Syllable) | (V, V | T) | (T | Syllable, T) => false,
         (Syllable, V) => !open(last),
-        (_, Extend | Linker | ZWJ | SpacingMark) | (Prepend, _) => false,
-        (Extend | Linker | ZWJ, Consonant) => {
+        (_, Extend | Linker | Zwj | SpacingMark) | (Prepend, _) => false,
+        (Extend | Linker | Zwj, Consonant) => {
             let mut linked = false;
             let first = text[..at].chars().rev().find(|&c| {
                 let class = reader.cluster(c);
                 linked |= class == Linker;
                 // The one `Extend` that does not count here.
-                !matches!(class, Extend | Linker | ZWJ) || c == '\u{200c}'
+                !matches!(class, Extend | Linker | Zwj) || c == '\u{200c}'
             });
             !(linked && first.is_some_and(|c| reader.cluster(c) == Consonant))
         }
-        (ZWJ, ExtendedPictographic) => {
+        (Zwj, ExtendedPictographic) => {
             let first = before
                 .map(|c| reader.cluster(c))
                 .find(|c| !matches!(c, Extend | Linker));
@@ -217,8 +217,8 @@ pub(crate) fn words(text: &str) -> Vec<&str> {
     let mut reader = Reader::new();
     for (i, c) in text.char_indices() {
         let (kind, word) = reader.class(c);
-        let extends = matches!(word, Extend | Format | ZWJ);
-        let joined = previous == ZWJ && kind == Cluster::ExtendedPictographic;
+        let extends = matches!(word, Extend | Format | Zwj);
+        let joined = previous == Zwj && kind == Cluster::ExtendedPictographic;
         let after_break = parts
             .last()
             .is_none_or(|part| matches!(part.2, CR | LF | Newline));
@@ -362,7 +362,10 @@ mod tests {
         let step = if cfg!(debug_assertions) { 13 } else { 1 };
         // With a different start in each part, so that short runs are seen.
         for c in (0..0x110000_u32).step_by(step).filter_map(char::from_u32) {
-            if step > 1 && find(c as u32).class == (Cluster::Any, Word::Any) && c as u32 % 7 != 0 {
+            if step > 1
+                && find(c as u32).class == (Cluster::Any, Word::Any)
+                && !(c as u32).is_multiple_of(7)
+            {
                 continue;
             }
             let mut text = String::new();

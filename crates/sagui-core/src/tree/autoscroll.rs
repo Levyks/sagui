@@ -45,7 +45,7 @@ impl Cx<'_> {
     /// ```
     pub fn autoscroll_while_held(&mut self) {
         self.keep_pointer();
-        super::act(&mut self.pending_actions, PendingAction::Autoscroll(run));
+        super::act(self.pending_actions, PendingAction::Autoscroll(run));
     }
 }
 

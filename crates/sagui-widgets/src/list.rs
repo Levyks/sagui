@@ -1817,7 +1817,7 @@ impl ListModel for ListData {
 
     fn retry(&self) -> Retry {
         let engine = self.engine.clone();
-        RcFn::new(Rc::new(move || engine.retry()))
+        Rc::new(move || engine.retry())
     }
 }
 
@@ -2223,7 +2223,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     #[inline(never)]
     pub fn failed<V: View + 'static>(
         mut self,
-        f: impl Fn(String, RcFn<dyn Fn()>) -> V + 'static,
+        f: impl Fn(String, std::rc::Rc<dyn Fn()>) -> V + 'static,
     ) -> Self {
         self.plain.status.failed = Some(RcFn::new(Rc::new(move |message, retry| {
             f(message, retry).boxed()

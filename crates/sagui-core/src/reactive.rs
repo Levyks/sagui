@@ -1108,6 +1108,13 @@ impl<T: Clone + 'static> Clone for ReactiveProp<T> {
     }
 }
 
+impl<T: 'static> ReactiveProp<T> {
+    /// One that calls `read` each time it is evaluated.
+    pub fn dynamic(read: impl Fn() -> T + 'static) -> Self {
+        Self::Dynamic(crate::held::RcFn::new(std::rc::Rc::new(read)))
+    }
+}
+
 impl<T: Clone + 'static> ReactiveProp<T> {
     pub fn eval(&self) -> T {
         match self {

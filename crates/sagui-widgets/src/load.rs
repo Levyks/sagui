@@ -52,7 +52,7 @@ struct Flight {
     quiet: bool,
 }
 
-type FailedView = RcFn<dyn Fn(String, RcFn<dyn Fn()>) -> AnyView>;
+type FailedView = RcFn<dyn Fn(String, std::rc::Rc<dyn Fn()>) -> AnyView>;
 
 #[derive(Default, Clone)]
 struct Looks {
@@ -372,7 +372,7 @@ impl<T: 'static> Load<T> {
     #[inline(never)]
     pub fn error_view<V: View + 'static>(
         self,
-        make: impl Fn(String, RcFn<dyn Fn()>) -> V + 'static,
+        make: impl Fn(String, std::rc::Rc<dyn Fn()>) -> V + 'static,
     ) -> Self {
         self.looks.update(|looks| {
             looks.failed = Some(RcFn::new(Rc::new(move |message, retry| {
@@ -421,7 +421,7 @@ impl<T: 'static> Load<T> {
                 show(value).boxed()
             })),
             looks: self.looks,
-            retry: RcFn::new(Rc::new(move || self.retry())),
+            retry: Rc::new(move || self.retry()),
             take_due: BoxFn::new(Box::new(move || self.take_due())),
             shared,
         }
@@ -451,7 +451,7 @@ pub struct LoadView {
     key: BoxFn<dyn Fn() -> Key>,
     content: BoxFn<dyn Fn() -> AnyView>,
     looks: RwSignal<Looks>,
-    retry: RcFn<dyn Fn()>,
+    retry: std::rc::Rc<dyn Fn()>,
     take_due: BoxFn<dyn Fn()>,
     shared: Rc<Shared>,
 }

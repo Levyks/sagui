@@ -375,7 +375,7 @@ impl PopupBuilder<'_, '_> {
         let handle = PopupHandle::next();
         let owner = self.cx.node;
         super::act(
-            &mut self.cx.pending_actions,
+            self.cx.pending_actions,
             PendingAction::OpenPopup(Box::new(PopupRequest {
                 layer: &LAYER,
                 handle,
@@ -452,12 +452,12 @@ impl<'a> Cx<'a> {
 
     /// Closes all currently open popups, including any that contain this widget.
     pub fn close_popups(&mut self) {
-        super::act(&mut self.pending_actions, PendingAction::ClosePopups);
+        super::act(self.pending_actions, PendingAction::ClosePopups);
     }
 
     fn close(&mut self, target: Option<PopupHandle>, reason: CloseReason) {
         super::act(
-            &mut self.pending_actions,
+            self.pending_actions,
             PendingAction::ClosePopup { target, reason },
         );
     }

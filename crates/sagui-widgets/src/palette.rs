@@ -997,7 +997,7 @@ impl ListModel for Model {
 
     fn retry(&self) -> Retry {
         let session = self.session.clone();
-        RcFn::new(Rc::new(move || session.retry()))
+        Rc::new(move || session.retry())
     }
 
     fn has_descriptions(&self) -> bool {

@@ -25,7 +25,7 @@ def table(name):
 
     for low, high, value in re.findall(rf"\(\s*{char}\s*,\s*{char}\s*,\s*\w\w_(\w+)\s*\)", body):
         for at in range(code(low), code(high) + 1):
-            values[at] = value.replace("_", "").replace("InCBC", "C")
+            values[at] = value.replace("_", "").replace("InCBC", "C").replace("ZWJ", "Zwj")
     return values
 
 

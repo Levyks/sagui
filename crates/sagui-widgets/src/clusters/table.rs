@@ -42,7 +42,7 @@ pub static CLASSES: [(Cluster, Word); 34] = [
     (Cluster::CR, Word::CR),
     (Cluster::Any, Word::DoubleQuote),
     (Cluster::Any, Word::SingleQuote),
-    (Cluster::ZWJ, Word::ZWJ),
+    (Cluster::Zwj, Word::Zwj),
 ];
 
 /// The first character of every 16th run, and where the run is in [`RUNS`].

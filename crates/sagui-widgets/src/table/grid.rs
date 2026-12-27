@@ -154,7 +154,7 @@ pub(crate) struct Slots {
     pub empty: Option<RcFn<dyn Fn() -> AnyView>>,
     pub loading: Option<RcFn<dyn Fn() -> AnyView>>,
     #[allow(clippy::type_complexity)]
-    pub failed: Option<RcFn<dyn Fn(String, RcFn<dyn Fn()>) -> AnyView>>,
+    pub failed: Option<RcFn<dyn Fn(String, std::rc::Rc<dyn Fn()>) -> AnyView>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1340,7 +1340,7 @@ impl Inner {
                     let view = self.slots.failed.clone();
                     let message = self.core.failure().unwrap_or_default();
                     let table = self.core.state;
-                    let retry: RcFn<dyn Fn()> = RcFn::new(Rc::new(move || table.retry()));
+                    let retry: Rc<dyn Fn()> = Rc::new(move || table.retry());
                     Some(match view {
                         Some(view) => cx.mount_child(|| view(message, retry)),
                         None => crate::status::mount_default_failed(cx, message, retry),

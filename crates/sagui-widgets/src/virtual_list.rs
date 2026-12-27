@@ -66,7 +66,7 @@ pub(crate) trait VirtualModel: RowViews {
         Status::Ready
     }
     fn retry(&self) -> Retry {
-        RcFn::new(Rc::new(|| {}))
+        Rc::new(|| {})
     }
     fn is_remote(&self) -> bool {
         false
@@ -258,7 +258,7 @@ impl VirtualModel for Keyed {
 
     fn retry(&self) -> Retry {
         let engine = self.engine.clone();
-        RcFn::new(Rc::new(move || engine.retry()))
+        Rc::new(move || engine.retry())
     }
 
     fn is_remote(&self) -> bool {
@@ -796,7 +796,7 @@ impl<S: VirtualItems> VirtualList<S> {
     #[inline(never)]
     pub fn failed<V: View + 'static>(
         mut self,
-        f: impl Fn(String, RcFn<dyn Fn()>) -> V + 'static,
+        f: impl Fn(String, std::rc::Rc<dyn Fn()>) -> V + 'static,
     ) -> Self {
         self.options.status.failed = Some(RcFn::new(Rc::new(move |message, retry| {
             f(message, retry).boxed()
@@ -916,7 +916,7 @@ impl<S: VirtualItems> VirtualGrid<S> {
     #[inline(never)]
     pub fn failed<V: View + 'static>(
         mut self,
-        f: impl Fn(String, RcFn<dyn Fn()>) -> V + 'static,
+        f: impl Fn(String, std::rc::Rc<dyn Fn()>) -> V + 'static,
     ) -> Self {
         self.list = self.list.failed(f);
         self

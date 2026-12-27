@@ -652,7 +652,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     #[inline(never)]
     pub fn failed<V: View + 'static>(
         mut self,
-        view: impl Fn(String, RcFn<dyn Fn()>) -> V + 'static,
+        view: impl Fn(String, std::rc::Rc<dyn Fn()>) -> V + 'static,
     ) -> Self {
         self.plain.parts.slots.failed = Some(RcFn::new(Rc::new(move |message, retry| {
             view(message, retry).boxed()

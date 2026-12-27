@@ -47,20 +47,20 @@ fn checked(ptr: *mut u8, layout: Layout) -> NonNull<u8> {
 
 impl<A: GlobalAlloc> Allocator<A> {
     #[inline(never)]
-    fn new(&self, layout: Layout) -> NonNull<u8> {
+    fn block(&self, layout: Layout) -> NonNull<u8> {
         // SAFETY: the caller of `alloc` keeps its contract, which is that of the other.
         checked(unsafe { self.0.alloc(layout) }, layout)
     }
 
     #[inline(never)]
     fn zeroed(&self, layout: Layout) -> NonNull<u8> {
-        // SAFETY: as in `new`.
+        // SAFETY: as in `block`.
         checked(unsafe { self.0.alloc_zeroed(layout) }, layout)
     }
 
     #[inline(never)]
     fn resized(&self, ptr: *mut u8, layout: Layout, size: usize) -> NonNull<u8> {
-        // SAFETY: as in `new`. The new layout is one that the caller promised is valid.
+        // SAFETY: as in `block`. The new layout is one that the caller promised is valid.
         unsafe {
             let new = Layout::from_size_align_unchecked(size, layout.align());
             checked(self.0.realloc(ptr, layout, size), new)
@@ -73,7 +73,7 @@ impl<A: GlobalAlloc> Allocator<A> {
 unsafe impl<A: GlobalAlloc> GlobalAlloc for Allocator<A> {
     #[inline]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        self.new(layout).as_ptr()
+        self.block(layout).as_ptr()
     }
 
     #[inline]
@@ -83,7 +83,7 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for Allocator<A> {
 
     #[inline(never)]
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: as in `new`.
+        // SAFETY: as in `block`.
         unsafe { self.0.dealloc(ptr, layout) }
     }
 

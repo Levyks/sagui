@@ -183,7 +183,7 @@ impl Cx<'_> {
     /// [`Event::DragStart`] and [`Event::DragEnd`] around it.
     pub fn start_drag(&mut self, source: DragSource) {
         super::act(
-            &mut self.pending_actions,
+            self.pending_actions,
             PendingAction::StartDrag(Box::new(move |tree, id| {
                 tree.use_drag_and_drop();
                 let origin = tree.pointer;
@@ -196,23 +196,20 @@ impl Cx<'_> {
     /// `effect`, normally [`DragEvent::effect`]. An effect the source does not allow
     /// refuses the drop.
     pub fn allow_drop(&mut self, effect: DragDropEffects) {
-        super::act(&mut self.pending_actions, PendingAction::AllowDrop(effect));
+        super::act(self.pending_actions, PendingAction::AllowDrop(effect));
     }
 
     /// In [`Event::PointerDown`]: the widget uses the movement that follows itself, so
     /// no `draggable` view around it starts a drag. Widgets with a text cursor or
     /// that claim touch drags need not call it.
     pub fn keep_pointer(&mut self) {
-        super::act(&mut self.pending_actions, PendingAction::KeepPointer);
+        super::act(self.pending_actions, PendingAction::KeepPointer);
     }
 
     /// Has screen readers say `text`, for a change that moves nothing into focus,
     /// such as "Invoices moved to position 2 of 5". Use the app's language.
     pub fn announce(&mut self, text: impl Into<String>) {
-        super::act(
-            &mut self.pending_actions,
-            PendingAction::Announce(text.into()),
-        );
+        super::act(self.pending_actions, PendingAction::Announce(text.into()));
     }
 }
 

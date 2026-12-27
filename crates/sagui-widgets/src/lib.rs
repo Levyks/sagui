@@ -2,6 +2,8 @@
 //!
 //! The guides are in the package `sagui`, in `docs`. AI agents start with
 //! [`docs/ai-agents.md`](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/ai-agents.md).
+// Its advice for a closure in an `RcFn` or `BoxFn` does not compile.
+#![allow(clippy::redundant_closure)]
 
 #[macro_use]
 mod text_role;

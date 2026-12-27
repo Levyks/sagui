@@ -739,7 +739,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     #[inline(never)]
     pub fn failed<V: View + 'static>(
         mut self,
-        f: impl Fn(String, RcFn<dyn Fn()>) -> V + 'static,
+        f: impl Fn(String, std::rc::Rc<dyn Fn()>) -> V + 'static,
     ) -> Self {
         self.status.failed = Some(RcFn::new(Rc::new(move |message, retry| {
             f(message, retry).boxed()

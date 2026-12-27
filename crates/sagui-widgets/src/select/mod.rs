@@ -46,7 +46,7 @@ use std::{
 const MAX_ROWS: usize = 8;
 
 type Slot = RcFn<dyn Fn() -> AnyView>;
-type FailedSlot = RcFn<dyn Fn(String, RcFn<dyn Fn()>) -> AnyView>;
+type FailedSlot = RcFn<dyn Fn(String, std::rc::Rc<dyn Fn()>) -> AnyView>;
 type ValueView = RcFn<dyn Fn(AnyRow) -> AnyView>;
 type Missing = RcFn<dyn Fn(AnyKey) -> Option<String>>;
 /// Makes the key for a text. Without `true` it only tells what stands for one
@@ -853,7 +853,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
     #[inline(never)]
     pub fn failed<W: View + 'static>(
         mut self,
-        f: impl Fn(String, RcFn<dyn Fn()>) -> W + 'static,
+        f: impl Fn(String, std::rc::Rc<dyn Fn()>) -> W + 'static,
     ) -> Self {
         self.config.failed = Some(RcFn::new(Rc::new(move |message, retry| {
             f(message, retry).boxed()

@@ -255,21 +255,21 @@ impl<'a> Cx<'a> {
     pub fn close_window(&mut self) {
         *self.close_requested = true;
         act(
-            &mut self.pending_actions,
+            self.pending_actions,
             PendingAction::Window(WindowCommand::Close),
         );
     }
 
     pub fn minimize_window(&mut self) {
         act(
-            &mut self.pending_actions,
+            self.pending_actions,
             PendingAction::Window(WindowCommand::Minimize),
         );
     }
 
     pub fn toggle_maximize_window(&mut self) {
         act(
-            &mut self.pending_actions,
+            self.pending_actions,
             PendingAction::Window(WindowCommand::ToggleMaximize),
         );
     }
@@ -277,7 +277,7 @@ impl<'a> Cx<'a> {
     /// Initiates a native OS window drag (supports Windows Snap Assist & native move).
     pub fn drag_window(&mut self) {
         act(
-            &mut self.pending_actions,
+            self.pending_actions,
             PendingAction::Window(WindowCommand::DragMove),
         );
     }
@@ -313,7 +313,7 @@ impl<'a> Cx<'a> {
         let set: Option<fn(&mut UiTree, ReactiveProp<String>)> =
             changing.is_some().then_some(UiTree::set_window_title);
         act(
-            &mut self.pending_actions,
+            self.pending_actions,
             PendingAction::OpenWindow(NewWindowRequest {
                 title,
                 size,
@@ -355,7 +355,7 @@ impl<'a> Cx<'a> {
     }
 
     pub fn focus(&mut self, id: NodeId) {
-        act(&mut self.pending_actions, PendingAction::Focus(Some(id)));
+        act(self.pending_actions, PendingAction::Focus(Some(id)));
     }
 
     /// [`focus`](Self::focus), and every scroll area around `id` scrolls to show it
@@ -363,11 +363,11 @@ impl<'a> Cx<'a> {
     /// such as to the first field a form refuses.
     pub fn focus_and_reveal(&mut self, id: NodeId) {
         self.focus(id);
-        act(&mut self.pending_actions, PendingAction::Reveal(id));
+        act(self.pending_actions, PendingAction::Reveal(id));
     }
 
     pub fn clear_focus(&mut self) {
-        act(&mut self.pending_actions, PendingAction::Focus(None));
+        act(self.pending_actions, PendingAction::Focus(None));
     }
 
     pub fn clipboard_get(&mut self) -> Option<String> {
