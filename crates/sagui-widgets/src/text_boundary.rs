@@ -1,6 +1,6 @@
 //! Character (grapheme cluster) and word boundaries. All indices are `char` indices.
 
-use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
+use crate::clusters::{cluster_end, cluster_start, is_edge, words};
 
 pub(crate) fn char_to_byte(s: &str, char_idx: usize) -> usize {
     // Counting starts of chars a block at a time is many times faster than decoding them,
@@ -29,26 +29,22 @@ fn char_count(s: &str) -> usize {
 /// The boundary after the user-perceived character that starts at `idx`.
 pub(crate) fn next_grapheme(text: &str, idx: usize) -> usize {
     let rest = &text[char_to_byte(text, idx)..];
-    idx + rest.graphemes(true).next().map_or(0, char_count)
+    idx + char_count(&rest[..cluster_end(rest, 0)])
 }
 
 /// The boundary before the user-perceived character that ends at `idx`.
 pub(crate) fn prev_grapheme(text: &str, idx: usize) -> usize {
     let before = &text[..char_to_byte(text, idx)];
-    idx - before.graphemes(true).next_back().map_or(0, char_count)
+    idx - char_count(&before[cluster_start(before, before.len())..])
 }
 
 /// Moves an index that falls inside a user-perceived character to its end.
 pub(crate) fn snap_to_grapheme(text: &str, idx: usize) -> usize {
     let byte = char_to_byte(text, idx);
-    let mut cursor = GraphemeCursor::new(byte, text.len(), true);
-    if cursor.is_boundary(text, 0) != Ok(false) {
+    if is_edge(text, byte) {
         return idx;
     }
-    match cursor.next_boundary(text, 0) {
-        Ok(Some(end)) => idx + char_count(&text[byte..end]),
-        _ => idx,
-    }
+    idx + char_count(&text[byte..cluster_end(text, byte)])
 }
 
 /// Where Backspace at `idx` deletes to. Emoji sequences go as a whole; otherwise only the
@@ -109,7 +105,7 @@ fn segments(line: &str) -> Vec<Segment> {
         }
         pos += len;
     };
-    for piece in line.split_word_bounds() {
+    for piece in words(line) {
         let mut from = 0;
         for (i, c) in piece.char_indices() {
             if !matches!(c, '.' | ':') {

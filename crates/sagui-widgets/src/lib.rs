@@ -373,6 +373,7 @@ pub mod canvas;
 pub mod checkbox;
 mod click_open;
 mod clicks;
+mod clusters;
 mod collapse;
 pub mod colorpicker;
 mod control_line;

@@ -26,9 +26,9 @@ use sagui_core::style::{FontFamily, FontSpec, FontWeight, Theme};
 use sagui_core::tree::TextInputState;
 use sagui_core::tree::{CursorType, Cx, NodeFlags, TextInputKind, TreeLayoutCx, UiTree, Widget};
 
+use crate::clusters::clusters;
 use std::cell::Cell;
 use std::rc::Rc;
-use unicode_segmentation::UnicodeSegmentation;
 
 /// What makes a box show code.
 pub(crate) trait CodeLayer {
@@ -140,7 +140,7 @@ impl Area {
         if self.show_count {
             let (text, max) = (self.text.clone(), self.max_length);
             let count = move || {
-                let length = text.with(|t| t.graphemes(true).count());
+                let length = text.with(|t| clusters(t).count());
                 match max {
                     Some(max) => format!("{length}/{max}"),
                     None => length.to_string(),

@@ -1,9 +1,9 @@
 //! Indenting in `code_box`: what Enter, Tab, Shift+Tab and Escape do there.
 
+use crate::clusters::clusters;
 use crate::edit_command::{EditCommand, command_for};
 use crate::text_edit::{EditPolicy, Outcome, TextBuffer};
 use sagui_core::event::{Event, ImeEvent, Key, Modifiers};
-use unicode_segmentation::UnicodeSegmentation;
 
 /// Why the next Tab moves the focus instead of indenting.
 #[derive(Default, PartialEq)]
@@ -145,7 +145,7 @@ fn newline(buf: &mut TextBuffer, policy: EditPolicy, style: Style) -> bool {
 
 /// The columns `line` takes, with its tabs going to the next stop.
 fn columns(line: &str, tab_width: usize) -> usize {
-    line.graphemes(true).fold(0, |column, g| {
+    clusters(line).fold(0, |column, (_, g)| {
         column
             + if g == "\t" {
                 tab_width - column % tab_width

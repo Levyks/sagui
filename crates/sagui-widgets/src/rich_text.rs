@@ -71,7 +71,6 @@ pub(crate) fn shorten(
 /// `line` with its middle replaced by an ellipsis so that it is no wider than
 /// `max_width`. Both sides keep the same number of graphemes, one more at the start.
 pub(crate) fn trim_middle(line: &str, max_width: f64, measure: &dyn Fn(&str) -> f64) -> String {
-    use unicode_segmentation::UnicodeSegmentation;
     let fits = |s: &str| measure(s) <= max_width + FIT_TOLERANCE;
     if !max_width.is_finite() || fits(line) {
         return line.to_string();
@@ -80,8 +79,7 @@ pub(crate) fn trim_middle(line: &str, max_width: f64, measure: &dyn Fn(&str) -> 
         return dots(&fits);
     }
     // Where each grapheme starts, and the end.
-    let at: Vec<usize> = line
-        .grapheme_indices(true)
+    let at: Vec<usize> = crate::clusters::clusters(line)
         .map(|(i, _)| i)
         .chain([line.len()])
         .collect();

@@ -1,5 +1,6 @@
 use crate::adornment::{Adornments, ButtonFace, FieldButton, Slots, adornment_methods};
 use crate::chrome::Restyle;
+use crate::clusters::clusters;
 use crate::label::{IntoTextSource, TextSource};
 use crate::mask::Mask;
 use crate::text_edit::Refocus;
@@ -22,7 +23,6 @@ use sagui_core::tree::{
 };
 use std::cell::Cell;
 use std::rc::Rc;
-use unicode_segmentation::UnicodeSegmentation;
 
 /// The list of suggestions under a text input. Only `.suggestions(..)` links
 /// one, see `select::suggest`.
@@ -166,7 +166,7 @@ impl FieldSetup {
         if self.show_count {
             let (text, max) = (self.text.clone(), self.max_length);
             let count = move || {
-                let length = text.with(|t| t.graphemes(true).count());
+                let length = text.with(|t| clusters(t).count());
                 match max {
                     Some(max) => format!("{length}/{max}"),
                     None => length.to_string(),

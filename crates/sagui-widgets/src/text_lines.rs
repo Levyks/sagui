@@ -2,13 +2,13 @@
 //! visual rows. An edit rebuilds the lines it touched, plus the following ones for as long
 //! as the tokenizer state differs.
 
+use crate::clusters::clusters;
 use crate::syntax::{LineState, TokenKind};
 use crate::text_edit::Damage;
 use sagui_core::geometry::Size;
 use sagui_core::line_break::{LineBreaks, is_break_space};
 use sagui_core::style::FontSpec;
 use std::ops::Range;
-use unicode_segmentation::UnicodeSegmentation;
 
 /// A run of chars `start..end` of a line, in one colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,7 +91,7 @@ impl Shaper<'_> {
         }
         let tab = self.tab_width as f64 * self.char_width(' ');
         let mut x = 0.0;
-        for cluster in part.graphemes(true) {
+        for (_, cluster) in clusters(part) {
             let mut cs = cluster.chars();
             let n = match (cs.next(), cs.next()) {
                 (Some('\t'), None) => {

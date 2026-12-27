@@ -4,6 +4,7 @@
 //! Widgets translate key presses with [`command_for`], resolve motions that depend on their
 //! layout, and let [`TextBuffer::execute`] do the rest.
 
+use crate::clusters::{cluster_start, clusters};
 use crate::edit_command::{EditCommand, Motion, command_for};
 use crate::mask::Mask;
 use crate::menu::{MenuItem, localized_popup_menu};
@@ -24,7 +25,6 @@ use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
-use unicode_segmentation::UnicodeSegmentation;
 
 const MAX_UNDO: usize = 200;
 
@@ -241,22 +241,16 @@ impl Rules {
             // No cluster spans a line break, so only the edited lines are joined.
             let from = head.rfind('\n').map_or(0, |i| i + 1);
             let to = tail.find('\n').unwrap_or(tail.len());
-            let count = |text: &str| text.graphemes(true).count();
+            let count = |text: &str| clusters(text).count();
             let around = count(&head[..from]) + count(&tail[to..]);
             let length =
                 |middle: &str| around + count(&[&head[from..], middle, &tail[..to]].concat());
             // Text the application made longer than the limit may not grow.
             let max = max.max(length(old));
             let room = max.saturating_sub(length(""));
-            let mut end = with
-                .grapheme_indices(true)
-                .nth(room + 1)
-                .map_or(with.len(), |(i, _)| i);
+            let mut end = clusters(&with).nth(room + 1).map_or(with.len(), |(i, _)| i);
             while end > 0 && length(&with[..end]) > max {
-                end = with[..end]
-                    .grapheme_indices(true)
-                    .next_back()
-                    .map_or(0, |(i, _)| i);
+                end = cluster_start(&with, end);
             }
             with.truncate(end);
         }
@@ -1440,7 +1434,7 @@ impl SingleLineEditor {
         // run keeps shaping work linear and never splits a grapheme.
         let mut start = 0;
         let mut advance = 0.0;
-        for (offset, cluster) in display.grapheme_indices(true) {
+        for (offset, cluster) in clusters(&display) {
             let end = offset + cluster.len();
             if end - start > 32 && offset > start {
                 start = offset;
