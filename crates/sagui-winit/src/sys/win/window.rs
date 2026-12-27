@@ -391,7 +391,13 @@ pub(super) struct Props {
     pub focused: bool,
     /// Dragged by the application, which gets the release afterwards.
     pub dragged: bool,
+    #[cfg(feature = "a11y")]
+    pub access: Option<Access>,
 }
+
+/// Answers a message, or leaves it to the window.
+#[cfg(feature = "a11y")]
+pub(crate) type Access = Arc<dyn Fn(u32, WPARAM, LPARAM) -> Option<isize> + Send + Sync>;
 
 pub(super) struct State {
     window: AtomicIsize,
@@ -468,6 +474,12 @@ impl Window {
         WindowAttributes::default()
     }
 
+    /// Has `answer` asked for the messages that are of interest to screen readers.
+    #[cfg(feature = "a11y")]
+    pub(crate) fn set_access(&self, answer: Access) {
+        self.state.with(|p| p.access = Some(answer));
+    }
+
     pub(super) fn new(attributes: WindowAttributes) -> Result<Self, OsError> {
         let theme = attributes.preferred_theme.unwrap_or_else(theme::system);
         let state = Arc::new(State {
@@ -499,6 +511,8 @@ impl Window {
                 has_keyboard: false,
                 focused: false,
                 dragged: false,
+                #[cfg(feature = "a11y")]
+                access: None,
             }),
         });
         let (class, title) = (super::wide("sagui window"), super::wide(&attributes.title));
@@ -558,7 +572,7 @@ impl Window {
         Ok(this)
     }
 
-    pub(super) fn hwnd(&self) -> HWND {
+    pub(crate) fn hwnd(&self) -> HWND {
         self.state.window()
     }
 

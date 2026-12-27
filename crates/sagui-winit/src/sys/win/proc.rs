@@ -35,6 +35,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOMMAND,
     WM_SYSKEYDOWN, WM_SYSKEYUP, WM_WINDOWPOSCHANGED, WM_XBUTTONDOWN, WM_XBUTTONUP,
 };
+#[cfg(feature = "a11y")]
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    WM_ENTERMENULOOP, WM_ENTERSIZEMOVE, WM_EXITMENULOOP, WM_GETOBJECT,
+};
 
 /// The command that starts the screen saver, which windows-sys does not name.
 const SC_SCREENSAVE: u32 = 0xF140;
@@ -107,6 +111,21 @@ unsafe fn handle(
 ) -> Option<LRESULT> {
     let id = WindowId(window as isize);
     let tell = |event| window_event(id, event);
+    #[cfg(feature = "a11y")]
+    if matches!(
+        message,
+        WM_GETOBJECT
+            | WM_SETFOCUS
+            | WM_KILLFOCUS
+            | WM_ENTERMENULOOP
+            | WM_EXITMENULOOP
+            | WM_ENTERSIZEMOVE
+            | WM_EXITSIZEMOVE
+    ) && let Some(access) = state.with(|p| p.access.clone())
+        && let Some(answer) = access(message, w, l)
+    {
+        return Some(answer);
+    }
     match message {
         WM_PAINT => {
             // First, as it marks the window as painted: the application may ask for

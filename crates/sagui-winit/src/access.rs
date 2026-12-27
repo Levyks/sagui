@@ -1,5 +1,12 @@
 //! Screen readers and other assistive technology, by the names of `accesskit_winit`.
 
+#[cfg(windows)]
+mod provider;
+#[cfg(all(test, windows))]
+mod tests;
+#[cfg(windows)]
+mod tree;
+
 #[cfg(not(windows))]
 pub use accesskit_winit::{Adapter, Event, WindowEvent};
 #[cfg(windows)]
@@ -7,11 +14,11 @@ pub use windows::{Adapter, Event, WindowEvent};
 
 #[cfg(windows)]
 mod windows {
+    use super::provider::{self, Shared};
     use crate::sys::event_loop::{ActiveEventLoop, EventLoopProxy};
-    use crate::sys::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use crate::sys::window::{Window, WindowId};
-    use accesskit::{ActionHandler, ActionRequest, ActivationHandler, TreeUpdate};
-    use accesskit_windows::{HWND, SubclassingAdapter};
+    use accesskit::{ActionRequest, TreeUpdate};
+    use std::sync::Arc;
 
     #[derive(Debug, Clone, PartialEq)]
     pub struct Event {
@@ -27,35 +34,8 @@ mod windows {
         AccessibilityDeactivated,
     }
 
-    struct Teller<T: 'static> {
-        window_id: WindowId,
-        proxy: EventLoopProxy<T>,
-    }
-
-    impl<T: From<Event> + Send> Teller<T> {
-        fn tell(&self, window_event: WindowEvent) {
-            let event = Event {
-                window_id: self.window_id,
-                window_event,
-            };
-            let _ = self.proxy.send_event(event.into());
-        }
-    }
-
-    impl<T: From<Event> + Send> ActivationHandler for Teller<T> {
-        fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
-            self.tell(WindowEvent::InitialTreeRequested);
-            None
-        }
-    }
-
-    impl<T: From<Event> + Send> ActionHandler for Teller<T> {
-        fn do_action(&mut self, request: ActionRequest) {
-            self.tell(WindowEvent::ActionRequested(request));
-        }
-    }
-
-    pub struct Adapter(SubclassingAdapter);
+    /// Answers what programs ask about a window, until it is dropped.
+    pub struct Adapter(Arc<Shared>);
 
     impl Adapter {
         /// Before the window is shown.
@@ -64,26 +44,28 @@ mod windows {
             window: &Window,
             proxy: EventLoopProxy<T>,
         ) -> Self {
-            let teller = |proxy| Teller {
-                window_id: window.id(),
-                proxy,
+            let window_id = window.id();
+            let tell = move |window_event| {
+                let event = Event {
+                    window_id,
+                    window_event,
+                };
+                let _ = proxy.send_event(event.into());
             };
-            let handle = match window.window_handle().map(|handle| handle.as_raw()) {
-                Ok(RawWindowHandle::Win32(handle)) => handle.hwnd.get(),
-                _ => unreachable!("a window of Windows"),
-            };
-            Self(SubclassingAdapter::new(
-                HWND(handle as *mut _),
-                teller(proxy.clone()),
-                teller(proxy),
-            ))
+            let shared = Shared::new(window.hwnd() as isize, Box::new(tell));
+            let answers = Arc::downgrade(&shared);
+            window.set_access(Arc::new(move |message, w, l| {
+                provider::answer(&answers.upgrade()?, message, w, l)
+            }));
+            Self(shared)
         }
 
         pub fn process_event(&mut self, _: &Window, _: &crate::sys::event::WindowEvent) {}
 
+        /// Nothing until somebody has asked.
         pub fn update_if_active(&mut self, update: impl FnOnce() -> TreeUpdate) {
-            if let Some(events) = self.0.update_if_active(update) {
-                events.raise();
+            if self.0.is_active() {
+                self.0.update(update());
             }
         }
     }
