@@ -30,6 +30,7 @@ const ONE_RENDERER: bool = std::mem::size_of::<RenderBackend>() == 0;
 pub(crate) enum Slot {
     Main,
     Secondary(usize),
+    #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
     Popup(usize),
 }
 
@@ -42,12 +43,15 @@ struct Parts<'a> {
 
 impl WinitAppHandler {
     fn slots(&self) -> Vec<Slot> {
-        self.window
+        let mut slots: Vec<Slot> = self
+            .window
             .iter()
             .map(|_| Slot::Main)
             .chain((0..self.secondary_windows.len()).map(Slot::Secondary))
-            .chain((0..self.tray_popups.len()).map(Slot::Popup))
-            .collect()
+            .collect();
+        #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
+        slots.extend((0..self.tray_popups.len()).map(Slot::Popup));
+        slots
     }
 
     fn parts(&mut self, slot: Slot) -> Parts<'_> {
@@ -67,6 +71,7 @@ impl WinitAppHandler {
                     schedule: &mut it.schedule,
                 }
             }
+            #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
             Slot::Popup(index) => {
                 let it = &mut self.tray_popups[index];
                 Parts {

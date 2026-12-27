@@ -385,10 +385,9 @@ impl PlatformHost for WinitPlatformHost {
     }
 }
 
-/// A browser has no tray, so no popup ever opens there. Saying so here lets the
-/// code for them be left out.
-const TRAY_POPUPS: bool = cfg!(not(target_arch = "wasm32"));
-
+/// Only a tray build (or host tests) ever opens tray popup windows. Gating them
+/// lets every non-tray application drop the popup window state and handlers.
+#[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
 struct TrayPopupWindow {
     schedule: FrameSchedule,
     window: Arc<Window>,
@@ -453,8 +452,10 @@ pub(crate) struct WinitAppHandler {
     _write_observer: sagui_core::reactive::SignalObserver,
     #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
     live_tray: Option<LiveTray>,
+    #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
     tray_popups: Vec<TrayPopupWindow>,
     pub(crate) secondary_windows: Vec<SecondaryWindow>,
+    #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
     pending_popup_focus_check: bool,
     pub(crate) tree: UiTree,
     render_list: RenderList,
@@ -709,8 +710,10 @@ impl WinitAppHandler {
             _write_observer: write_observer,
             #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
             live_tray: None,
+            #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
             tray_popups: Vec::new(),
             secondary_windows: Vec::new(),
+            #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
             pending_popup_focus_check: false,
             tree,
             render_list: RenderList::new(),
@@ -874,6 +877,7 @@ impl WinitAppHandler {
             }
         }
         self.sync_title_bars();
+        #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
         for popup in &mut self.tray_popups {
             popup.tree.set_theme(self.tree.theme());
             popup.tree.set_reduced_motion(self.tree.reduced_motion());
@@ -1055,10 +1059,8 @@ impl WinitAppHandler {
         }
     }
 
+    #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
     fn redraw_tray_popup(&mut self, index: usize) {
-        if !TRAY_POPUPS {
-            return;
-        }
         let theme = self.tree.theme();
         let Some(popup) = self.tray_popups.get_mut(index) else {
             return;
@@ -1120,8 +1122,15 @@ impl WinitAppHandler {
             let w = self.secondary_windows.get_mut(index - 1)?;
             (&mut w.schedule, &w.window, &w.tree)
         } else {
-            let w = self.tray_popups.get_mut(index - 1 - secondary)?;
-            (&mut w.schedule, &w.window, &w.tree)
+            #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
+            {
+                let w = self.tray_popups.get_mut(index - 1 - secondary)?;
+                (&mut w.schedule, &w.window, &w.tree)
+            }
+            #[cfg(not(all(not(target_arch = "wasm32"), any(feature = "tray", test))))]
+            {
+                return None;
+            }
         };
         let due = schedule.deadline.is_some_and(|at| at <= soon);
         if due {
@@ -1147,8 +1156,12 @@ impl WinitAppHandler {
         } else {
             self.start_time
         };
+        #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
+        let popup_count = self.tray_popups.len();
+        #[cfg(not(all(not(target_arch = "wasm32"), any(feature = "tray", test))))]
+        let popup_count = 0;
         let mut new = false;
-        for index in 0..1 + self.secondary_windows.len() + self.tray_popups.len() {
+        for index in 0..1 + self.secondary_windows.len() + popup_count {
             if let Some(id) = self.take_frame(index, soon) {
                 if fired {
                     self.window_event(event_loop, id, WindowEvent::RedrawRequested);
@@ -1252,6 +1265,7 @@ impl WinitAppHandler {
         Some(renderer)
     }
 
+    #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
     fn spawn_popup_window(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -1345,10 +1359,8 @@ impl WinitAppHandler {
         self.show(&window, take_focus);
     }
 
+    #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
     fn process_popup_external_requests(&mut self, event_loop: &ActiveEventLoop, source_idx: usize) {
-        if !TRAY_POPUPS {
-            return;
-        }
         let Some(popup) = self.tray_popups.get_mut(source_idx) else {
             return;
         };
@@ -1693,6 +1705,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             self.read_system_theme(event_loop);
             self.request_reactive_redraws();
         }
+        #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
         if self.pending_popup_focus_check {
             self.pending_popup_focus_check = false;
             if !self.tray_popups.iter().any(|p| p.focused) {
@@ -1738,6 +1751,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         }
         #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
         extra::tell(&mut self.identity, &mut Moment::Idle(&mut next));
+        #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
         for popup in &mut self.tray_popups {
             popup.schedule.wake(&popup.window, frames, &mut next);
         }
@@ -1766,6 +1780,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         for secondary in &mut self.secondary_windows {
             run(&mut secondary.tree, Some(&secondary.window));
         }
+        #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
         for popup in &mut self.tray_popups {
             run(&mut popup.tree, Some(&popup.window));
         }
@@ -1777,6 +1792,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             TrayUserEvent::Shutdown => {
                 // Before the window goes.
                 self.exiting(event_loop);
+                #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
                 self.tray_popups.clear();
                 self.secondary_windows.clear();
                 #[cfg(feature = "a11y")]
@@ -1826,6 +1842,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     }
                     return;
                 }
+                #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
                 if let Some(index) = self
                     .tray_popups
                     .iter()
@@ -1949,11 +1966,11 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             self.request_reactive_redraws();
         }
         // Handle events directed at any floating rendered tray popup / submenu window.
-        if TRAY_POPUPS
-            && let Some(idx) = self
-                .tray_popups
-                .iter()
-                .position(|p| p.window.id() == window_id)
+        #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
+        if let Some(idx) = self
+            .tray_popups
+            .iter()
+            .position(|p| p.window.id() == window_id)
         {
             #[cfg(feature = "a11y")]
             {
