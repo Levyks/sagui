@@ -8,6 +8,7 @@ use super::window::{Window, WindowId};
 use web_time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    ActivateKeyboardLayout, GetKeyboardLayoutList, MAPVK_VK_TO_CHAR, MapVirtualKeyExW,
     SetKeyboardState, VK_CONTROL, VK_F5, VK_RETURN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -251,4 +252,40 @@ fn events_of_other_threads_arrive_in_order_until_the_loop_is_gone() {
 #[should_panic = "from the application"]
 fn a_panic_of_the_application_comes_out_of_the_loop() {
     run(|_, _, _| panic!("from the application"));
+}
+
+/// On the first layout of this computer that has a dead key, if there is one.
+#[test]
+fn a_dead_key_waits_for_the_next() {
+    // SAFETY: the calls fill the list and change the layout of this thread alone.
+    let dead = unsafe {
+        let mut layouts = [std::ptr::null_mut(); 32];
+        let count = GetKeyboardLayoutList(32, layouts.as_mut_ptr());
+        layouts[..count as usize].iter().find_map(|layout| {
+            let dead = (0xBA..=0xE2_u32)
+                .find(|key| MapVirtualKeyExW(*key, MAPVK_VK_TO_CHAR, *layout) >> 31 == 1)?;
+            ActivateKeyboardLayout(*layout, 0);
+            Some(dead)
+        })
+    };
+    let Some(dead) = dead else { return };
+    DEAD.set(dead as usize);
+    let log = run(|_, step, window| {
+        match step {
+            0 => hold(&[]),
+            1 => post(window, WM_KEYDOWN, DEAD.get(), 1),
+            2 => post(window, WM_KEYDOWN, usize::from(b' '), 1),
+            _ => return step > 6,
+        }
+        false
+    });
+    let presses = presses(&log);
+    assert_eq!(presses[0], (Key::Unidentified, None));
+    let (key, text) = &presses[1];
+    assert_eq!(*key, Key::Named(NamedKey::Space));
+    assert!(text.as_ref().is_some_and(|text| text != " "), "{text:?}");
+}
+
+thread_local! {
+    static DEAD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

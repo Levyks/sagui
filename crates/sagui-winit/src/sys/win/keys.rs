@@ -162,19 +162,22 @@ fn logical(key: u16, scan: u32) -> Key {
     Key::Character(text)
 }
 
-/// Takes the characters `TranslateMessage` made of the press being answered.
-fn typed(state: &State, window: HWND, system: bool) -> Option<String> {
+/// Takes the characters `TranslateMessage` made of the press being answered, and says
+/// whether it is that of a dead key, which waits for the next.
+fn typed(state: &State, window: HWND, system: bool) -> (Option<String>, bool) {
     let (first, last) = if system {
         (WM_SYSCHAR, WM_SYSDEADCHAR)
     } else {
         (WM_CHAR, WM_DEADCHAR)
     };
+    let mut dead = false;
     let mut units: Vec<u16> = state.with(|p| p.half.take()).into_iter().collect();
     // SAFETY: a MSG is plain data, and the calls get one that is valid.
     unsafe {
         let mut message: MSG = std::mem::zeroed();
         while PeekMessageW(&mut message, window, first, last, PM_REMOVE) != 0 {
             if message.message != first {
+                dead |= message.message == last;
                 continue;
             }
             let unit = message.wParam as u16;
@@ -186,7 +189,7 @@ fn typed(state: &State, window: HWND, system: bool) -> Option<String> {
             units.push(unit);
         }
     }
-    text_of(state, units)
+    (text_of(state, units), dead)
 }
 
 /// Keeps back the first half of a character whose second comes with the next press.
@@ -212,10 +215,11 @@ pub(super) fn pressed(state: &State, window: HWND, key: u16, data: LPARAM, syste
     let id = WindowId(window as isize);
     sync(state, id);
     let scan = (data >> 16) as u32 & 0xFF;
-    let text = typed(state, window, system);
+    let (text, dead) = typed(state, window, system);
     let logical_key = match (key, &text) {
         // Characters that came from no key: an emoji panel, a program that types.
         (VK_PACKET, Some(text)) => Key::Character(text.clone()),
+        _ if dead => Key::Unidentified,
         _ => logical(key, scan),
     };
     let event = KeyEvent {
