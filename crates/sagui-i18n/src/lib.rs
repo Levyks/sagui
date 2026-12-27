@@ -164,6 +164,7 @@ impl Filled {
 }
 
 impl IntoReactive<String> for Text {
+    #[inline(never)]
     fn into_reactive(self) -> ReactiveProp<String> {
         live(self.0, Rc::new([]))
     }
@@ -177,6 +178,7 @@ impl IntoReactive<String> for Filled {
 
 // Labels and fields take their texts through this one.
 impl IntoTextSource for Text {
+    #[inline(never)]
     fn into_text_source(self) -> TextSource {
         self.into_reactive().into_text_source()
     }

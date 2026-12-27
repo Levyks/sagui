@@ -43,6 +43,8 @@ impl TextSource {
 }
 
 impl IntoReactive<String> for TextSource {
+    // Calls, both: a page has many texts, and would get as many copies.
+    #[inline(never)]
     fn into_reactive(self) -> ReactiveProp<String> {
         match self {
             Self::Static(text) => ReactiveProp::Static(text),
@@ -94,6 +96,7 @@ impl IntoTextSource for TextSource {
 }
 
 impl IntoTextSource for ReactiveProp<String> {
+    #[inline(never)]
     fn into_text_source(self) -> TextSource {
         match self {
             ReactiveProp::Static(value) => TextSource::Static(value),
