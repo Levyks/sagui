@@ -373,7 +373,7 @@ mod win32 {
                 (font.weight, font.italic),
                 &self.language_tag,
             )?;
-            let wide: Vec<u16> = "Ag".encode_utf16().collect();
+            let wide = sagui_core::utf16("Ag");
             let mut lines = [Default::default()];
             let mut count = 0;
             unsafe {
@@ -423,7 +423,7 @@ mod win32 {
                     );
                 }
             };
-            let wide: Vec<u16> = text.encode_utf16().collect();
+            let wide = sagui_core::utf16(text);
             let layout = unsafe { dwrite.CreateTextLayout(&wide, &fmt, 100_000.0, 100_000.0) };
             if let Ok(layout) = layout {
                 style_layout(dwrite, &layout, font, font_size as f32, wide.len());
@@ -640,7 +640,7 @@ mod win32 {
             color: Color,
             options: D2D1_DRAW_TEXT_OPTIONS,
         ) -> windows::core::Result<()> {
-            let wide: Vec<u16> = text.encode_utf16().collect();
+            let wide = sagui_core::utf16(text);
             let scale = self.dpi_scale as f32;
             unsafe {
                 let layout = self
@@ -1296,7 +1296,7 @@ mod win32 {
                             self.failure = Some(FrameError::Failed("DirectWrite text format"));
                             continue;
                         };
-                        let wide: Vec<u16> = text.encode_utf16().collect();
+                        let wide = sagui_core::utf16(text);
                         let layout_rect = D2D_RECT_F {
                             left: origin.x as f32,
                             top: origin.y as f32,

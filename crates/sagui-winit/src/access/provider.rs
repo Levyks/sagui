@@ -252,7 +252,8 @@ pub(super) fn answer(shared: &Arc<Shared>, message: u32, w: WPARAM, l: LPARAM) -
 pub(super) fn culture(name: &str) -> Option<i32> {
     /// Also a language without a country.
     const LOCALE_ALLOW_NEUTRAL_NAMES: u32 = 0x0800_0000;
-    let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let mut name = sagui_core::utf16(name);
+    name.push(0);
     // SAFETY: the name ends with a zero.
     let number = unsafe { LocaleNameToLCID(name.as_ptr(), LOCALE_ALLOW_NEUTRAL_NAMES) };
     (number != 0).then_some(number as i32)
@@ -263,7 +264,7 @@ fn text(text: &str) -> BSTR {
     if text.is_empty() {
         return null_mut();
     }
-    let text: Vec<u16> = text.encode_utf16().collect();
+    let text = sagui_core::utf16(text);
     // SAFETY: it copies as many as there are.
     unsafe { SysAllocStringLen(text.as_ptr(), text.len() as u32) }
 }
