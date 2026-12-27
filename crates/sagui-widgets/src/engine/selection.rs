@@ -84,7 +84,7 @@ impl<K: Clone + Eq + 'static> Collection<K> for Vec<K> {
         self.push(key);
     }
     fn take(&mut self, key: &K) -> bool {
-        let at = self.as_slice().iter().position(|k| k == key);
+        let at = self.iter().position(|k| k == key);
         at.map(|at| self.remove(at)).is_some()
     }
     fn clear(&mut self) {

@@ -1,3 +1,5 @@
+#![cfg(feature = "headless")]
+
 use sagui::{core::host::fix_utc_offset, headless::TestApp, prelude::*, utc_offset};
 
 #[test]
