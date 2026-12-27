@@ -38,5 +38,7 @@ pub mod error {
 
 /// `text` for Windows: UTF-16 with a zero at its end.
 fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain([0]).collect()
+    let mut units = sagui_core::utf16(text);
+    units.push(0);
+    units
 }

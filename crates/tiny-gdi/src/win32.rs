@@ -360,7 +360,11 @@ fn create_gdi_font(family: &str, pixel_height: i32, weight: u16) -> HFONT {
 }
 
 fn encode_utf16(text: &str) -> Vec<u16> {
-    text.encode_utf16().collect()
+    let mut units = Vec::with_capacity(text.len());
+    for unit in text.encode_utf16() {
+        units.push(unit);
+    }
+    units
 }
 
 fn create_rounded_rect_path(rect: RectF, radius: f32) -> *mut GpPath {
@@ -1159,6 +1163,7 @@ impl GdiTextMeasurer {
 
     /// Measures `text` with an explicit font family and weight (same font
     /// selection as [`GdiCanvas::draw_text_styled`]).
+    #[inline(never)]
     pub fn measure_text_styled(
         &self,
         text: &str,

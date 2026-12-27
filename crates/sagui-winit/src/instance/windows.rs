@@ -32,7 +32,9 @@ pub(super) fn string(bytes: &[u8]) -> Option<OsString> {
 }
 
 fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain([0]).collect()
+    let mut units = sagui_core::utf16(text);
+    units.push(0);
+    units
 }
 
 /// `false` if a running copy took the message. The mutex is held until the

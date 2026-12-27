@@ -89,6 +89,17 @@ pub fn sort_slice_by<T>(items: &mut [T], cmp: &mut dyn FnMut(&T, &T) -> std::cmp
     }
 }
 
+/// The units Windows takes text in, with room for the zero that ends it.
+#[doc(hidden)]
+#[inline(never)]
+pub fn utf16(text: &str) -> Vec<u16> {
+    let mut units = Vec::with_capacity(text.len() + 1);
+    for unit in text.encode_utf16() {
+        units.push(unit);
+    }
+    units
+}
+
 #[doc(hidden)]
 #[inline(never)]
 pub fn sort_f64(values: &mut [f64]) {

@@ -180,6 +180,7 @@ impl HostWindow {
     }
 
     /// Hands the tree what the system reports.
+    #[inline(never)]
     pub fn input(&mut self, event: &WindowEvent, modifiers: Modifiers, now: Duration) {
         #[cfg(feature = "a11y")]
         if let (Some(adapter), Some(window)) = (&mut self.a11y_adapter, &self.window) {
@@ -252,12 +253,12 @@ impl HostWindow {
                         modifiers,
                     }
                 };
-                self.tree.dispatch_event(&event);
+                self.send(event);
                 self.used = self.tree.event_used();
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let (delta_x, delta_y) = wheel_lines(*delta, self.scale());
-                self.tree.dispatch_event(&Event::PointerWheel {
+                self.send(Event::PointerWheel {
                     pos: self.cursor_pos,
                     delta_x,
                     delta_y,
@@ -281,7 +282,7 @@ impl HostWindow {
                 self.tree.tick_timers(now);
             }
             WindowEvent::Ime(ime) => {
-                self.tree.dispatch_event(&Event::Ime(map_ime(ime.clone())));
+                self.send(Event::Ime(map_ime(ime.clone())));
             }
             WindowEvent::KeyboardInput {
                 event,
@@ -296,7 +297,7 @@ impl HostWindow {
                 }
                 self.used = false;
                 if let Some(key) = map_key(&event.logical_key) {
-                    self.tree.dispatch_event(&if pressed {
+                    self.send(if pressed {
                         Event::KeyDown { key, modifiers }
                     } else {
                         Event::KeyUp { key, modifiers }
@@ -304,7 +305,7 @@ impl HostWindow {
                     self.used = self.tree.event_used();
                 }
                 if pressed && let Some(text) = typed_text(event.text.as_deref(), modifiers) {
-                    self.tree.dispatch_event(&Event::TextInput(text.to_owned()));
+                    self.send(Event::TextInput(text.to_owned()));
                 }
             }
             // One event per file: `about_to_wait` delivers them together. A browser has
@@ -325,14 +326,20 @@ impl HostWindow {
         }
     }
 
+    #[inline(never)]
+    fn send(&mut self, event: Event) {
+        self.tree.dispatch_event(&event);
+    }
+
     fn move_pointer(&mut self, modifiers: Modifiers) {
-        self.tree.dispatch_event(&Event::PointerMove {
+        self.send(Event::PointerMove {
             pos: self.cursor_pos,
             modifiers,
         });
     }
 
     /// Brings the tree up to `now`, the time since the start, and draws it.
+    #[inline(never)]
     pub fn draw(
         &mut self,
         now: Duration,
