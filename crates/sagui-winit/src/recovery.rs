@@ -43,6 +43,7 @@ struct Parts<'a> {
 
 impl WinitAppHandler {
     fn slots(&self) -> Vec<Slot> {
+        #[allow(unused_mut)]
         let mut slots: Vec<Slot> = self
             .window
             .iter()

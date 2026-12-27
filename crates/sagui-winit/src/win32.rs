@@ -52,6 +52,7 @@ pub(crate) fn install_win32_ctrl_c_handler(proxy: EventLoopProxy<TrayUserEvent>)
     }
 }
 
+#[cfg(any(feature = "tray", test))]
 pub(crate) fn apply_win11_rounded_corners(window: &Window) {
     // DWMWCP_ROUNDSMALL = 3 (matches ~6px menu radius + native shadow).
     apply_win11_corner_preference(window, 3);

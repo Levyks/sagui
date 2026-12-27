@@ -160,17 +160,20 @@ use input::{
     logical_point, map_ime, map_key, map_modifiers, map_mouse_button, map_touch_phase,
     resize_cursor, resize_direction_at, typed_text, update_ime_area, wheel_lines,
 };
+#[cfg(all(windows, any(feature = "tray", test)))]
+use win32::apply_win11_rounded_corners;
 #[cfg(windows)]
 use win32::{
-    apply_win11_backdrop, apply_win11_corner_preference, apply_win11_rounded_corners,
-    install_win32_ctrl_c_handler,
+    apply_win11_backdrop, apply_win11_corner_preference, install_win32_ctrl_c_handler,
 };
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 use extra::Moment;
 use recovery::Slot;
 use sagui_core::color::Color;
-use sagui_core::event::{ClickTracker, Event, Key, Modifiers, MouseButton};
+#[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
+use sagui_core::event::Key;
+use sagui_core::event::{ClickTracker, Event, Modifiers, MouseButton};
 use sagui_core::geometry::{Point, Rect, Size};
 use sagui_core::platform::Identity;
 use sagui_core::platform::{AppConfig, PlatformHost, RootBuilder, TrayIconConfig, UiDispatcher};
@@ -178,7 +181,9 @@ use sagui_core::reactive::{Binding, ReadSignal};
 use sagui_core::render::RenderList;
 use sagui_core::style::WindowBackdrop;
 use sagui_core::touch::TouchGesture;
-use sagui_core::tree::{ExternalPopupRequest, UiTree, WindowCommand};
+#[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
+use sagui_core::tree::ExternalPopupRequest;
+use sagui_core::tree::{UiTree, WindowCommand};
 use secondary::SecondaryWindow;
 use std::cell::Cell;
 #[cfg(not(target_arch = "wasm32"))]
@@ -187,10 +192,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 use web_time::{Duration, Instant};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalPosition};
+use winit::dpi::LogicalSize;
+#[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
+use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::window::{CursorIcon, Icon, Window, WindowId, WindowLevel};
+use winit::window::{CursorIcon, Icon, Window, WindowId};
+#[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
+use winit::window::WindowLevel;
 
 #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
 use tray::{LiveTray, TrayHostAction, TrayUserEvent};

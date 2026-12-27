@@ -717,10 +717,6 @@ impl<T: 'static> Default for InputOptions<T> {
 }
 
 impl<T: 'static> InputOptions<T> {
-    /// Takes over the asynchronous check of `other`.
-    pub(crate) fn check_from(&mut self, other: &mut Self) {
-        self.check = other.check.take();
-    }
     pub(crate) fn single_line() -> Self {
         Self {
             natural_height: true,
@@ -1036,6 +1032,23 @@ fn finish_insert(
     }
     let locale = tree.language_tag().map(|_| tree.localization().clone());
     let touched = touched.unwrap_or_else(|| signal(false));
+    let control = build_control(
+        locale, inner, value, options, touched, app_error, check, sync_error,
+    );
+    place(tree, control, children)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_control<I: Widget + ?Sized>(
+    locale: Option<Localization>,
+    inner: Box<I>,
+    value: Box<dyn Value>,
+    options: Shown,
+    touched: RwSignal<bool>,
+    app_error: Rc<Option<ReactiveProp<Option<ValidationError>>>>,
+    check: Option<(RwSignal<CheckState>, Debounced)>,
+    sync_error: ErrorReader,
+) -> InputControl<I> {
     let error: ErrorReader = match &check {
         None => sync_error,
         Some((state, _)) => {
@@ -1048,7 +1061,7 @@ fn finish_insert(
             })
         }
     };
-    let control = InputControl {
+    InputControl {
         node: Rc::new(Cell::new(NodeId::default())),
         locale,
         editor_height: None,
@@ -1076,8 +1089,53 @@ fn finish_insert(
         top: 0.,
         bottom: 0.,
         decoration_changed: false,
-    };
-    place(tree, control, children)
+    }
+}
+
+#[cfg(test)]
+impl<T: Clone + PartialEq + 'static> InputOptions<T> {
+    fn wrap<I: Widget + ?Sized>(
+        mut self,
+        locale: Option<Localization>,
+        binding: Binding<T>,
+        inner: Box<I>,
+    ) -> InputControl<I> {
+        let bound_error = binding.error_signal();
+        let validators = std::mem::take(&mut self.validator);
+        let app_error = Rc::new(self.error.take());
+        let validate: Option<ErrorReader> = (!validators.is_empty()).then(|| {
+            let model = binding.clone();
+            Rc::new(move || model.with(|v| validators.iter().find_map(|check| check(v).err())))
+                as ErrorReader
+        });
+        let sync_error = make_sync_error(app_error.clone(), bound_error, validate);
+        let check = self
+            .check
+            .take()
+            .map(|start| start(binding.clone(), sync_error.clone()));
+        let value: Box<dyn Value> = Box::new(Model {
+            binding,
+            change: self.change.take(),
+            missing: self.missing.take(),
+        });
+        let options = Shown {
+            label: self.label,
+            hint: self.hint,
+            submit: self.submit,
+            counter: self.counter,
+            report: self.report,
+            invalid: self.invalid,
+            required: self.required,
+            custom: self.custom,
+            focus: self.focus,
+            natural_height: self.natural_height,
+            resets: self.resets,
+        };
+        let touched = self.touched.take().unwrap_or_else(|| signal(false));
+        build_control(
+            locale, inner, value, options, touched, app_error, check, sync_error,
+        )
+    }
 }
 
 /// Puts a wrapped editor in the tree and in the form being built.
