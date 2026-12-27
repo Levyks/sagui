@@ -1399,9 +1399,18 @@ fn tracked_value(id: SignalId) -> SignalValue {
 }
 
 fn read_signal_with<T: 'static, R>(id: SignalId, f: impl FnOnce(&T) -> R) -> R {
+    let (mut f, mut result) = (Some(f), None);
+    read_shared(id, &mut |value| {
+        let value = value.downcast_ref::<T>().unwrap_or_else(|| wrong_type());
+        result = f.take().map(|f| f(value));
+    });
+    result.unwrap_or_else(|| wrong_type())
+}
+
+#[inline(never)]
+fn read_shared(id: SignalId, f: &mut dyn FnMut(&dyn Any)) {
     let value = tracked_value(id);
-    let value = borrow_value(&value);
-    f(value.downcast_ref::<T>().unwrap_or_else(|| wrong_type()))
+    f(&*borrow_value(&value));
 }
 
 #[inline(never)]
@@ -1681,9 +1690,17 @@ impl Drop for ReadTracking {
 
 /// Runs f while recording every SignalId read during its execution.
 pub fn track_reads<R>(f: impl FnOnce() -> R) -> (R, FxHashSet<SignalId>) {
+    // A shell, like those below: every closure would get a copy of the rest.
+    let (mut f, mut result) = (Some(f), None);
+    let reads = track_shared(&mut || result = f.take().map(|f| f()));
+    (result.unwrap_or_else(|| wrong_type()), reads)
+}
+
+#[inline(never)]
+fn track_shared(f: &mut dyn FnMut()) -> FxHashSet<SignalId> {
     let tracking = ReadTracking::start();
-    let result = f();
-    (result, tracking.finish())
+    f();
+    tracking.finish()
 }
 
 /// Records `ids`, read inside a nested [`track_reads`], as read by the enclosing
@@ -1699,8 +1716,15 @@ pub fn track_again(ids: &FxHashSet<SignalId>) {
 
 /// Runs f without recording any reactive dependencies on the enclosing evaluation.
 pub fn untracked<R>(f: impl FnOnce() -> R) -> R {
+    let (mut f, mut result) = (Some(f), None);
+    untracked_shared(&mut || result = f.take().map(|f| f()));
+    result.unwrap_or_else(|| wrong_type())
+}
+
+#[inline(never)]
+fn untracked_shared(f: &mut dyn FnMut()) {
     let _tracking = ReadTracking::start();
-    f()
+    f();
 }
 
 /// Returns the current global mutation epoch (monotonically increasing).
