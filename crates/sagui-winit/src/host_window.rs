@@ -180,6 +180,7 @@ impl HostWindow {
     }
 
     /// Hands the tree what the system reports.
+    #[inline(never)]
     pub fn input(&mut self, event: &WindowEvent, modifiers: Modifiers, now: Duration) {
         #[cfg(feature = "a11y")]
         if let (Some(adapter), Some(window)) = (&mut self.a11y_adapter, &self.window) {
@@ -338,6 +339,7 @@ impl HostWindow {
     }
 
     /// Brings the tree up to `now`, the time since the start, and draws it.
+    #[inline(never)]
     pub fn draw(
         &mut self,
         now: Duration,

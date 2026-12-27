@@ -533,6 +533,7 @@ impl FrameSchedule {
 }
 
 impl WinitAppHandler {
+    #[inline(never)]
     fn new(
         config: AppConfig,
         build_root: Option<RootBuilder>,
@@ -1033,6 +1034,7 @@ impl WinitAppHandler {
     }
 
     #[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
+    #[inline(never)]
     fn spawn_popup_window(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -1174,6 +1176,7 @@ impl WinitAppHandler {
     }
 
     #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
+    #[inline(never)]
     fn open_rendered_tray_menu(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -1251,6 +1254,7 @@ impl WinitAppHandler {
 }
 
 impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
+    #[inline(never)]
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.initialized {
             return;

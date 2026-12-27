@@ -117,13 +117,7 @@ impl TextMeasurer for GdiTextMeasurer {
     }
 
     fn measure_text(&self, text: &str, font_size: f64) -> Size {
-        if let Some(m) = &self.inner {
-            let sz = m.measure_text(text, font_size as f32);
-            Size::new(sz.width as f64, sz.height as f64)
-        } else {
-            let char_count = text.chars().count() as f64;
-            Size::new(char_count * font_size * 0.56, font_size * 1.25)
-        }
+        self.measure_text_styled(text, font_size, &FontSpec::default())
     }
 
     fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
