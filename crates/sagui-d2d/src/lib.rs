@@ -128,12 +128,10 @@ mod win32 {
         Some(fmt)
     }
 
-    /// Family, size in tenths, weight and italic.
-    type FormatKey = (String, u32, (FontWeight, bool));
-
-    /// The text formats made so far.
+    /// The text formats made so far, by family, size in tenths, weight and italic. They
+    /// are few, so a list will do.
     #[derive(Default)]
-    struct Formats(sagui_core::map::Map<FormatKey, IDWriteTextFormat>);
+    struct Formats(Vec<(String, u32, (FontWeight, bool), IDWriteTextFormat)>);
 
     impl Formats {
         #[inline(never)]
@@ -145,19 +143,19 @@ mod win32 {
             style: (FontWeight, bool),
             language_tag: &str,
         ) -> Option<IDWriteTextFormat> {
-            let key = (
-                family.to_owned(),
-                (font_size * 10.0).round().max(10.0) as u32,
-                style,
-            );
-            if let Some(format) = self.0.get(&key) {
+            let tenths = (font_size * 10.0).round().max(10.0) as u32;
+            let mut made = self.0.iter();
+            if let Some((.., format)) =
+                made.find(|it| (it.1, it.2) == (tenths, style) && it.0 == family)
+            {
                 return Some(format.clone());
             }
             let made = create_text_format(dwrite, family, font_size as f32, style, language_tag)?;
             if self.0.len() >= 128 {
                 self.0.clear();
             }
-            self.0.insert(key, made.clone());
+            self.0
+                .push((family.to_owned(), tenths, style, made.clone()));
             Some(made)
         }
     }
@@ -234,28 +232,33 @@ mod win32 {
         (family, weight, italic): (&str, u16, bool),
     ) -> bool {
         thread_local! {
-            static FACES: std::cell::RefCell<sagui_core::map::Map<(String, u16, bool), bool>> =
-                Default::default();
+            static FACES: RefCell<Vec<(String, u16, bool, bool)>> = const { RefCell::new(Vec::new()) };
         }
-        let face = (family.to_owned(), weight, italic);
-        if let Some(even) = FACES.with_borrow(|faces| faces.get(&face).copied()) {
+        let known = FACES.with_borrow(|faces| {
+            let mut faces = faces.iter();
+            faces
+                .find(|it| (it.1, it.2) == (weight, italic) && it.0 == family)
+                .map(|it| it.3)
+        });
+        if let Some(even) = known {
             return even;
         }
-        let widths = (b'0'..=b'9').map(|digit| {
+        let mut widths = [0.0; 10];
+        for (digit, width) in (b'0'..).zip(&mut widths) {
             let mut metrics = Default::default();
-            unsafe {
-                let layout =
-                    dwrite.CreateTextLayout(&[u16::from(digit)], format, 4096.0, 4096.0)?;
-                layout.GetMetrics(&mut metrics)?;
+            let measured = unsafe {
+                dwrite
+                    .CreateTextLayout(&[u16::from(digit)], format, 4096.0, 4096.0)
+                    .and_then(|layout| layout.GetMetrics(&mut metrics))
+            };
+            // A face that cannot be measured takes the layout.
+            if measured.is_err() {
+                return false;
             }
-            Ok(metrics.widthIncludingTrailingWhitespace)
-        });
-        // A face that cannot be measured takes the layout.
-        let Ok(widths) = widths.collect::<windows::core::Result<Vec<f32>>>() else {
-            return false;
-        };
+            *width = metrics.widthIncludingTrailingWhitespace;
+        }
         let even = widths.iter().all(|width| (width - widths[0]).abs() < 0.01);
-        FACES.with_borrow_mut(|faces| faces.insert(face, even));
+        FACES.with_borrow_mut(|faces| faces.push((family.to_owned(), weight, italic, even)));
         even
     }
 
