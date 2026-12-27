@@ -14,7 +14,7 @@ use crate::{
     rich_text::{TextTrimming, trim_line},
     scroll::{Reveal, ScrollLink, ScrollbarOutcome, VScrollbar, reveal_offset},
 };
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::{
     animation::RevealFrame,
     event::{Event, Key, Modifiers, MouseButton, Propagation},
@@ -28,7 +28,7 @@ use sagui_core::{
     style::{FontSpec, FontWeight, Theme},
     tree::{ChildClip, Cx, NodeFlags, TreeLayoutCx, UiTree, Widget},
 };
-use std::{cell::Cell, collections::HashMap, rc::Rc};
+use std::{cell::Cell, rc::Rc};
 
 /// The size of a tree whose parent does not say how big to be.
 const UNBOUNDED: Size = Size::new(300., 240.);
@@ -159,7 +159,7 @@ pub(super) struct TreeWidget {
     next_ticket: u64,
     pub(super) model: Model,
     /// Branches opened or closed by hand while a filter lasts.
-    overrides: HashMap<usize, bool>,
+    overrides: FxHashMap<usize, bool>,
     /// Bumped to lay the rows out again after `overrides` changed.
     reflow: RwSignal<u64>,
     filtering: Rc<Cell<bool>>,
@@ -182,7 +182,7 @@ pub(super) struct TreeWidget {
     pub(super) height: f64,
     pub(super) bar: VScrollbar,
     link: ScrollLink,
-    mounted: HashMap<usize, Mounted>,
+    mounted: FxHashMap<usize, Mounted>,
     pub(super) motion: Motion,
     /// The row of each mounted view, kept while rows move.
     view_rows: Vec<usize>,
@@ -193,7 +193,7 @@ pub(super) struct TreeWidget {
     /// A sample as last measured. It differs under another text measurer.
     text_probe: Size,
     /// Shortened labels of the realized rows.
-    pub(super) fitted: HashMap<usize, Fitted>,
+    pub(super) fitted: FxHashMap<usize, Fitted>,
     /// The row under the pointer, and whether it is on the check box.
     pub(super) hovered: Option<(usize, bool)>,
     pub(super) geo: Geo,
@@ -259,7 +259,7 @@ pub(super) fn insert(
             reorder,
             next_ticket: 0,
             model: Model::default(),
-            overrides: HashMap::new(),
+            overrides: FxHashMap::default(),
             reflow: signal(0),
             filtering: Rc::default(),
             typed: String::new(),
@@ -274,12 +274,12 @@ pub(super) fn insert(
             scroll: 0.,
             height: 0.,
             bar: VScrollbar::default(),
-            mounted: HashMap::new(),
+            mounted: FxHashMap::default(),
             motion: Motion::default(),
             view_rows: Vec::new(),
             leaving: usize::MAX,
             placed: None,
-            fitted: HashMap::new(),
+            fitted: FxHashMap::default(),
             hovered: None,
             clicks: Default::default(),
             geo: Geo::default(),
@@ -871,7 +871,7 @@ impl TreeWidget {
         theme: &Theme,
         i: usize,
         width: f64,
-        before: &mut HashMap<usize, Fitted>,
+        before: &mut FxHashMap<usize, Fitted>,
     ) {
         let e = &self.model.entries[i];
         let font = self.font(theme, e.depth);
@@ -972,7 +972,7 @@ impl TreeWidget {
         }
         self.placed = Some(placed);
         let mut fitted = std::mem::take(&mut self.fitted);
-        let mut realized = HashMap::new();
+        let mut realized = FxHashMap::default();
         let mut ids = Vec::new();
         let frame = self.motion.painted();
         self.view_rows.clear();

@@ -6,7 +6,7 @@ use crate::{
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
     rc::Rc,
     sync::{
         Arc, Mutex, Weak,
@@ -76,8 +76,12 @@ impl<'a, T> IntoIterator for &'a Batch<T> {
 
 type Receiver = Rc<dyn Fn()>;
 thread_local! {
-    static RECEIVERS:RefCell<HashMap<usize,Receiver>>=RefCell::new(HashMap::new());
-    static DROPPED:RefCell<HashMap<usize,ReadSignal<u64>>>=RefCell::new(HashMap::new());
+    static RECEIVERS: RefCell<Vec<(usize, Receiver)>> = const { RefCell::new(Vec::new()) };
+    static DROPPED: RefCell<Vec<(usize, ReadSignal<u64>)>> = const { RefCell::new(Vec::new()) };
+}
+fn remove_entry<V>(entries: &mut Vec<(usize, V)>, id: usize) -> Option<V> {
+    let pos = entries.iter().position(|(k, _)| *k == id)?;
+    Some(entries.swap_remove(pos).1)
 }
 static NEXT: AtomicUsize = AtomicUsize::new(1);
 
@@ -133,7 +137,12 @@ impl<T: Send + 'static> UiSender<T> {
         if wake {
             let id = self.id;
             self.dispatcher.post(move || {
-                let receiver = RECEIVERS.with(|r| r.borrow().get(&id).cloned());
+                let receiver = RECEIVERS.with(|r| {
+                    r.borrow()
+                        .iter()
+                        .find(|(k, _)| *k == id)
+                        .map(|(_, v)| v.clone())
+                });
                 if let Some(receiver) = receiver {
                     receiver();
                 }
@@ -159,7 +168,13 @@ impl<T: Send + 'static> UiSender<T> {
     /// once the view that made it is gone.
     pub fn dropped_signal(&self) -> ReadSignal<u64> {
         DROPPED
-            .with(|signals| signals.borrow().get(&self.id).copied())
+            .with(|signals| {
+                signals
+                    .borrow()
+                    .iter()
+                    .find(|(k, _)| *k == self.id)
+                    .map(|(_, v)| *v)
+            })
             .expect("dropped_signal() is for a live batches() sender, on the UI thread")
     }
 }
@@ -244,12 +259,12 @@ impl UiDispatcher {
                 });
             }
         });
-        DROPPED.with(|signals| signals.borrow_mut().insert(id, lost.read_only()));
+        DROPPED.with(|signals| signals.borrow_mut().push((id, lost.read_only())));
         assert!(
             on_cleanup(move || {
-                let removed = RECEIVERS.try_with(|r| r.borrow_mut().remove(&id));
+                let removed = RECEIVERS.try_with(|r| remove_entry(&mut r.borrow_mut(), id));
                 drop(removed);
-                let _ = DROPPED.try_with(|signals| signals.borrow_mut().remove(&id));
+                let _ = DROPPED.try_with(|signals| remove_entry(&mut signals.borrow_mut(), id));
             }),
             "create batches in a mounted view"
         );
@@ -258,7 +273,7 @@ impl UiDispatcher {
                 deliver.call();
             }
         });
-        RECEIVERS.with(|r| r.borrow_mut().insert(id, receiver));
+        RECEIVERS.with(|r| r.borrow_mut().push((id, receiver)));
         sender
     }
 
@@ -279,7 +294,7 @@ impl UiDispatcher {
         let receive = RefCell::new(receive);
         assert!(
             on_cleanup(move || {
-                let removed = RECEIVERS.try_with(|r| r.borrow_mut().remove(&id));
+                let removed = RECEIVERS.try_with(|r| remove_entry(&mut r.borrow_mut(), id));
                 drop(removed);
             }),
             "create channels in a mounted view or ReactiveScope::run"
@@ -287,13 +302,13 @@ impl UiDispatcher {
         let receiver = Rc::new(move || {
             let batch = std::mem::take(&mut *queue.lock().unwrap());
             for value in batch {
-                if !RECEIVERS.with(|r| r.borrow().contains_key(&id)) {
+                if !RECEIVERS.with(|r| r.borrow().iter().any(|(k, _)| *k == id)) {
                     break;
                 }
                 receive.borrow_mut()(value);
             }
         });
-        RECEIVERS.with(|r| r.borrow_mut().insert(id, receiver));
+        RECEIVERS.with(|r| r.borrow_mut().push((id, receiver)));
         sender
     }
 }

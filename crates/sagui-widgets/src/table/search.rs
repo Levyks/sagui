@@ -11,15 +11,16 @@ use sagui_core::{
     style::{FontSpec, FontWeight},
     tree::TreeLayoutCx,
 };
-use std::{cell::Cell, cell::RefCell, collections::HashMap, hash::Hash, ops::Range, rc::Rc};
+use std::{cell::Cell, cell::RefCell, hash::Hash, ops::Range, rc::Rc};
 
 /// A drawn line that holds a match: where, its x and its width in bold.
 type Found = (Range<usize>, f64, f64);
+type FoundByFont = Vec<(FontSpec, Vec<(String, Found)>)>;
 
 struct Search {
     asked: RwSignal<String>,
     /// By face and drawn line, measured at layout for the next paint.
-    found: Rc<RefCell<HashMap<FontSpec, HashMap<String, Found>>>>,
+    found: Rc<RefCell<FoundByFont>>,
     weight: Rc<Cell<FontWeight>>,
     paint: Highlight,
     /// Asks about every row again when numbers are written another way.
@@ -81,9 +82,7 @@ fn build_plugin(
     });
 
     // By the face of the cell, as the same text is wider in some.
-    let found = Rc::new(RefCell::new(
-        HashMap::<FontSpec, HashMap<String, Found>>::new(),
-    ));
+    let found: Rc<RefCell<FoundByFont>> = Rc::new(RefCell::new(Vec::new()));
     let weight = Rc::new(Cell::new(FontWeight::default()));
     let (read, bold) = (found.clone(), weight.clone());
     let paint: Highlight = Rc::new(
@@ -94,7 +93,11 @@ fn build_plugin(
               font: &FontSpec,
               color: Color| {
             let found = read.borrow();
-            let found = found.get(font).and_then(|lines| lines.get(line));
+            let found = found
+                .iter()
+                .find(|(f, _)| f == font)
+                .and_then(|(_, lines)| lines.iter().find(|(l, _)| l == line))
+                .map(|(_, hit)| hit);
             let Some((range, before, marked)) = found.cloned() else {
                 return false;
             };
@@ -158,8 +161,18 @@ impl Plugin for Search {
                     let marked = cx
                         .measure_text_styled(&line[range.clone()], size, &strong)
                         .width;
-                    let lines = found.entry(font.clone()).or_default();
-                    lines.insert(line.clone(), (range, before, marked));
+                    let lines = match found.iter_mut().find(|(f, _)| f == font) {
+                        Some((_, lines)) => lines,
+                        None => {
+                            found.push((font.clone(), Vec::new()));
+                            &mut found.last_mut().unwrap().1
+                        }
+                    };
+                    if let Some((_, slot)) = lines.iter_mut().find(|(l, _)| l == line) {
+                        *slot = (range, before, marked);
+                    } else {
+                        lines.push((line.clone(), (range, before, marked)));
+                    }
                 }
             }
         }

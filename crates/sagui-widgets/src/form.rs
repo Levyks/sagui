@@ -32,7 +32,6 @@ use smallvec::{SmallVec, smallvec};
 use std::{
     any::Any,
     cell::{Cell, RefCell},
-    collections::HashMap,
     rc::{Rc, Weak},
     sync::{
         Arc, Mutex,
@@ -63,12 +62,17 @@ enum CheckState {
 type Mailbox = Arc<Mutex<Vec<(u64, Option<ValidationError>)>>>;
 type Receiver = Rc<dyn Fn()>;
 thread_local! {
-    static RECEIVERS: RefCell<HashMap<usize, Receiver>> = RefCell::new(HashMap::new());
+    static RECEIVERS: RefCell<Vec<(usize, Receiver)>> = const { RefCell::new(Vec::new()) };
 }
 static NEXT_RECEIVER: AtomicUsize = AtomicUsize::new(1);
 
 fn receive(id: usize) {
-    let receiver = RECEIVERS.with(|r| r.borrow().get(&id).cloned());
+    let receiver = RECEIVERS.with(|r| {
+        r.borrow()
+            .iter()
+            .find(|(k, _)| *k == id)
+            .map(|(_, v)| v.clone())
+    });
     if let Some(receiver) = receiver {
         receiver();
     }
@@ -868,7 +872,7 @@ fn start_check<T: Clone + PartialEq + 'static>(
     );
     let (answers, current) = (mailbox.clone(), generation.clone());
     RECEIVERS.with(|r| {
-        r.borrow_mut().insert(
+        r.borrow_mut().push((
             receiver,
             Rc::new(move || {
                 let answers = match answers.lock() {
@@ -881,10 +885,10 @@ fn start_check<T: Clone + PartialEq + 'static>(
                     }
                 }
             }),
-        );
+        ));
     });
     on_cleanup(move || {
-        let _ = RECEIVERS.try_with(|r| r.borrow_mut().remove(&receiver));
+        let _ = RECEIVERS.try_with(|r| r.borrow_mut().retain(|(k, _)| *k != receiver));
     });
     let (model, current) = (binding.clone(), generation.clone());
     let run = debounce(CHECK_DELAY, move || {

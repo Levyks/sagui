@@ -9,7 +9,6 @@ use crate::platform::UiDispatcher;
 use std::{any::Any, sync::Mutex};
 use std::{
     cell::RefCell,
-    collections::HashMap,
     future::Future,
     marker::PhantomData,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
@@ -54,8 +53,13 @@ enum Slot {
 }
 
 thread_local! {
-    static TASKS: RefCell<HashMap<usize, Slot>> = RefCell::new(HashMap::new());
+    static TASKS: RefCell<Vec<(usize, Slot)>> = const { RefCell::new(Vec::new()) };
     static SPAWNER: RefCell<Option<Spawner>> = const { RefCell::new(None) };
+}
+
+fn take_task(tasks: &mut Vec<(usize, Slot)>, id: usize) -> Option<Slot> {
+    let pos = tasks.iter().position(|(k, _)| *k == id)?;
+    Some(tasks.swap_remove(pos).1)
 }
 
 static NEXT: AtomicUsize = AtomicUsize::new(1);
@@ -93,7 +97,7 @@ impl Drop for Task {
         // Dropped outside the borrow: it may run code of the application, which
         // may write signals and start or stop other tasks.
         let slot = TASKS
-            .try_with(|tasks| tasks.borrow_mut().remove(&self.id))
+            .try_with(|tasks| take_task(&mut tasks.borrow_mut(), self.id))
             .ok()
             .flatten();
         drop_quietly(slot);
@@ -131,11 +135,11 @@ where
     });
     TASKS.with(|tasks| {
         let future = Some(Box::pin(async move { done(future.await) }) as _);
-        tasks.borrow_mut().insert(id, Slot::Here { future, wake });
+        tasks.borrow_mut().push((id, Slot::Here { future, wake }));
     });
     poll(id);
     TASKS
-        .with(|tasks| tasks.borrow().contains_key(&id))
+        .with(|tasks| tasks.borrow().iter().any(|(k, _)| *k == id))
         .then_some(Task {
             id,
             #[cfg(not(target_arch = "wasm32"))]
@@ -147,13 +151,20 @@ where
 /// Polls a task of this thread, if it is still there.
 fn poll(id: usize) {
     let taken = TASKS
-        .try_with(|tasks| match tasks.borrow_mut().get_mut(&id) {
-            Some(Slot::Here { future, wake }) => {
-                // A wake during the poll below asks for one more.
-                wake.queued.store(false, Ordering::Release);
-                future.take().map(|future| (future, wake.clone()))
+        .try_with(|tasks| {
+            match tasks
+                .borrow_mut()
+                .iter_mut()
+                .find(|(k, _)| *k == id)
+                .map(|(_, v)| v)
+            {
+                Some(Slot::Here { future, wake }) => {
+                    // A wake during the poll below asks for one more.
+                    wake.queued.store(false, Ordering::Release);
+                    future.take().map(|future| (future, wake.clone()))
+                }
+                _ => None,
             }
-            _ => None,
         })
         .ok()
         .flatten();
@@ -167,17 +178,24 @@ fn poll(id: usize) {
     match result {
         Ok(Poll::Pending) => {
             // Put back, unless the task was stopped while it ran.
-            let stopped = TASKS.with(|tasks| match tasks.borrow_mut().get_mut(&id) {
-                Some(Slot::Here { future: slot, .. }) => {
-                    *slot = Some(future);
-                    None
+            let stopped = TASKS.with(|tasks| {
+                match tasks
+                    .borrow_mut()
+                    .iter_mut()
+                    .find(|(k, _)| *k == id)
+                    .map(|(_, v)| v)
+                {
+                    Some(Slot::Here { future: slot, .. }) => {
+                        *slot = Some(future);
+                        None
+                    }
+                    _ => Some(future),
                 }
-                _ => Some(future),
             });
             drop_quietly(stopped);
         }
         finished => {
-            let slot = TASKS.with(|tasks| tasks.borrow_mut().remove(&id));
+            let slot = TASKS.with(|tasks| take_task(&mut tasks.borrow_mut(), id));
             drop_quietly(slot);
             drop_quietly(future);
             // Only `done` can panic here: the future itself is caught.
@@ -334,7 +352,7 @@ where
             done(*value);
         }
     });
-    TASKS.with(|tasks| tasks.borrow_mut().insert(id, Slot::Away(done)));
+    TASKS.with(|tasks| tasks.borrow_mut().push((id, Slot::Away(done))));
     let stop = Arc::new(Stop::default());
     spawn(Box::pin(Away {
         future: Caught(Some(Box::pin(future))),
@@ -351,7 +369,7 @@ where
 #[cfg(not(target_arch = "wasm32"))]
 fn arrive(id: usize, value: Box<dyn Any + Send>) {
     let slot = TASKS
-        .try_with(|tasks| tasks.borrow_mut().remove(&id))
+        .try_with(|tasks| take_task(&mut tasks.borrow_mut(), id))
         .ok()
         .flatten();
     if let Some(Slot::Away(done)) = slot {

@@ -4,7 +4,6 @@ mod shape;
 
 use crate::{GdiError, ITALIC, RectF, Rgba, SizeF};
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -293,29 +292,38 @@ fn lacks_glyphs(dc: HDC, font: HFONT, text: &[u16]) -> bool {
     glyphs.contains(&0xFFFF)
 }
 
+type FontCache = Vec<(String, i32, u16, HFONT)>;
+
+fn cache_get_or_insert(cache: &mut FontCache, dc: HDC, family: &str, px: i32, weight: u16) -> HFONT {
+    if let Some(&(_, _, _, font)) = cache
+        .iter()
+        .find(|(f, p, w, _)| *p == px && *w == weight && f == family)
+    {
+        return font;
+    }
+    bound_font_cache(cache);
+    let font = resolve_gdi_font(dc, family, px, weight);
+    cache.push((family.to_owned(), px, weight, font));
+    font
+}
+
 /// The font to measure and to draw `text` with. "Segoe UI Semibold" links its
 /// missing characters, such as Japanese, to regular faces, so text which has
 /// any is set in Bold, whose links are bold.
 fn font_for(
     dc: HDC,
-    cache: &mut HashMap<(String, i32, u16), HFONT>,
+    cache: &mut FontCache,
     family: &str,
     px: i32,
     weight: u16,
     text: &[u16],
 ) -> HFONT {
-    bound_font_cache(cache);
-    let mut get = |weight| {
-        *cache
-            .entry((family.to_owned(), px, weight))
-            .or_insert_with(|| resolve_gdi_font(dc, family, px, weight))
-    };
-    let font = get(weight);
+    let font = cache_get_or_insert(cache, dc, family, px, weight);
     if i32::from(weight & !ITALIC) == FW_SEMIBOLD as i32
         && !is_private(family)
         && lacks_glyphs(dc, font, text)
     {
-        return get(FW_BOLD as u16 | (weight & ITALIC));
+        return cache_get_or_insert(cache, dc, family, px, FW_BOLD as u16 | (weight & ITALIC));
     }
     font
 }
@@ -387,7 +395,7 @@ pub struct GdiCanvas {
     height: u32,
     dpi_scale: f32,
     clip_stack: Vec<RectF>,
-    font_cache: HashMap<(String, i32, u16), HFONT>,
+    font_cache: FontCache,
     /// Letter spacing in thousandths of the size, and tabular digits.
     spacing: (i16, bool),
 }
@@ -406,9 +414,9 @@ fn bitmap_layout(w: u32, h: u32) -> Option<(i32, usize)> {
     Some((i32::try_from(stride).ok()?, len))
 }
 
-fn bound_font_cache(cache: &mut HashMap<(String, i32, u16), HFONT>) {
+fn bound_font_cache(cache: &mut FontCache) {
     if cache.len() >= 128 {
-        for (_, font) in cache.drain() {
+        for (_, _, _, font) in cache.drain(..) {
             if !font.is_null() {
                 unsafe {
                     DeleteObject(font);
@@ -452,7 +460,7 @@ impl GdiCanvas {
             height: 0,
             dpi_scale,
             clip_stack: Vec::new(),
-            font_cache: HashMap::new(),
+            font_cache: Vec::new(),
             spacing: (0, false),
         };
         canvas.allocate(width, height)?;
@@ -1085,7 +1093,7 @@ impl Drop for GdiCanvas {
                 self.images = null_mut();
             }
         }
-        for (_, font) in self.font_cache.drain() {
+        for (_, _, _, font) in self.font_cache.drain(..) {
             if !font.is_null() {
                 unsafe { DeleteObject(font) };
             }
@@ -1097,7 +1105,7 @@ impl Drop for GdiCanvas {
 pub struct GdiTextMeasurer {
     mem_dc: HDC,
     default_family: String,
-    font_cache: RefCell<HashMap<(String, i32, u16), HFONT>>,
+    font_cache: RefCell<FontCache>,
     dpi_scale: std::cell::Cell<f32>,
     spacing: std::cell::Cell<(i16, bool)>,
 }
@@ -1127,7 +1135,7 @@ impl GdiTextMeasurer {
         Ok(Self {
             mem_dc,
             default_family: family.into(),
-            font_cache: RefCell::new(HashMap::new()),
+            font_cache: RefCell::new(Vec::new()),
             dpi_scale: std::cell::Cell::new(1.0),
             spacing: Default::default(),
         })
@@ -1184,10 +1192,7 @@ impl GdiTextMeasurer {
         let px = (font_size * scale).round().max(1.0) as i32;
         let font = {
             let mut cache = self.font_cache.borrow_mut();
-            bound_font_cache(&mut cache);
-            *cache
-                .entry((family.to_owned(), px, weight))
-                .or_insert_with(|| resolve_gdi_font(self.mem_dc, family, px, weight))
+            cache_get_or_insert(&mut cache, self.mem_dc, family, px, weight)
         };
         let mut metrics = unsafe { std::mem::zeroed::<TEXTMETRICW>() };
         let found = unsafe {
@@ -1202,7 +1207,7 @@ impl GdiTextMeasurer {
 
 impl Drop for GdiTextMeasurer {
     fn drop(&mut self) {
-        for (_, font) in self.font_cache.borrow_mut().drain() {
+        for (_, _, _, font) in self.font_cache.borrow_mut().drain(..) {
             if !font.is_null() {
                 unsafe { DeleteObject(font) };
             }
