@@ -6,6 +6,12 @@ was 3% before and 0% after. Everything is built with Rust 1.98.0 in release mode
 with fat LTO, one codegen unit and stripped binaries. Numbers are medians. They
 are measurements of one machine, not promises.
 
+The sizes of sagui are those of 0.6. The times and the memory are of 0.5, and hold for
+0.6 but for a few: both were measured one after the other on a desktop PC on 27 December
+2026. Drawing took the same time and memory differed by less than 1.5 MiB. With text as
+the key, a change of one row took half the time (13 ms, not 27), and showing the list a
+quarter more (17 ms, not 14). Replacing 8 KiB of text took a quarter more.
+
 ## Speed
 
 A program without a window, seven runs, p50 / p95. The times are the work of
@@ -86,10 +92,10 @@ A window with a virtualized list of 2,000 rows:
 
 | Program | Draws with | Size | Memory |
 | --- | --- | ---: | ---: |
-| **sagui**, default | Direct2D | 2.22 MiB | 27.6 / 43.0 |
-| **sagui**, `gdi,a11y,dialogs` | GDI | 2.16 MiB | 5.7 / 6.4 |
-| **sagui**, `sw,a11y,dialogs` | processor | 3.25 MiB | 12.4 / 13.1 |
-| **sagui**, `wgpu,a11y,dialogs` | wgpu | 7.89 MiB | 102.1 / 129.0 |
+| **sagui**, default | Direct2D | 1.44 MiB | 27.6 / 43.0 |
+| **sagui**, `gdi,a11y,dialogs` | GDI | 1.38 MiB | 5.7 / 6.4 |
+| **sagui**, `sw,a11y,dialogs` | processor | 2.60 MiB | 12.4 / 13.1 |
+| **sagui**, `wgpu,a11y,dialogs` | wgpu | 7.26 MiB | 102.1 / 129.0 |
 | Slint 1.19 | OpenGL | 15.87 MiB | 28.5 / 44.9 |
 | Slint 1.19, software | processor | 15.87 MiB | 5.9 / 6.7 |
 | iced 0.14 | wgpu | 10.68 MiB | 75.0 / 102.8 |
@@ -102,10 +108,10 @@ A counter with a few buttons:
 
 | Program | Draws with | Size | Memory |
 | --- | --- | ---: | ---: |
-| **sagui**, default | Direct2D | 1.52 MiB | 24.5 / 39.7 |
-| **sagui**, `gdi` | GDI | 0.99 MiB | 2.8 / 3.4 |
-| **sagui**, `sw` | processor | 2.22 MiB | 8.0 / 9.2 |
-| **sagui**, `wgpu` | wgpu | 6.74 MiB | 93.6 / 119.7 |
+| **sagui**, default | Direct2D | 0.81 MiB | 24.5 / 39.7 |
+| **sagui**, `gdi` | GDI | 0.65 MiB | 2.8 / 3.4 |
+| **sagui**, `sw` | processor | 2.00 MiB | 8.0 / 9.2 |
+| **sagui**, `wgpu` | wgpu | 6.56 MiB | 93.6 / 119.7 |
 | GPUI 0.3 | Direct3D 11 | 12.47 MiB | 32.0 / 59.6 |
 | Slint 1.19 | OpenGL | 12.10 MiB | 25.1 / 41.3 |
 | Slint 1.19, software | processor | 12.10 MiB | 3.5 / 4.2 |
@@ -125,8 +131,10 @@ What to know when reading them:
   made for that alone would be smaller.
 - **Idle processor time** was 0% for all but two: GPUI used 2.2% of a core, and
   Floem 0.8% with the list.
-- **Start** is not compared. A window was on the screen after 22 to 40 ms in every
-  program but GPUI (103 ms), but that does not say when something is drawn in it.
+- **Start** is not compared. An earlier version of this page said when the first window
+  was there, which for programs with `winit` was a helper that nobody sees. The window
+  of the counter, with something drawn in it, appears after 24 ms with GDI, 97 ms with
+  Direct2D and 319 ms with wgpu on that desktop PC, most of it the driver's work.
 
 ## Sizes
 
