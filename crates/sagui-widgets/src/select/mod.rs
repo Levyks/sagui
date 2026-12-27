@@ -14,13 +14,16 @@ pub(crate) mod suggest;
 
 pub use choice::Choice;
 
-use crate::engine::{Grouping, Keyed};
+use crate::engine::{Grouping, Keyed, Rules as ItemRules};
 use crate::{
     CheckState,
     engine::{Engine, IntoSource, Row, Selection, Status},
     form::{InputOptions, ValidationReply},
     label::{IntoTextSource, TextSource},
-    list::{Description, ItemView, ListData, ListModel, ListPane, Mark, PaneStyle, Picker},
+    list::{
+        Description, ListData, ListItems, ListModel, ListPane, Mark, PaneStyle, Picker, RowView,
+        Rows,
+    },
     status::StatusViews,
 };
 use actions::{Action, WithActions};
@@ -113,18 +116,8 @@ type OptionView<T> = Rc<dyn Fn(Row<T>, OptionState) -> AnyView>;
 // The code behind the optional parts that read items. Only the builder method
 // that asks for a part names it, so a select without it links none of it.
 
-/// Gives the rows of a pane the view of [`Select::option`].
-type OptionSetup<T, K> = Rc<
-    dyn Fn(
-        &Engine<T, K>,
-        &mut ListData<K>,
-        RwSignal<Vec<K>>,
-        RwSignal<String>,
-        Option<Predicate<T>>,
-    ),
->;
-/// Gives the rows of a pane their second line.
-type DescribeSetup<T, K> = Rc<dyn Fn(&Engine<T, K>, &mut ListData<K>)>;
+/// Makes the view of [`Select::option`] for the rows of a pane.
+type OptionSetup<T, K> = Rc<dyn Fn(RwSignal<Vec<K>>, RwSignal<String>) -> RowView<T, K>>;
 /// Mounts the view of [`Select::value_view`].
 type ValueSetup<T, K> = Rc<dyn Fn(&Engine<T, K>, &mut TreeLayoutCx<'_>, &K) -> Option<Mounted>>;
 /// Whether a row on screen has this text, for [`Select::allow_custom`].
@@ -135,7 +128,7 @@ struct Config<T: 'static, K: 'static> {
     label: Label<T>,
     disabled: Option<Predicate<T>>,
     option: Option<OptionSetup<T, K>>,
-    description: Option<DescribeSetup<T, K>>,
+    description: Option<Description<T>>,
     value_view: Option<ValueSetup<T, K>>,
     labelled: Option<Labelled<T, K>>,
     rules: Rules<K>,
@@ -211,15 +204,17 @@ struct Typed<T: 'static, K: 'static> {
     label: Label<T>,
     disabled: Option<Predicate<T>>,
     option: Option<OptionSetup<T, K>>,
-    description: Option<DescribeSetup<T, K>>,
+    description: Option<Description<T>>,
     value_view: Option<ValueSetup<T, K>>,
     labelled: Option<Labelled<T, K>>,
 }
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> Items<K> for Typed<T, K> {
     fn label_of(&self, key: &K) -> Option<String> {
+        let mut label = None;
         self.engine
-            .with(|rows| rows.item_of(key).map(|item| (self.label)(item)))
+            .item_of(key, &mut |item| label = Some((self.label)(item)));
+        label
     }
 
     fn labelled(&self, wanted: &str) -> bool {
@@ -237,57 +232,38 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Items<K> for Typed<T, K> {
         mirror: RwSignal<Vec<K>>,
         query: RwSignal<String>,
     ) -> ListData<K> {
-        let mut data = ListData::new(&self.engine, Some(selection));
-        data.set_label(&self.engine, self.label.clone());
-        if let Some(describe) = &self.description {
-            describe(&self.engine, &mut data);
-        }
-        if let Some(option) = &self.option {
-            option(
-                &self.engine,
-                &mut data,
-                mirror,
-                query,
-                self.disabled.clone(),
-            );
-        }
-        data
+        let items = Box::new(ListItems {
+            engine: self.engine.clone(),
+            rows: Rows {
+                label: Some(self.label.clone()),
+                description: self.description.clone(),
+                view: self.option.as_ref().map(|make| make(mirror, query)),
+                disabled: self.disabled.clone(),
+                ..Rows::default()
+            },
+        });
+        ListData::new(items, Some(selection))
     }
 }
 
 fn option_setup<T: 'static, K: Clone + Eq + Hash + 'static>(
     option: OptionView<T>,
 ) -> OptionSetup<T, K> {
-    Rc::new(move |engine, data, mirror, query, disabled| {
+    Rc::new(move |mirror, query| {
         let option = option.clone();
-        let make: ItemView<T, K> = Rc::new(move |row, key: &K| {
+        RowView::new(Rc::new(move |row, key: &K| {
             let key = key.clone();
             let state = OptionState {
                 selected: Rc::new(move || mirror.with(|keys| keys.contains(&key))),
                 query,
             };
             option(row, state)
-        });
-        data.set_view(engine, make, disabled);
+        }))
     })
-}
-
-fn describe_setup<T: 'static, K: Clone + Eq + Hash + 'static>(
-    description: Description<T>,
-) -> DescribeSetup<T, K> {
-    Rc::new(move |engine, data| data.set_description(engine, description.clone()))
 }
 
 fn value_setup<T: 'static, K: Clone + Eq + Hash + 'static>(make: ValueView<T>) -> ValueSetup<T, K> {
-    Rc::new(move |engine, cx, key| {
-        let mut handle = None;
-        let node = cx.mount_child(|| {
-            let row = engine.row(key.clone());
-            handle = Some(row);
-            make(row)
-        });
-        handle.map(|row| (node, Box::new(move || row.touch()) as Box<dyn Fn()>))
-    })
+    Rc::new(move |engine, cx, key| Some(engine.mount(cx, key.clone(), &*make)))
 }
 
 fn labelled<T: 'static, K: Clone + Eq + Hash + 'static>(
@@ -669,7 +645,7 @@ impl BeforeRules for NoRules {}
 pub struct Select<T: 'static, K: 'static, V: 'static = Option<K>, R = NoRules> {
     rules: PhantomData<R>,
     modifiers: sagui_core::tree::Modifiers,
-    engine: Box<dyn FnOnce() -> Engine<T, K>>,
+    engine: Box<dyn FnOnce(ItemRules<T>) -> Engine<T, K>>,
     config: Config<T, K>,
     filter: Option<Predicate<T>>,
     group: Option<Grouping<T>>,
@@ -721,7 +697,7 @@ pub fn select<T: 'static, K: Clone + Eq + Hash + 'static>(
     Select {
         rules: PhantomData,
         modifiers: Default::default(),
-        engine: Box::new(move || Engine::new(source, key)),
+        engine: Box::new(move |rules| Engine::new(source, key, rules)),
         config: Config {
             label: crate::radio::own_text(),
             disabled: None,
@@ -760,9 +736,7 @@ pub fn select<T: 'static, K: Clone + Eq + Hash + 'static>(
 pub fn select_of<T: Choice>(source: impl IntoSource<T> + 'static) -> Select<T, T::Key> {
     let mut select = select(source, T::key).format_label(|item| item.label().into_owned());
     select.config.disabled = Some(Rc::new(T::disabled));
-    select.config.description = Some(describe_setup(Rc::new(|item: &T| {
-        item.description().map(Cow::into_owned)
-    })));
+    select.config.description = Some(Rc::new(|item: &T| item.description().map(Cow::into_owned)));
     select.group = Some(Grouping::new(Rc::new(|item: &T| {
         item.group().map(Cow::into_owned).unwrap_or_default()
     })));
@@ -1180,19 +1154,26 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R: 'static> 
 {
     fn build(self, tree: &mut UiTree) -> NodeId {
         let make = move |tree: &mut UiTree| {
-            let engine = (self.engine)();
-            engine.set_filter(self.filter);
-            engine.set_disabled(self.config.disabled.clone());
-            engine.set_group(self.group);
+            let label = &self.config.label;
+            let search = self.search.map(|search| {
+                let matcher = (search.matcher)(label.clone());
+                (matcher, (search.editor, search.narrows))
+            });
+            let (matcher, search) = search.unzip();
+            let engine = (self.engine)(ItemRules {
+                filter: self.filter,
+                disabled: self.config.disabled.clone(),
+                group: self.group,
+                matcher,
+                columns: None,
+            });
             let query = signal(String::new());
-            let mut editor = None;
-            if let Some(search) = self.search {
-                engine.set_matcher(Some((search.matcher)(self.config.label.clone())));
-                if search.narrows {
+            let editor = search.map(|(editor, narrows)| {
+                if narrows {
                     engine.set_narrowing();
                 }
-                editor = Some((search.editor)(query));
-            }
+                editor(query)
+            });
             engine.start_lazy();
             let config = self.config;
             let keyed = Keyed::clone(&engine);

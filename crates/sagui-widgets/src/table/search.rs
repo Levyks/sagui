@@ -1,8 +1,8 @@
 //! `Table::filter_text`: which rows stay, and the mark on what matched. Only
 //! tables that ask for it link this.
-use super::column::{MarkedText, Marks};
+use super::column::{Marks, Readers};
 use super::grid::{Highlight, Inner, Plugin};
-use crate::engine::{Engine, Keyed};
+use crate::engine::{Keyed, Matcher};
 use sagui_core::{
     color::Color,
     geometry::Point,
@@ -27,30 +27,25 @@ struct Search {
     remark: Box<dyn FnMut()>,
 }
 
-pub(super) fn install<T: 'static, K: Clone + Eq + Hash + 'static>(
-    engine: Engine<T, K>,
-    columns: Vec<MarkedText<T>>,
-    marks: Rc<Cell<Marks>>,
-    source: ReactiveProp<String>,
-) -> Box<dyn Plugin> {
-    let written = marks.clone();
+/// Whether a row has the text searched for.
+pub(super) fn matcher<T: 'static>(readers: Rc<Readers<T>>, marks: Rc<Cell<Marks>>) -> Matcher<T> {
     let finder = RefCell::new(crate::fold::Finder::default());
-    engine.set_matcher(Some(Rc::new(move |item: &T, text: &str| {
-        let marks = written.get();
-        let row = columns.iter().map(|c| c(item, marks));
+    Rc::new(move |item, text| {
+        let marks = marks.get();
+        let columns = readers.columns.iter().filter(|column| column.has_text());
+        let row = columns.map(|column| column.text(item, marks));
         finder.borrow_mut().matches(text, row)
-    })));
-    engine.set_narrowing();
-    plugin(Keyed::clone(&engine), marks, source)
+    })
 }
 
-/// The part that is the same for every item type.
+/// The part that is the same for every item type. Call once the matcher is set.
 #[inline(never)]
-fn plugin<K: Clone + Eq + Hash + 'static>(
+pub(super) fn plugin<K: Clone + Eq + Hash + 'static>(
     engine: Keyed<K>,
     marks: Rc<Cell<Marks>>,
     source: ReactiveProp<String>,
 ) -> Box<dyn Plugin> {
+    engine.set_narrowing();
     let (searched, asked) = (engine.clone(), engine.clone());
     let plugin = build_plugin(
         marks,

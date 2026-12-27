@@ -2,9 +2,10 @@
 //! done with it.
 use super::edit::{CellEditor, Editing, EditorFactory};
 use crate::date::SimpleDate;
-use crate::engine::{Comparer, Row, SortValue};
+use crate::engine::{Comparer, Row, Slots, SortColumns, SortValue};
 use crate::label::{IntoTextSource, TextSource};
 use crate::rich_text::{Cutter, TextTrimming};
+use crate::{BadgeTone, MenuItem};
 use sagui_core::localization::{DateOrder, Localization};
 use sagui_core::style::FontSpec;
 use sagui_core::{
@@ -16,9 +17,12 @@ use sagui_core::{
 use std::{cmp::Ordering, rc::Rc};
 
 pub(crate) type Text<T> = Rc<dyn Fn(&T) -> String>;
-pub(crate) type SortKey<T> = Rc<dyn Fn(&T) -> SortValue>;
 pub(crate) type CellView<T> = Rc<dyn Fn(Row<T>) -> AnyView>;
-pub(crate) type Footer<T> = Rc<dyn Fn(&mut dyn Iterator<Item = &T>) -> String>;
+/// Gets the items and the slots of the rows it is about.
+pub(crate) type Footer<T> = Rc<dyn Fn(Slots<'_, T>, &[u32]) -> String>;
+pub(crate) type Menu<T> = Rc<dyn Fn(&T) -> Vec<MenuItem>>;
+pub(crate) type RowHeight<T> = Rc<dyn Fn(&T) -> f64>;
+pub(crate) type Tone<T> = Rc<dyn Fn(&T) -> Option<BadgeTone>>;
 pub(crate) type Format = Rc<dyn Fn(f64) -> String>;
 pub(crate) type Number<T> = Rc<dyn Fn(&T) -> f64>;
 pub(crate) type Date<T> = Rc<dyn Fn(&T) -> Option<SimpleDate>>;
@@ -66,6 +70,57 @@ pub(crate) struct Spec {
     pub squeeze: Option<Squeeze>,
     /// Set by [`Column::hide_below`].
     pub hide_below: Option<f64>,
+    /// Has text, so that the column can name a row.
+    pub names: bool,
+    pub footer: bool,
+    /// Set with the editor, so that tables without one do not link editing.
+    pub editing: Option<fn() -> Box<dyn super::Plugin>>,
+    /// Set by [`Column::hide_below`], in the same way.
+    pub hiding: Option<fn() -> Box<dyn super::Plugin>>,
+}
+
+impl Spec {
+    #[inline(never)]
+    fn new(title: TextSource, align: Alignment) -> Box<Self> {
+        Box::new(Self {
+            id: None,
+            title,
+            kind: Kind::Data,
+            width: Width::Flex(1.),
+            min: None,
+            max: None,
+            align,
+            pin: None,
+            hidden: false,
+            sortable: None,
+            movable: true,
+            resizable: true,
+            wrap: false,
+            font: FontSpec::default(),
+            cut: None,
+            squeeze: None,
+            hide_below: None,
+            names: true,
+            footer: false,
+            editing: None,
+            hiding: None,
+        })
+    }
+
+    /// The column of selection boxes, or of the chevrons.
+    fn boxes(kind: Kind, id: &str) -> Box<Self> {
+        let mut spec = Self::new(TextSource::Static(String::new()), Alignment::Center);
+        spec.kind = kind;
+        spec.id = Some(id.into());
+        spec.pin = Some(Side::Left);
+        spec.sortable = Some(false);
+        spec.names = false;
+        spec
+    }
+
+    pub(super) fn expander() -> Box<Self> {
+        Self::boxes(Kind::Expander, "expander")
+    }
 }
 
 pub(crate) enum Value<T: 'static> {
@@ -87,6 +142,15 @@ pub(crate) struct Data<T: 'static> {
 }
 
 impl<T> Data<T> {
+    fn new(value: Value<T>) -> Self {
+        Self {
+            value,
+            compare: None,
+            footer: None,
+            editor: None,
+        }
+    }
+
     /// The cell as text: what is drawn, read out, searched for and copied.
     pub fn text(&self, item: &T, marks: Marks) -> String {
         match &self.value {
@@ -99,49 +163,67 @@ impl<T> Data<T> {
         }
     }
 
-    /// [`text`](Self::text) on its own, for a search. `None` for a column
-    /// without text.
-    pub fn searched(&self) -> Option<MarkedText<T>> {
-        Some(match &self.value {
-            Value::Text(text) | Value::View(_, Some(text)) => {
-                let text = text.clone();
-                Rc::new(move |item, _| text(item))
-            }
-            Value::Number(value, format) => {
-                let (value, format) = (value.clone(), format.clone());
-                Rc::new(move |item, marks| match &format {
-                    Some(format) => format(value(item)),
-                    None => plain_number(value(item), marks),
-                })
-            }
-            Value::Date(_, text) => text.clone(),
-            Value::View(_, None) | Value::None => return None,
-        })
+    /// Whether there is text, for a search.
+    pub fn has_text(&self) -> bool {
+        !matches!(self.value, Value::View(_, None) | Value::None)
+    }
+
+    /// Whether there is something to sort by, and then whether that is a
+    /// comparison.
+    pub fn sorts(&self) -> Option<bool> {
+        if self.compare.is_some() {
+            return Some(true);
+        }
+        (!matches!(self.value, Value::View(..) | Value::None)).then_some(false)
     }
 
     /// What sorting without a comparator uses.
-    pub fn sort_value(&self) -> Option<SortKey<T>> {
+    fn sort_value(&self, item: &T) -> SortValue {
         match &self.value {
-            Value::Text(text) => {
-                let text = text.clone();
-                Some(Rc::new(move |item| SortValue::from_cell(&text(item))))
-            }
-            Value::Number(value, _) => {
-                let value = value.clone();
-                Some(Rc::new(move |item| SortValue::Number(value(item))))
-            }
-            Value::Date(date, _) => {
-                let date = date.clone();
+            Value::Text(text) => SortValue::from_cell(&text(item)),
+            Value::Number(value, _) => SortValue::Number(value(item)),
+            Value::Date(date, _) => match date(item) {
+                Some(d) => SortValue::Number(f64::from(
+                    d.year * 10_000 + i32::from(d.month) * 100 + i32::from(d.day),
+                )),
                 // An empty cell goes after every date, like text after numbers.
-                Some(Rc::new(move |item| match date(item) {
-                    Some(d) => SortValue::Number(f64::from(
-                        d.year * 10_000 + i32::from(d.month) * 100 + i32::from(d.day),
-                    )),
-                    None => SortValue::Text(Default::default()),
-                }))
-            }
-            _ => None,
+                None => SortValue::Text(Default::default()),
+            },
+            Value::View(..) | Value::None => SortValue::Text(Default::default()),
         }
+    }
+}
+
+/// What was said about a table that reads its items. The model, the sort and the
+/// search share it.
+pub(crate) struct Readers<T: 'static> {
+    pub columns: Vec<Data<T>>,
+    pub label: Option<Text<T>>,
+    pub height: Option<RowHeight<T>>,
+    /// Puts the chevrons in front, as column 0.
+    pub detail: Option<CellView<T>>,
+    pub row_menu: Option<Menu<T>>,
+    pub tone: Option<Tone<T>>,
+}
+
+impl<T> Readers<T> {
+    /// By number, like the specs. `None` for the chevrons too.
+    pub fn column(&self, column: usize) -> Option<&Data<T>> {
+        let first = usize::from(self.detail.is_some());
+        self.columns.get(column.checked_sub(first)?)
+    }
+}
+
+impl<T> SortColumns<T> for Readers<T> {
+    fn value(&self, column: usize, item: &T) -> SortValue {
+        match self.column(column) {
+            Some(column) => column.sort_value(item),
+            None => SortValue::Text(Default::default()),
+        }
+    }
+
+    fn comparer(&self, column: usize) -> Option<&Comparer<T>> {
+        self.column(column)?.compare.as_ref()
     }
 }
 
@@ -209,12 +291,8 @@ pub(crate) fn plain_number(value: f64, marks: Marks) -> String {
 /// two and a half rows wide. When the columns do not fit, the table scrolls
 /// horizontally.
 pub struct Column<T: 'static> {
-    pub(crate) spec: Spec,
+    pub(crate) spec: Box<Spec>,
     pub(crate) data: Data<T>,
-    /// Set with the editor, so that tables without one do not link editing.
-    pub(crate) editing: Option<fn() -> Box<dyn super::Plugin>>,
-    /// Set by [`Column::hide_below`], in the same way.
-    pub(crate) hiding: Option<fn() -> Box<dyn super::Plugin>>,
 }
 
 impl<T: 'static> std::fmt::Debug for Column<T> {
@@ -229,33 +307,8 @@ impl<T: 'static> std::fmt::Debug for Column<T> {
 impl<T: 'static> Column<T> {
     fn new(title: impl IntoTextSource, value: Value<T>, align: Alignment) -> Self {
         Self {
-            spec: Spec {
-                id: None,
-                title: title.into_text_source(),
-                kind: Kind::Data,
-                width: Width::Flex(1.),
-                min: None,
-                max: None,
-                align,
-                pin: None,
-                hidden: false,
-                sortable: None,
-                movable: true,
-                resizable: true,
-                wrap: false,
-                font: FontSpec::default(),
-                cut: None,
-                squeeze: None,
-                hide_below: None,
-            },
-            data: Data {
-                value,
-                compare: None,
-                footer: None,
-                editor: None,
-            },
-            editing: None,
-            hiding: None,
+            spec: Spec::new(title.into_text_source(), align),
+            data: Data::new(value),
         }
     }
 
@@ -372,25 +425,17 @@ impl<T: 'static> Column<T> {
             Alignment::Start,
         );
         column.spec.squeeze = Some(squeeze);
+        column.spec.names = false;
         column
     }
 
     /// Check boxes that select rows, with a header box for all of them. Pinned
     /// to the left. Bind `.selected_many` or `.selection` to read the choice.
     pub fn check() -> Self {
-        let mut column = Self::new("", Value::None, Alignment::Center);
-        column.spec.kind = Kind::Check;
-        column.spec.id = Some("check".into());
-        column.spec.pin = Some(Side::Left);
-        column.spec.sortable = Some(false);
-        column
-    }
-
-    pub(crate) fn expander() -> Self {
-        let mut column = Self::check();
-        column.spec.kind = Kind::Expander;
-        column.spec.id = Some("expander".into());
-        column
+        Self {
+            spec: Spec::boxes(Kind::Check, "check"),
+            data: Data::new(Value::None),
+        }
     }
 
     /// Names the column in saved state and in remote sort requests. Defaults to
@@ -461,7 +506,7 @@ impl<T: 'static> Column<T> {
     #[inline(never)]
     pub fn hide_below(mut self, width: impl Into<f64>) -> Self {
         self.spec.hide_below = Some(width.into());
-        self.hiding = Some(super::narrow::plugin);
+        self.spec.hiding = Some(super::narrow::plugin);
         self
     }
 
@@ -521,6 +566,7 @@ impl<T: 'static> Column<T> {
         if let Value::View(_, slot) = &mut self.data.value {
             let text: Text<T> = Rc::new(text);
             *slot = Some(text.clone());
+            self.spec.names = true;
             if self.data.compare.is_none() {
                 self.data.compare = Some(Comparer::new(Rc::new(move |a, b| {
                     SortValue::from_cell(&text(a)).compare(&SortValue::from_cell(&text(b)))
@@ -578,7 +624,10 @@ impl<T: 'static> Column<T> {
         mut self,
         footer: impl Fn(&mut dyn Iterator<Item = &T>) -> String + 'static,
     ) -> Self {
-        self.data.footer = Some(Rc::new(footer));
+        self.data.footer = Some(Rc::new(move |items, slots| {
+            footer(&mut slots.iter().filter_map(|&slot| items.get(slot as usize)))
+        }));
+        self.spec.footer = true;
         self
     }
 
@@ -587,7 +636,7 @@ impl<T: 'static> Column<T> {
     #[inline(never)]
     pub fn editor(mut self, editor: impl Fn(&T) -> CellEditor + 'static) -> Self {
         self.data.editor = Some(Rc::new(editor));
-        self.editing = Some(Editing::plugin);
+        self.spec.editing = Some(Editing::plugin);
         self
     }
 }
