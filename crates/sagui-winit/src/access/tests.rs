@@ -243,9 +243,22 @@ impl Reader {
     }
 
     fn roots(&self) -> [IUIAutomationElement; 2] {
-        // SAFETY: only COM calls on objects that live.
-        self.windows
-            .map(|window| unsafe { self.automation.ElementFromHandle(window).unwrap() })
+        self.windows.map(|window| {
+            let mut tries = 20;
+            loop {
+                // SAFETY: only COM calls on objects that live.
+                match unsafe { self.automation.ElementFromHandle(window) } {
+                    Ok(root) => break root,
+                    // While other tests make and close windows it fails at times.
+                    Err(_) if tries > 0 => {
+                        eprintln!("again {}", window == self.windows[0]);
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    Err(error) => panic!("{error}"),
+                }
+                tries -= 1;
+            }
+        })
     }
 
     /// A line for each element, by its depth, with all it says.

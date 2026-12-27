@@ -161,6 +161,8 @@ pub use languages::languages;
 use backend::WindowRenderer;
 #[cfg(not(target_arch = "wasm32"))]
 use input::OsClipboard;
+#[cfg(target_arch = "wasm32")]
+use input::logical_point;
 use input::{map_key, map_modifiers};
 #[cfg(all(windows, any(feature = "tray", test)))]
 use win32::apply_win11_rounded_corners;
@@ -180,9 +182,9 @@ use crate::sys::window::{CursorIcon, Icon, Window, WindowId};
 use extra::Moment;
 use host_window::{Drawn, HostWindow, Phases};
 use recovery::Slot;
-#[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
-use sagui_core::event::Key;
-use sagui_core::event::Modifiers;
+#[cfg(target_arch = "wasm32")]
+use sagui_core::event::Event;
+use sagui_core::event::{Key, Modifiers};
 use sagui_core::geometry::Size;
 use sagui_core::platform::Identity;
 use sagui_core::platform::{AppConfig, PlatformHost, RootBuilder, TrayIconConfig, UiDispatcher};
@@ -786,7 +788,7 @@ impl WinitAppHandler {
             if let Some(title) = other.tree.window_title() {
                 other.set_title(title);
             }
-            other.tree.set_theme(theme.clone());
+            other.tree.set_theme(theme);
             other.tree.set_reduced_motion(reduced);
             other.tree.process_reactive_updates();
             other.redraw_if_needed();
