@@ -325,6 +325,12 @@ impl<'a> At<'a> {
         own.or_else(|| self.above()?.language())
     }
 
+    /// Of the set this is in.
+    fn set_size(self) -> Option<usize> {
+        let holder = self.parent()?;
+        holder.node().size_of_set().or_else(|| holder.set_size())
+    }
+
     fn is_read_only(self) -> bool {
         use Role::*;
         let writes = self.is_field()
@@ -417,7 +423,8 @@ impl<'a> At<'a> {
                     && !matches!(role, Role::Document | Role::Terminal)
                     && node.toggled().is_none()
                     && !self.has(UIA_ExpandCollapsePatternId)
-                    && node.is_selected().is_none()
+                    // A link to the open page is selected, and still a link.
+                    && (node.is_selected().is_none() || !self.has(UIA_SelectionItemPatternId))
             }
             UIA_ValuePatternId => {
                 self.url().is_some() || (node.value().is_some() && role != Role::Label)
@@ -521,16 +528,7 @@ impl<'a> At<'a> {
             // Counted from one there, and from zero here.
             UIA_LevelPropertyId => int(node.level().map(|level| level + 1)),
             UIA_PositionInSetPropertyId => int(node.position_in_set().map(|place| place + 1)),
-            UIA_SizeOfSetPropertyId => {
-                let mut holder = self.parent();
-                while let Some(at) = holder {
-                    if at.node().size_of_set().is_some() {
-                        return int(at.node().size_of_set());
-                    }
-                    holder = at.parent();
-                }
-                Value::None
-            }
+            UIA_SizeOfSetPropertyId => int(self.set_size()),
             UIA_AriaPropertiesPropertyId => self.aria(),
             UIA_IsDialogPropertyId => Value::Bool(self.is_dialog()),
             UIA_ControllerForPropertyId => {
@@ -781,7 +779,13 @@ pub(super) fn changes(old: &Tree, new: &Tree) -> Vec<(NodeId, Event)> {
             None => changes.added(at),
             Some(was) => {
                 let moved = was.above().map(At::id) != at.above().map(At::id);
-                if moved || was.focused() != at.focused() || was.node() != at.node() {
+                // Also what it has from its parents.
+                let same = was.focused() == at.focused()
+                    && was.shown() == at.shown()
+                    && was.live() == at.live()
+                    && was.language() == at.language()
+                    && was.set_size() == at.set_size();
+                if moved || !same || was.node() != at.node() {
                     changes.updated(was, at);
                 }
             }

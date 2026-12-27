@@ -417,7 +417,12 @@ fn fill(node: &mut Node, r: &mut Random) {
     if r.one_in(4) {
         node.set_toggled([Toggled::True, Toggled::False, Toggled::Mixed][r.below(3) as usize]);
     }
-    if r.one_in(2) {
+    // AccessKit has no way to press what is selected and not an item of a list.
+    let item = matches!(
+        node.role(),
+        Role::ListBoxOption | Role::ListItem | Role::Tab | Role::TreeItem | Role::GridCell
+    );
+    if item && r.one_in(2) {
         node.set_selected(r.one_in(3));
     }
     if r.one_in(5) {
@@ -519,8 +524,8 @@ fn tree(r: &mut Random, round: u64, count: u64) -> TreeUpdate {
     }
 }
 
-/// A node that has the keyboard, which is never in what is hidden.
-fn focus(nodes: &[(NodeId, Node)], r: &mut Random) -> NodeId {
+/// What is hidden, with all that is in it.
+fn hidden(nodes: &[(NodeId, Node)]) -> Vec<NodeId> {
     let mut hidden: Vec<NodeId> = Vec::new();
     // Parents come first.
     for (id, node) in nodes {
@@ -529,6 +534,12 @@ fn focus(nodes: &[(NodeId, Node)], r: &mut Random) -> NodeId {
             hidden.extend(node.children());
         }
     }
+    hidden
+}
+
+/// A node that has the keyboard, which is never in what is hidden.
+fn focus(nodes: &[(NodeId, Node)], r: &mut Random) -> NodeId {
+    let hidden = hidden(nodes);
     let shown: Vec<_> = nodes
         .iter()
         .filter(|(id, _)| !hidden.contains(id))
@@ -816,6 +827,7 @@ fn changes_are_told_as_through_accesskit() {
             reader.focus_window(round != 3);
             let first = tree(&mut random, round, 80);
             let mut second = change(&first, &mut random);
+            let before = first.nodes.clone();
             reader.update(first);
             quiet(&heard, false);
             heard.iter().for_each(|heard| heard.lock().unwrap().clear());
@@ -829,13 +841,26 @@ fn changes_are_told_as_through_accesskit() {
             let mut children = second.nodes[0].1.children().to_vec();
             children.push(NodeId(99999));
             second.nodes[0].1.set_children(children);
+            // AccessKit tells of some of these, which nobody can get to.
+            let hidden = hidden(&second.nodes);
+            // And only at times of what changes with a parent.
+            let unchanged: Vec<String> = second
+                .nodes
+                .iter()
+                .filter(|node| before.contains(node))
+                .map(|(id, _)| format!("{} ", id.0))
+                .collect();
+            let hidden: Vec<String> = hidden.iter().map(|id| format!("{} ", id.0)).collect();
             reader.update(second);
             quiet(&heard, true);
             let said = |heard: &Heard| -> BTreeSet<String> {
                 let this = (round + 1).to_string();
                 let heard = heard.lock().unwrap();
                 let of_this = heard.iter().filter(|what| what.starts_with(&this));
-                of_this.cloned().collect()
+                of_this
+                    .filter(|what| !hidden.iter().any(|id| what.starts_with(id)))
+                    .cloned()
+                    .collect()
             };
             let [a, b] = reader.roots().map(|root| reader.read(&root));
             assert_same(&a, &b, &format!("round {round}"));
@@ -845,12 +870,15 @@ fn changes_are_told_as_through_accesskit() {
             let (ours, theirs) = loop {
                 let [ours, theirs] = heard.each_ref().map(said);
                 tries -= 1;
-                if ours == theirs || tries == 0 {
+                if theirs.is_subset(&ours) || tries == 0 {
                     break (ours, theirs);
                 }
                 std::thread::sleep(Duration::from_millis(100));
             };
-            let more: Vec<_> = ours.difference(&theirs).collect();
+            let more: Vec<_> = ours
+                .difference(&theirs)
+                .filter(|what| !unchanged.iter().any(|id| what.starts_with(id)))
+                .collect();
             let less: Vec<_> = theirs.difference(&ours).collect();
             assert!(
                 more.len() <= 2 && less.is_empty(),
