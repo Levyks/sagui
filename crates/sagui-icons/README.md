@@ -3,7 +3,7 @@
 The [Lucide](https://lucide.dev) icons as compact constants for [sagui](https://github.com/Levyks/sagui), such as `CIRCLE_CHECK` for `circle-check`. Only the icons you name are linked into your program, and nothing parses SVG.
 
 ```toml
-sagui = { version = "0.5", features = ["icons"] }
+sagui = { version = "0.6", features = ["icons"] }
 ```
 
 ```rust,ignore

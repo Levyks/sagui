@@ -158,7 +158,7 @@ fn increments() {
 Minimal footprint builds disable everything optional:
 
 ```toml
-sagui = { version = "0.5", default-features = false, features = ["winit", "gdi"] }
+sagui = { version = "0.6", default-features = false, features = ["winit", "gdi"] }
 ```
 
 Without default features, `winit` needs `native` or a renderer named. Automatic backend selection tries the compiled ones in order of Canvas (in the browser), Direct2D, GDI, wgpu and software.

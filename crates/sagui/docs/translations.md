@@ -8,8 +8,8 @@ The words sagui's own controls say, and how dates and numbers look, are in [loca
 
 ```toml
 [dependencies]
-sagui = { version = "0.5", features = ["locale-pt-br"] }
-sagui-i18n = "0.5"
+sagui = { version = "0.6", features = ["locale-pt-br"] }
+sagui-i18n = "0.6"
 ```
 
 The first language is the default. Its file gives the others their shape.

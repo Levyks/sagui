@@ -10,7 +10,7 @@ name = "app"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies.sagui]
-# Outside the sagui repository: version = "0.5"
+# Outside the sagui repository: version = "0.6"
 path = "../../crates/sagui"
 
 [profile.release]

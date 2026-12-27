@@ -6,7 +6,7 @@ Lucide 1.96.0, 2212 of them. Find them by name at
 [lucide.dev](https://lucide.dev/icons/).
 
 ```toml
-sagui = { version = "0.5", features = ["icons"] }
+sagui = { version = "0.6", features = ["icons"] }
 ```
 
 The feature is off by default.
@@ -90,7 +90,7 @@ into an `Icon` while compiling. The path starts at the directory of your
 parser.
 
 ```toml
-sagui = { version = "0.5", features = ["derive"] }
+sagui = { version = "0.6", features = ["derive"] }
 ```
 
 ```rust,ignore

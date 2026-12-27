@@ -56,7 +56,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 # The default features draw with Canvas 2D in the browser.
-sagui = "0.5"
+sagui = "0.6"
 wasm-bindgen = "0.2"
 ```
 

@@ -4,10 +4,10 @@ Some widgets are crates of their own, so that applications without them carry no
 
 ```toml
 [dependencies]
-sagui = "0.5"
-sagui-charts = "0.5"     # line charts and sparklines
-sagui-extras = "0.5"     # a hex view
-sagui-webview = "0.5"    # a web page in a layout
+sagui = "0.6"
+sagui-charts = "0.6"     # line charts and sparklines
+sagui-extras = "0.6"     # a hex view
+sagui-webview = "0.6"    # a web page in a layout
 ```
 
 The texts of your application in several languages are a crate too: see [translations](translations.md).
