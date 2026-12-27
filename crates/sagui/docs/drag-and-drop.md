@@ -281,22 +281,19 @@ that scrolls out of view does not end the drag.
 
 ## To and from other applications
 
-Investigated for the desktop with winit 0.30 and `windows-sys`. Only files coming in work, as
+Investigated for the desktop with winit 0.30 and `windows-sys`, before sagui had a host of its own on Windows. Only files coming in work, as
 above. Nothing else is shipped.
 
 | Direction | What | State |
 | --- | --- | --- |
 | In | Files | Windows, macOS, X11 and browsers. Not Wayland |
-| In | Text, HTML, images, links | Nowhere. winit ignores them; on Windows the cursor shows that they are refused |
-| Out | Anything, files or text | Nowhere. winit has no way to start a system drag |
+| In | Text, HTML, images, links | Nowhere. On Windows the cursor shows that they are refused |
+| Out | Anything, files or text | Nowhere |
 
 What it would cost, without new dependencies where possible:
 
-- **Windows, in.** winit registers its own `IDropTarget`. It would have to be turned off
-  (`with_drag_and_drop(false)`) and replaced by a COM object written by hand that reads
-  `CF_UNICODETEXT` and `CF_HDROP` and reports the position it is given. About 300 lines
-  of `unsafe` code, plus the `Win32_System_Com` and `Win32_System_Ole` features.
-  This would also fix positions and cursor feedback for files.
+- **Windows, in.** The host has an `IDropTarget` for files. It would also have to read
+  `CF_UNICODETEXT`, HTML and pictures, and the tree to take them.
 - **Windows, out.** `DoDragDrop` with hand written `IDataObject` and `IDropSource`,
   about 400 more lines of `unsafe` code. It runs its own modal loop, so it must be
   started from outside event handling.

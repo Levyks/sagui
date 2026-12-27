@@ -13,13 +13,13 @@ toolchain, not guarantees.
 Sizes of two examples. "Stock" is `cargo build --release` in a project with no
 profile settings.
 
-| Settings | counter | form |
+| Settings | counter | 755,200 | 813,568 | 573,440 |
 |---|---:|---:|
-| stock | 1.14 MiB | 2.17 MiB |
-| `lto = "fat"`, `codegen-units = 1` | 0.99 MiB | 1.97 MiB |
-| `strip = true` | 1.14 MiB | 2.17 MiB |
-| `panic = "abort"` | 0.78 MiB | 1.44 MiB |
-| all of them | 0.70 MiB | 1.36 MiB |
+| stock | 0.78 MiB | 1.81 MiB |
+| `lto = "fat"`, `codegen-units = 1` | 0.72 MiB | 1.70 MiB |
+| `strip = true` | 0.78 MiB | 1.81 MiB |
+| `panic = "abort"` | 0.55 MiB | 1.21 MiB |
+| all of them | 0.52 MiB | 1.19 MiB |
 
 ```toml
 [profile.release]
@@ -29,7 +29,7 @@ strip = true
 panic = "abort"
 ```
 
-**`lto` and `codegen-units = 1`** remove 9 to 13%. The cost is build time: the
+**`lto` and `codegen-units = 1`** remove 6 to 7%. The cost is build time: the
 release build no longer uses several cores for the last step, and relinking
 after a small change takes much longer.
 
@@ -61,13 +61,13 @@ for the first time adds its code once. Then each further page adds:
 
 | A further page with | stock | `panic = "abort"` |
 |---|---:|---:|
-| text, a check box and two buttons | 14 KiB | 5 KiB |
-| a form of five fields with its own struct | 23 KiB | 11 KiB |
-| a table of an item type used before | 11 KiB | 5 KiB |
-| a table of a new item type | 57 KiB | 23 KiB |
-| a list of a new item type | 26 KiB | 13 KiB |
-| a tree of a new item type | 29 KiB | 19 KiB |
-| a select of a new item type | 34 KiB | 15 KiB |
+| text, a check box and two buttons | 5 KiB | 3 KiB |
+| a form of five fields with its own struct | 17 KiB | 10 KiB |
+| a table of an item type used before | 6 KiB | 3 KiB |
+| a table of a new item type | 30 KiB | 12 KiB |
+| a list of a new item type | 11 KiB | 6 KiB |
+| a tree of a new item type | 24 KiB | 16 KiB |
+| a select of a new item type | 16 KiB | 8 KiB |
 
 Growth is linear in the number of pages. Measure it for your toolchain with
 `python benchmarks/growth.py --profiles stock abort`.
@@ -87,11 +87,11 @@ matters to you:
 Sizes in bytes. "fat LTO" is the profile of this repository (`lto = "fat"`,
 `codegen-units = 1`, `strip`); "abort" is stock release with `panic = "abort"`.
 `scripts/check-size.ps1` fails when an example is over its limit in
-`benchmarks/size-limits.json`, which holds the fat LTO sizes below.
+`benchmarks/size-limits.json`, which leaves one percent over the fat LTO sizes below.
 
 | Example | fat LTO | stock | abort |
 |---|---:|---:|---:|
 | counter | 1,042,944 | 1,197,056 | 817,152 |
-| permissions | 1,851,904 | 2,053,120 | 1,370,624 |
-| form | 2,066,944 | 2,272,256 | 1,510,400 |
-| data_table | 1,907,712 | 2,110,976 | 1,428,992 |
+| permissions | 1,582,592 | 1,693,184 | 1,155,584 |
+| form | 1,785,344 | 1,898,496 | 1,271,808 |
+| data_table | 1,621,504 | 1,729,536 | 1,200,128 |

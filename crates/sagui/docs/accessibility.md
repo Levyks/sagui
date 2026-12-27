@@ -4,7 +4,7 @@ Sagui describes controls in **logical coordinates**. The desktop host translates
 
 ## Choose the features you need
 
-- The default desktop build includes `a11y`, which connects the winit host to AccessKit. On Windows the operating system exposes these controls through UI Automation.
+- The default desktop build includes `a11y`, which describes the controls with the types of AccessKit. On Windows sagui gives them to UI Automation itself; on Linux, macOS and Android AccessKit does.
 - The facade's `headless` feature includes semantic descriptions and queries without requiring a native window or the OS adapter. For a test-only application, use `default-features = false` and enable `headless` and `locale-en`.
 - For downstream custom widget code, import `sagui::widget_prelude::*`. AccessKit data types are available under `sagui::core::accesskit` when semantic support is enabled.
 
@@ -97,6 +97,18 @@ With the `a11y` feature, rows that can be reordered, columns that can be moved o
 resized and tabs that can be moved or closed offer these as custom actions, named in
 the app's language.
 
+## In a browser
+
+With the `a11y` feature, invisible elements over the canvas have the role, name, state
+and place of each control, and pass on what a screen reader does with them. A page cannot
+find out that a screen reader is running, and keeping the elements takes time in every
+frame, so they start with a button before the canvas, "Enable accessibility". Only
+assistive technology sees it, and Tab does not stop there. It has to be pressed again
+after the page is loaded again. Custom actions are not offered, as ARIA has none.
+
+Checked in Chrome and Firefox by looking at the elements and at Chrome's own tree, not
+yet with a real screen reader and not in Safari.
+
 ## Coverage limits
 
-Platform adapters depend on the host, OS and installed assistive technology. The WASM canvas demo does not create an accessible DOM mirror of these controls. Native dialogs and tray surfaces have their own accessibility behavior. An application has something said with `cx.announce("..")` from an event handler; it keeps no live region of its own on screen. Automatic high-contrast theme switching is outside the current API. Validate screen-reader announcements, keyboard order, contrast and scaling on the actual target platform.
+Platform adapters depend on the host, OS and installed assistive technology. Native dialogs and tray surfaces have their own accessibility behavior. An application has something said with `cx.announce("..")` from an event handler; it keeps no live region of its own on screen. Automatic high-contrast theme switching is outside the current API. Validate screen-reader announcements, keyboard order, contrast and scaling on the actual target platform.

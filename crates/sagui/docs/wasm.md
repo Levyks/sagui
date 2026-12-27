@@ -118,7 +118,7 @@ Caret and selection positions come from measuring the text before them, so accen
 
 ## Typing
 
-Input methods and on-screen keyboards work. winit 0.30 implements neither on the web, so the host keeps a hidden `<textarea>`, and an `<input type="password">` for password fields, next to the canvas. While a text field of the application has the focus, one of them has the keyboard. Keys go on to the application as before.
+Input methods and on-screen keyboards work. A canvas gets neither, so the host keeps a hidden `<textarea>`, and an `<input type="password">` for password fields, next to the canvas. While a text field of the application has the focus, one of them has the keyboard. Keys go on to the application as before.
 
 The hidden field holds the text around your field's caret (all of it up to 2,000 bytes) and the same selection, so the keyboard can suggest, correct, swipe, dictate and delete words. What it does there reaches the focused widget as one `Event::ReplaceText`, to which `max_length`, `accept`, masks, undo and `on_change` apply as to typing. A widget of your own takes part with `Widget::text_input_state` and that event; without them the keyboard only types and deletes.
 

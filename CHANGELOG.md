@@ -2,7 +2,18 @@
 
 ## 0.6.0
 
-What people write before reading the guides now does what they meant. Two of these change the layout of an application.
+What people write before reading the guides now does what they meant, and programs are smaller. Two changes affect the layout of an application.
+
+**Smaller**
+
+- sagui has its own windows and its own link to screen readers on Windows, and its own page in browsers, in place of `winit` and AccessKit. Linux and macOS keep both. A counter for Windows went from 1.04 to 0.76 MB, a client with ten tables from 6.24 to 5.03 MB, and a web application is about 200 KB smaller.
+- One more table or list of a new item type costs about half of what it did, and the modifiers of a view are no longer copied into every page.
+- A small Windows program needs less memory and about half the processor time to start.
+
+**Screen readers**
+
+- They work in browsers, with the feature `a11y`: a button that only they see turns it on, since a page cannot know that one is running. See the [accessibility guide](crates/sagui/docs/accessibility.md#in-a-browser).
+- On Windows a row of a list says its own place and how many there are; the first said it was the second. A link to the open page can be pressed, and text in another language is told when the language changes.
 
 **Changed layout**
 
@@ -11,6 +22,9 @@ What people write before reading the guides now does what they meant. Two of the
 
 **Changed**
 
+- The type of a window that `sagui_winit` hands out on Windows and in browsers is its own, `sagui_winit::sys::window::Window`, with the names of `winit`.
+- The `wgpu` renderer is not offered in browsers, where it never worked.
+- A Windows shortcut that starts a program minimized or maximized is followed.
 - `segmented`, `radio_group` and `select` show strings without a `.label(..)`. Options of another type without one still show nothing, which debug builds now say on standard error.
 - The line and the dots under the pointer in a `line_chart` glide from one time to the next, the values follow the pointer, and all of them fade in and out. They jumped before.
 - `PaintCx::faded` paints something at a part of its strength, for a widget of your own in which something comes or goes.

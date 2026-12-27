@@ -703,8 +703,8 @@ pub trait TextMeasurer {
     ///
     /// The default implementation delegates to [`measure_text`](Self::measure_text)
     /// for proportional fonts, approximates [`FontFamily::Monospace`] as a fixed `0.6em`
-    /// advance per char, and widens [`FontWeight::Semibold`] by 3% and
-    /// [`FontWeight::Bold`] by 6%; backends with a real font engine override it.
+    /// advance per char, and widens [`FontWeight::Semibold`](crate::style::FontWeight::Semibold) by 3% and
+    /// [`FontWeight::Bold`](crate::style::FontWeight::Bold) by 6%; backends with a real font engine override it.
     fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
         let size = match font.family {
             FontFamily::Monospace => Size::new(

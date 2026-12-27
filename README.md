@@ -141,7 +141,7 @@ fn increments() {
 | `native` | the best renderers for the target (in default): Direct2D and GDI on Windows, Canvas 2D in the browser, software elsewhere |
 | `sw` / `gdi` / `d2d` / `wgpu` | one renderer each, in addition to `native` or instead of it |
 | `canvas` | browser builds only: the browser's own Canvas 2D draws shapes and text |
-| `a11y` | `accesskit` accessibility trees + UIA (in default) |
+| `a11y` | screen readers and other assistive technology (in default) |
 | `dialogs` | native file/message dialogs (in default) |
 | `icons` | the Lucide icon set as `sagui::icons`, linked only as far as used |
 | `android` | the Android host (part of `native`; does nothing on other targets) |
@@ -180,7 +180,7 @@ Without default features, `winit` needs `native` or a renderer named. Automatic 
 | `sagui-native` | Implementation detail of the `native` feature: the renderers of each target |
 | `sagui-core` | Reactive signals, `UiTree`, layout, retained paint cache, dirty regions, animations, `accesskit` |
 | `sagui-widgets` | The desktop control set and layout panels |
-| `sagui-winit` | Desktop `PlatformHost` (`winit` 0.30, multi-backend, `accesskit_winit`, system tray) |
+| `sagui-winit` | Desktop `PlatformHost` (own host on Windows and in browsers, `winit` elsewhere; renderers, accessibility, tray) |
 | `sagui-android` | Android host: draws with the system's Canvas in a View |
 | `sagui-canvas` | Browser Canvas 2D renderer |
 | `sagui-gdi` / `tiny-gdi` | Native Win32 GDI/GDI+ + ClearType renderer |

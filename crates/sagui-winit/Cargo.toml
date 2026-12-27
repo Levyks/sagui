@@ -1,6 +1,6 @@
 [package]
 name = "sagui-winit"
-description = "Cross-platform desktop and WebAssembly platform host for sagui via winit"
+description = "Desktop and WebAssembly platform host for sagui"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
