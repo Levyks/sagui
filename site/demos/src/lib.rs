@@ -10,6 +10,11 @@ use std::cell::RefCell;
 
 pub use demos::DEMOS;
 
+/// The module that a visitor downloads is a tenth smaller.
+#[cfg(target_arch = "wasm32")]
+#[global_allocator]
+static ALLOCATOR: sagui::Allocator = sagui::Allocator::system();
+
 /// A demo: its name, and what builds it.
 pub type Demo = (&'static str, fn() -> AnyView);
 
