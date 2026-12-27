@@ -23,6 +23,7 @@ fn warn_one_window() {
 }
 
 impl WinitAppHandler {
+    #[inline(never)]
     pub(crate) fn spawn_secondary_window(
         &mut self,
         event_loop: &ActiveEventLoop,

@@ -983,30 +983,23 @@ impl WinitAppHandler {
     ) -> Option<WindowRenderer> {
         let font_family = self.font_family.clone();
         let font_bytes = self.font_bytes.clone();
-        if let Some(backend) = self.resolved_backend {
-            let made = WindowRenderer::create(
-                backend,
-                window,
-                width,
-                height,
-                font_family,
-                font_bytes,
-                None,
-            );
-            // A later window keeps going: its first frame fails, which brings it
-            // into the recovery.
-            return Some(made.unwrap_or(WindowRenderer::Lost));
-        }
-        let chain = self.backend_chain.clone();
-        let (backend, renderer) = WindowRenderer::create_with_fallback(
+        let resolved = self.resolved_backend;
+        let chain = resolved.map_or_else(|| self.backend_chain.clone(), |backend| vec![backend]);
+        let made = WindowRenderer::create_with_fallback(
             &chain,
             window,
             width,
             height,
-            font_family.clone(),
+            font_family,
             font_bytes.clone(),
             None,
-        )?;
+        );
+        if resolved.is_some() {
+            // A later window keeps going: its first frame fails, which brings it
+            // into the recovery.
+            return Some(made.map_or(WindowRenderer::Lost, |(_, renderer)| renderer));
+        }
+        let (backend, renderer) = made?;
         let mut reason = None;
         if backend != chain[0] {
             let failed: Vec<&str> = chain
