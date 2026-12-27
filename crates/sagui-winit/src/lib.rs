@@ -182,7 +182,7 @@ use crate::sys::window::{CursorIcon, Icon, Window, WindowId};
 use extra::Moment;
 use recovery::Slot;
 use sagui_core::color::Color;
-#[cfg(all(not(target_arch = "wasm32"), any(feature = "tray", test)))]
+#[cfg(any(target_arch = "wasm32", feature = "tray", test))]
 use sagui_core::event::Key;
 use sagui_core::event::{ClickTracker, Event, Modifiers, MouseButton};
 use sagui_core::geometry::{Point, Rect, Size};
