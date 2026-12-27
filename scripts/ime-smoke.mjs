@@ -12,7 +12,7 @@ const chrome = browser === 'chrome';
 // Canvas coordinates of the fields.
 const NAME = [150, 32], OTHER = [150, 76], PASSWORD = [100, 120], SHOW = [461, 121],
     AMOUNT = [80, 164], NOTES = [150, 240], BUTTON = [59, 330], BLANK = [170, 390],
-    CODE = [150, 468], TIME = [60, 606], READ_ONLY = [150, 738];
+    CODE = [150, 468], TIME = [60, 606], CALENDAR = [468, 650], READ_ONLY = [150, 738];
 
 // Which pointer event, if any, the browser was handling when the focus moved. iOS
 // only opens a keyboard for a focus made inside the event of the finger itself.
@@ -137,7 +137,7 @@ async function run(page, phone) {
         () => page.eval('window.focusLog.find(l => l.startsWith("TEXTAREA"))'));
     await check('its size keeps a phone from zooming in', true,
         () => page.eval('parseFloat(getComputedStyle(document.activeElement).fontSize) >= 16'));
-    await check('it is out of the tab order and hidden from readers', ['-1', 'true'],
+    await check('it is out of the tab order, and there for readers while it has the focus', ['-1', null],
         () => page.eval('[document.activeElement.getAttribute("tabindex"), document.activeElement.getAttribute("aria-hidden")]'));
 
     await page.type('Ada 1');
@@ -279,12 +279,22 @@ async function run(page, phone) {
     await check('a read-only field has none', 'CANVAS', active);
 
     // Leaving the page is losing the focus; moving between the two elements is not.
-    await page.eval(`(() => { window.blurs = 0; ${canvas}.addEventListener('blur', () => window.blurs++); })()`);
+    // The application closes its calendar when it is left, which shows.
+    const picture = `(c => c.getContext('2d').getImageData(0, 0, c.width, c.height).data)(${canvas})`;
+    const calendar = () => page.eval(`(() => {
+        const now = ${picture};
+        let count = 0;
+        for (let i = 0; i < now.length; i += 4) count += now[i] !== window.shut[i];
+        return count > now.length / 140;
+    })()`);
     await press(BUTTON);
+    await page.eval(`(window.shut = ${picture}, 0)`);
     await press(NAME);
-    await check('no blur reaches the app between canvas and field', 0, () => page.eval('window.blurs'));
+    await press(CALENDAR);
+    await check('the app is not left between field and canvas', ['CANVAS', true],
+        async () => [await active(), await calendar()]);
     await page.eval('document.activeElement.blur()');
-    await check('leaving does', 1, () => page.eval('window.blurs'));
+    await check('leaving the page is', false, calendar);
     await page.type('z');
     await check('and takes the keys with it', 'abXc', () => value('name'));
     await press(NAME);
@@ -293,9 +303,10 @@ async function run(page, phone) {
     await check('typing after coming back', 'abXcz', () => value('name'));
     await check('the page can tell that the app has the keyboard', true,
         () => page.eval('document.getElementById("sagui-root").contains(document.activeElement)'));
-    await page.eval('window.blurs = 0');
+    await press(CALENDAR);
+    await check('the calendar opens again', true, calendar);
     await page.eval('document.querySelector("a").focus()');
-    await check('moving on to the page is leaving', 1, () => page.eval('window.blurs'));
+    await check('moving on to the page is leaving', false, calendar);
     await check('and the page can tell that too', false,
         () => page.eval('document.getElementById("sagui-root").contains(document.activeElement)'));
 
@@ -316,10 +327,9 @@ async function run(page, phone) {
     if (phone) {
         // Android leaves the field focused when its keyboard is put away, and
         // opens it again only for a new focus.
-        await page.eval('(window.focusLog = [], window.blurs = 0)');
+        await page.eval('window.focusLog = []');
         await press(OTHER);
         await check('a tap on the focused field focuses it anew', ['TEXTAREA pointerup'], () => page.eval('window.focusLog'));
-        await check('without the application noticing', 0, () => page.eval('window.blurs'));
     }
 
     // A middle click closes tabs and the like. On Linux it also pastes the primary

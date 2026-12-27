@@ -2,6 +2,8 @@
 // A build without a renderer for its target, such as `canvas` alone on a desktop,
 // still compiles, so that tests run there. Most of the host is then never reached.
 #![cfg_attr(not(has_renderer), allow(unused, unreachable_code))]
+// A window is shared the same way on every system, and a page has one thread.
+#![cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
 
 #[cfg(not(any(
     feature = "native",
@@ -124,8 +126,6 @@ mod mirror;
 #[cfg(windows)]
 mod modal;
 mod motion;
-#[cfg(target_arch = "wasm32")]
-mod page_share;
 #[cfg(target_arch = "wasm32")]
 mod web_history;
 #[cfg(target_arch = "wasm32")]
@@ -386,10 +386,7 @@ impl PlatformHost for WinitPlatformHost {
         }
 
         #[cfg(target_arch = "wasm32")]
-        {
-            use crate::sys::platform::web::EventLoopExtWebSys;
-            event_loop.spawn_app(handler);
-        }
+        event_loop.spawn_app(handler);
     }
 }
 
@@ -459,7 +456,7 @@ pub(crate) struct WinitAppHandler {
     #[cfg(target_arch = "wasm32")]
     text_agent: Option<text_agent::TextAgent>,
     #[cfg(target_arch = "wasm32")]
-    page_share: Option<page_share::PageShare>,
+    page_share: Option<Rc<sys::page::Page>>,
     #[cfg(all(feature = "inspect", debug_assertions))]
     inspector: Option<inspect::Inspector>,
 }
@@ -1353,33 +1350,24 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            use crate::sys::platform::web::WindowExtWebSys;
-            if let Some(canvas) = window.canvas() {
-                // winit focuses the canvas when it is pressed, and `focus()` scrolls
-                // the page to what it focuses. This canvas is told not to.
-                text_agent::keep_page_still(&canvas);
-                sagui_core::host::page::set_canvas(Rc::new(canvas.clone()));
-                self.page_share = Some(page_share::PageShare::new(&canvas));
-                let style = canvas.style();
-                let _ = style.set_property("width", &format!("{}px", self.initial_size.width));
-                let _ = style.set_property("height", &format!("{}px", self.initial_size.height));
-                if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
-                    let host = doc
-                        .get_element_by_id(self.mount_id.as_deref().unwrap_or("sagui-root"))
-                        .or_else(|| doc.body().map(|b| b.into()));
-                    if let Some(parent) = host {
-                        let _ = parent.append_child(&canvas);
-                    }
+            let canvas = window.canvas();
+            sagui_core::host::page::set_canvas(Rc::new(canvas.clone()));
+            self.page_share = Some(window.page().clone());
+            let style = canvas.style();
+            let _ = style.set_property("width", &format!("{}px", self.initial_size.width));
+            let _ = style.set_property("height", &format!("{}px", self.initial_size.height));
+            if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+                let host = doc
+                    .get_element_by_id(self.mount_id.as_deref().unwrap_or("sagui-root"))
+                    .or_else(|| doc.body().map(|b| b.into()));
+                if let Some(parent) = host {
+                    let _ = parent.append_child(canvas);
                 }
-                let proxy = self.proxy.clone();
-                let used = self
-                    .page_share
-                    .as_ref()
-                    .map_or_else(Default::default, page_share::PageShare::used_flag);
-                self.text_agent = text_agent::TextAgent::new(canvas, used, move || {
-                    let _ = proxy.send_event(TrayUserEvent::ReactiveWake);
-                });
             }
+            let proxy = self.proxy.clone();
+            self.text_agent = text_agent::TextAgent::new(&window, move || {
+                let _ = proxy.send_event(TrayUserEvent::ReactiveWake);
+            });
         }
         #[cfg(feature = "a11y")]
         let a11y_adapter =
@@ -1864,7 +1852,7 @@ fn map_cursor_type(c: sagui_core::tree::CursorType) -> CursorIcon {
 #[cfg(target_arch = "wasm32")]
 impl WinitAppHandler {
     /// Hands the tree what the hidden text field received, and moves the keyboard
-    /// to follow the focus. winit runs this inside the browser's own event.
+    /// to follow the focus. This runs inside the browser's own event.
     fn type_and_follow(&mut self) {
         let Some(agent) = &mut self.text_agent else {
             return;
@@ -1887,6 +1875,11 @@ impl WinitAppHandler {
             web_clipboard::set_field(self.main.tree.focused());
         } else if !self.main.tree.has_open_popups() {
             web_clipboard::set_field(None);
+        }
+        // A screen reader reads what gets the focus at once, so that has its name before.
+        #[cfg(feature = "a11y")]
+        if agent.moves(&self.main.tree) {
+            self.main.update_accessibility();
         }
         agent.sync(&mut self.main.tree);
         if self.main.tree.needs_redraw()

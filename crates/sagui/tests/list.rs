@@ -157,6 +157,11 @@ fn groups_have_sticky_headers_and_named_semantics() {
     assert_eq!(first.parent, red);
     let size = first.node.size_of_set();
     assert_eq!((first.node.position_in_set(), size), (Some(1), Some(40)));
+    // The system counts from zero, and asks what holds the rows how many there are.
+    let told = ui.accessibility_tree().nodes;
+    let node = |id| &told.iter().find(|(own, _)| *own == id).unwrap().1;
+    assert_eq!(node(first.id).position_in_set(), Some(0));
+    assert_eq!(node(red).size_of_set(), Some(40));
 
     let top = |ui: &mut TestApp| {
         ui.text_runs()

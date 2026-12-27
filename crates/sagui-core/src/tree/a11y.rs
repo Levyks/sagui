@@ -343,6 +343,8 @@ impl UiTree {
         ));
         let mut nodes = vec![(WINDOW_ROOT_ID, window)];
         let mut parents = rustc_hash::FxHashMap::<A11yId, Vec<A11yId>>::default();
+        // How many there are of what each holds.
+        let mut sizes = rustc_hash::FxHashMap::<A11yId, usize>::default();
         let mut focus = WINDOW_ROOT_ID;
         for mut item in self.semantics() {
             let b = item.bounds;
@@ -354,6 +356,17 @@ impl UiTree {
             ));
             if self.focused == Some(item.owner) && (item.key.is_none() || item.current) {
                 focus = item.id;
+            }
+            // Widgets count from one, and `accesskit` from zero, with the size on the parent.
+            if let Some(place) = item.node.position_in_set() {
+                item.node.set_position_in_set(place.saturating_sub(1));
+                if let Some(size) = item.node.size_of_set() {
+                    sizes.insert(item.parent, size);
+                    item.node.clear_size_of_set();
+                }
+            }
+            if let Some(level) = item.node.level() {
+                item.node.set_level(level.saturating_sub(1));
             }
             parents.entry(item.parent).or_default().push(item.id);
             nodes.push((item.id, item.node));
@@ -375,6 +388,9 @@ impl UiTree {
         for (id, n) in &mut nodes {
             if let Some(children) = parents.remove(id) {
                 n.set_children(children);
+            }
+            if let Some(size) = sizes.remove(id) {
+                n.set_size_of_set(size);
             }
         }
         TreeUpdate {

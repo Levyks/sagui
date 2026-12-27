@@ -39,6 +39,8 @@ const preload = () => {
     };
 };
 
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const canvas = 'document.querySelector("#sagui-root canvas")';
 const server = await serve('target/web-tools/fields');
 try {
     for (const deviceScaleFactor of [1, 1.25]) {
@@ -54,7 +56,6 @@ try {
 }
 
 async function run(page, deviceScaleFactor) {
-    const wait = ms => new Promise(r => setTimeout(r, ms));
     const until = async (expression, what) => {
         for (let i = 0; i < 100; i++) {
             if (await page.eval(expression)) return;
@@ -62,7 +63,6 @@ async function run(page, deviceScaleFactor) {
         }
         assert.fail('timed out: ' + what + ' ' + page.errors.join('; '));
     };
-    const canvas = 'document.querySelector("#sagui-root canvas")';
     // Read through a copy, so that reading does not change how the canvas is drawn.
     const pixels = () => page.eval(`${canvas}.toDataURL()`);
     const snap = async name => writeFile(
@@ -144,7 +144,43 @@ async function run(page, deviceScaleFactor) {
     const shown = await page.eval(`(() => { const r = ${canvas}.getBoundingClientRect(); return [r.width, r.height]; })()`);
     assert.deepEqual(size, shown.map(length => Math.round(length * deviceScaleFactor)));
     assert.deepEqual(page.errors, []);
+    if (browser === 'chrome') await likeWindow(page, {at, until, pixels});
+    else for (const scale of [2, deviceScaleFactor]) {
+        await page.rescale(scale);
+        await until(`${canvas}.width === Math.round(${canvas}.clientWidth * ${scale})`, 'a change of the scale');
+    }
     const partial = await page.eval(`window.paintLog.some(([w, h]) => w < ${size[0]} - 1 || h < ${size[1]} - 1)`);
     assert.ok(partial, 'partial present should be exercised');
     console.log({browser: page.name, renderer, deviceScaleFactor, size, count, partial});
+}
+
+// What a window does: the pointer held beyond its edge, a pen, the colour scheme as it
+// changes.
+async function likeWindow(page, {at, until, pixels}) {
+    const mouse = page.page.mouse;
+    await page.click(...await at(60, 32));
+    await mouse.move(...await at(150, 32));
+    await mouse.down();
+    await mouse.move(...await at(100, 10), {steps: 4});
+    await mouse.move(...await at(1, -12), {steps: 4});
+    await mouse.up();
+    await page.type('B');
+    await until(`document.getElementById('values').textContent.includes('name="B"')`, 'a selection dragged out of the canvas');
+
+    // A button by a pen, and one the browser takes away to scroll with.
+    const [x, y] = await at(59, 330);
+    const pen = types => page.eval(`(() => { for (const type of ${JSON.stringify(types)}) ${canvas}.dispatchEvent(
+        new PointerEvent(type, {pointerType: 'pen', isPrimary: true, bubbles: true, cancelable: true,
+            button: type === 'pointercancel' ? -1 : 0, buttons: +(type === 'pointerdown'), clientX: ${x}, clientY: ${y}})); })()`);
+    await pen(['pointerdown', 'pointerup']);
+    await until(`document.getElementById('values').textContent.includes('presses=1')`, 'a press of a pen');
+    await pen(['pointerdown', 'pointercancel']);
+    await wait(100);
+    assert.ok(await page.eval(`document.getElementById('values').textContent.includes('presses=1')`), 'a pen that was taken away presses nothing');
+
+    const light = await pixels();
+    await page.page.emulateMedia({colorScheme: 'dark'});
+    await wait(300);
+    assert.notEqual(await pixels(), light, 'the colour scheme');
+    await page.page.emulateMedia({colorScheme: 'light'});
 }

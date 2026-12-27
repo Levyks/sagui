@@ -1,24 +1,29 @@
 //! Screen readers and other assistive technology, by the names of `accesskit_winit`.
 
+#[cfg(any(target_arch = "wasm32", test))]
+mod aria;
 #[cfg(windows)]
 mod provider;
 #[cfg(all(test, windows))]
 mod tests;
 #[cfg(windows)]
 mod tree;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_arch = "wasm32")))]
 pub use accesskit_winit::{Adapter, Event, WindowEvent};
+#[cfg(any(windows, target_arch = "wasm32"))]
+pub use events::{Event, WindowEvent};
+#[cfg(target_arch = "wasm32")]
+pub use web::Adapter;
 #[cfg(windows)]
-pub use windows::{Adapter, Event, WindowEvent};
+pub use windows::Adapter;
 
-#[cfg(windows)]
-mod windows {
-    use super::provider::{self, Shared};
-    use crate::sys::event_loop::{ActiveEventLoop, EventLoopProxy};
-    use crate::sys::window::{Window, WindowId};
-    use accesskit::{ActionRequest, TreeUpdate};
-    use std::sync::Arc;
+#[cfg(any(windows, target_arch = "wasm32"))]
+mod events {
+    use crate::sys::window::WindowId;
+    use accesskit::ActionRequest;
 
     #[derive(Debug, Clone, PartialEq)]
     pub struct Event {
@@ -33,6 +38,16 @@ mod windows {
         ActionRequested(ActionRequest),
         AccessibilityDeactivated,
     }
+}
+
+#[cfg(windows)]
+mod windows {
+    use super::events::Event;
+    use super::provider::{self, Shared};
+    use crate::sys::event_loop::{ActiveEventLoop, EventLoopProxy};
+    use crate::sys::window::Window;
+    use accesskit::TreeUpdate;
+    use std::sync::Arc;
 
     /// Answers what programs ask about a window, until it is dropped.
     pub struct Adapter(Arc<Shared>);

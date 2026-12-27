@@ -32,6 +32,7 @@ fn each_target_gets_its_renderers_in_order() {
         (WINDOWS, &["native", "sw"], &["d2d", "gdi", "sw"]),
         (WEB, &["native", "sw"], &["canvas", "sw"]),
         (UNIX, &["native", "sw"], &["sw"]),
+        (WEB, &["native", "wgpu"], &["canvas"]),
         (WINDOWS, &["native", "wgpu"], &["d2d", "gdi", "wgpu"]),
         (UNIX, &["native", "wgpu"], &["wgpu", "sw"]),
         // One renderer and nothing else.

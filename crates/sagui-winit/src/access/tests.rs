@@ -1,8 +1,8 @@
 //! Reads the same trees through our provider and through that of AccessKit, as a screen
 //! reader would, and compares what they say.
 
+use super::WindowEvent as Asked;
 use super::provider::{self, Shared};
-use super::windows::WindowEvent as Asked;
 use crate::sys::application::ApplicationHandler;
 use crate::sys::event::WindowEvent;
 use crate::sys::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};

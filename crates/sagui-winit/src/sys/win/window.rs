@@ -9,6 +9,9 @@ use super::raw_window_handle::{
     Win32WindowHandle, WindowHandle,
 };
 use super::{drop, ime, proc, theme};
+pub use crate::sys::names::{
+    CursorIcon, Fullscreen, Icon, ResizeDirection, Theme, WindowAttributes, WindowLevel,
+};
 use std::num::NonZeroIsize;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -43,6 +46,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_SIZEBOX, WS_SYSMENU,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserAttentionType {
+    Critical,
+    Informational,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WindowId(pub(super) isize);
 
@@ -56,62 +65,6 @@ impl From<u64> for WindowId {
     fn from(id: u64) -> Self {
         Self(id as isize)
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Theme {
-    Light,
-    Dark,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum WindowLevel {
-    #[default]
-    Normal,
-    AlwaysOnTop,
-}
-
-/// Over the whole of a monitor, the one the window is on if it names none.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Fullscreen {
-    Borderless(Option<MonitorHandle>),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UserAttentionType {
-    Critical,
-    Informational,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResizeDirection {
-    East,
-    North,
-    NorthEast,
-    NorthWest,
-    South,
-    SouthEast,
-    SouthWest,
-    West,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum CursorIcon {
-    #[default]
-    Default,
-    Pointer,
-    Text,
-    Crosshair,
-    Move,
-    NotAllowed,
-    Wait,
-    Progress,
-    NsResize,
-    EwResize,
-    NeswResize,
-    NwseResize,
-    Grab,
-    Grabbing,
 }
 
 impl CursorIcon {
@@ -136,31 +89,7 @@ impl CursorIcon {
     }
 }
 
-/// A picture for a window, in RGBA.
-#[derive(Debug, Clone)]
-pub struct Icon {
-    rgba: Vec<u8>,
-    width: u32,
-    height: u32,
-}
-
-/// The bytes are not those of a picture of that size.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BadIcon;
-
 impl Icon {
-    pub fn from_rgba(rgba: Vec<u8>, width: u32, height: u32) -> Result<Self, BadIcon> {
-        let bytes = u64::from(width) * u64::from(height) * 4;
-        if bytes == 0 || bytes != rgba.len() as u64 {
-            return Err(BadIcon);
-        }
-        Ok(Self {
-            rgba,
-            width,
-            height,
-        })
-    }
-
     /// Zero if Windows does not take it.
     fn load(mut self) -> isize {
         let mut mask = Vec::with_capacity(self.rgba.len() / 4);
@@ -180,108 +109,6 @@ impl Icon {
                 self.rgba.as_ptr(),
             ) as isize
         }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct WindowAttributes {
-    pub title: String,
-    pub inner_size: Option<Size>,
-    pub min_inner_size: Option<Size>,
-    pub max_inner_size: Option<Size>,
-    pub position: Option<Position>,
-    pub resizable: bool,
-    pub decorations: bool,
-    pub visible: bool,
-    pub active: bool,
-    pub maximized: bool,
-    pub fullscreen: Option<Fullscreen>,
-    pub window_level: WindowLevel,
-    pub window_icon: Option<Icon>,
-    /// `None` follows the system.
-    pub preferred_theme: Option<Theme>,
-    pub skip_taskbar: bool,
-}
-
-impl Default for WindowAttributes {
-    fn default() -> Self {
-        Self {
-            title: String::new(),
-            inner_size: None,
-            min_inner_size: None,
-            max_inner_size: None,
-            position: None,
-            resizable: true,
-            decorations: true,
-            visible: true,
-            active: true,
-            maximized: false,
-            fullscreen: None,
-            window_level: WindowLevel::Normal,
-            window_icon: None,
-            preferred_theme: None,
-            skip_taskbar: false,
-        }
-    }
-}
-
-impl WindowAttributes {
-    pub fn with_title(mut self, title: impl Into<String>) -> Self {
-        self.title = title.into();
-        self
-    }
-    pub fn with_inner_size(mut self, size: impl Into<Size>) -> Self {
-        self.inner_size = Some(size.into());
-        self
-    }
-    pub fn with_min_inner_size(mut self, size: impl Into<Size>) -> Self {
-        self.min_inner_size = Some(size.into());
-        self
-    }
-    pub fn with_max_inner_size(mut self, size: impl Into<Size>) -> Self {
-        self.max_inner_size = Some(size.into());
-        self
-    }
-    pub fn with_position(mut self, position: impl Into<Position>) -> Self {
-        self.position = Some(position.into());
-        self
-    }
-    pub fn with_resizable(mut self, resizable: bool) -> Self {
-        self.resizable = resizable;
-        self
-    }
-    pub fn with_decorations(mut self, decorations: bool) -> Self {
-        self.decorations = decorations;
-        self
-    }
-    pub fn with_visible(mut self, visible: bool) -> Self {
-        self.visible = visible;
-        self
-    }
-    /// Whether showing the window takes the focus.
-    pub fn with_active(mut self, active: bool) -> Self {
-        self.active = active;
-        self
-    }
-    pub fn with_fullscreen(mut self, fullscreen: Option<Fullscreen>) -> Self {
-        self.fullscreen = fullscreen;
-        self
-    }
-    pub fn with_window_level(mut self, level: WindowLevel) -> Self {
-        self.window_level = level;
-        self
-    }
-    pub fn with_window_icon(mut self, icon: Option<Icon>) -> Self {
-        self.window_icon = icon;
-        self
-    }
-    pub fn with_theme(mut self, theme: Option<Theme>) -> Self {
-        self.preferred_theme = theme;
-        self
-    }
-    pub fn with_skip_taskbar(mut self, skip: bool) -> Self {
-        self.skip_taskbar = skip;
-        self
     }
 }
 

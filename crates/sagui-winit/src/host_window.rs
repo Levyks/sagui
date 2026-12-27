@@ -6,7 +6,6 @@ use crate::input::{
     logical_point, map_ime, map_key, map_mouse_button, map_touch_phase, resize_cursor,
     resize_direction_at, typed_text, update_ime_area, wheel_lines,
 };
-use crate::sys::dpi::PhysicalSize;
 use crate::sys::event::{ElementState, WindowEvent};
 use crate::sys::window::{CursorIcon, ResizeDirection, Theme, Window, WindowId};
 use crate::{FrameSchedule, drain_window_commands, map_cursor_type};
@@ -75,23 +74,6 @@ fn lap(start: &mut Instant) -> f64 {
     let took = now.duration_since(*start).as_secs_f64() * 1e6;
     *start = now;
     took
-}
-
-/// How large the picture of a window is.
-fn picture_size(window: &Window) -> PhysicalSize<u32> {
-    // Some browsers expose CSS pixel extents to ResizeObserver, even
-    // with fractional device scaling. Match the physical backing store
-    // to the canvas's actual CSS box and the scale used by pointer input.
-    #[cfg(target_arch = "wasm32")]
-    {
-        use crate::sys::platform::web::WindowExtWebSys;
-        if let Some(canvas) = window.canvas() {
-            let (width, height) = (canvas.client_width(), canvas.client_height());
-            return crate::sys::dpi::LogicalSize::new(f64::from(width), f64::from(height))
-                .to_physical(window.scale_factor());
-        }
-    }
-    window.inner_size()
 }
 
 impl HostWindow {
@@ -364,7 +346,7 @@ impl HostWindow {
         let (Some(window), Some(renderer)) = (&self.window, &mut self.renderer) else {
             return Drawn::Nothing;
         };
-        let size = picture_size(window);
+        let size = window.inner_size();
         if size.width == 0 || size.height == 0 {
             return Drawn::Nothing;
         }

@@ -14,7 +14,8 @@ fn renderers(
         ("canvas", web && (native || feature("canvas"))),
         ("d2d", windows && (native || feature("d2d"))),
         ("gdi", windows && (native || feature("gdi"))),
-        ("wgpu", feature("wgpu")),
+        // It waits for its device, which a page cannot.
+        ("wgpu", !web && feature("wgpu")),
         ("sw", feature("sw") || (native && !windows && !web)),
     ]
 }

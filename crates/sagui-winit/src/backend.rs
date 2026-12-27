@@ -236,8 +236,7 @@ impl WindowRenderer {
         match backend {
             #[cfg(has_canvas)]
             RenderBackend::Canvas => {
-                use crate::sys::platform::web::WindowExtWebSys;
-                let canvas = window.canvas()?;
+                let canvas = window.canvas().clone();
                 let renderer = crate::renderers::canvas::CanvasRenderer::new(canvas, move || {
                     window.request_redraw()
                 })?;

@@ -54,6 +54,11 @@ impl ApplicationHandler<u32> for Log {
 }
 
 fn run(script: fn(&mut Log, usize, HWND) -> bool) -> Log {
+    // One at a time: a dead key waits for the next key of the whole program.
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = TURN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut event_loop = EventLoop::<u32>::with_user_event().build().unwrap();
     let mut log = Log {
         window: None,
