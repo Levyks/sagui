@@ -1,5 +1,5 @@
 //! Which keys are chosen. The application owns the value; this writes to it.
-use super::{RowKeys, Rows};
+use super::RowKeys;
 use sagui_core::reactive::Binding;
 use std::{collections::HashSet, hash::Hash};
 
@@ -329,16 +329,6 @@ impl<K: Clone + Eq + Hash + 'static> Selector<K> {
     /// flips one row and `range` (Shift) takes everything from the anchor in
     /// screen order, keeping the rest when both are held. Rows that are
     /// disabled or not loaded are never taken.
-    pub fn choose(
-        &mut self,
-        rows: &Rows<'_, impl Sized, K>,
-        row: usize,
-        toggle: bool,
-        range: bool,
-    ) {
-        rows.with_keys(|rows| self.choose_key(rows, row, toggle, range));
-    }
-
     pub(crate) fn choose_key(
         &mut self,
         rows: &RowKeys<'_, K>,
@@ -371,10 +361,6 @@ impl<K: Clone + Eq + Hash + 'static> Selector<K> {
     }
 
     /// Adds every enabled row that matches the current filter and is loaded.
-    pub fn select_all(&mut self, rows: &Rows<'_, impl Sized, K>) {
-        rows.with_keys(|rows| self.select_all_keys(rows));
-    }
-
     pub(crate) fn select_all_keys(&mut self, rows: &RowKeys<'_, K>) {
         let keys = (0..rows.len())
             .filter(|&row| rows.is_enabled(row))
@@ -385,10 +371,6 @@ impl<K: Clone + Eq + Hash + 'static> Selector<K> {
     /// Drops keys that were deleted from a local source. Filtered out keys stay.
     /// Do not call it for a remote source, or for a widget that keeps missing
     /// keys.
-    pub fn prune(&self, rows: &Rows<'_, impl Sized, K>) {
-        rows.with_keys(|rows| self.prune_keys(rows));
-    }
-
     pub(crate) fn prune_keys(&self, rows: &RowKeys<'_, K>) {
         self.retain(|k| rows.contains(k));
     }

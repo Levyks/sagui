@@ -2,7 +2,7 @@
 //! only the ones in sight built.
 
 use crate::{
-    engine::{Engine, IntoSource, Remote, Row, Status},
+    engine::{Engine, IntoSource, Remote, Row, Rules, Status},
     list::key_id,
     scroll::{RowKey, ScrollHandle},
     status::{Retry, StatusArea, StatusViews},
@@ -204,22 +204,19 @@ struct Keyed<T: 'static> {
 impl<T: 'static> RowViews for Keyed<T> {
     fn id(&self, item: usize) -> u64 {
         self.engine
-            .with(|rows| rows.key(item).copied())
+            .key(item)
             .unwrap_or_else(|| key_id(&(item, "not loaded")))
     }
 
     fn mount(&mut self, item: usize, cx: &mut TreeLayoutCx<'_>) -> Option<Built> {
-        let key = self.engine.with(|rows| rows.key(item).copied())?;
+        let key = self.engine.key(item)?;
         let engine = self.engine.clone();
         Some(built(cx, &self.view, move || engine.row(key)))
     }
 
     fn hold(&mut self, newest: bool, items: &[usize]) {
-        let keys = self.engine.with(|rows| {
-            let keys = items.iter().filter_map(|&item| rows.key(item).copied());
-            keys.collect()
-        });
-        self.held[usize::from(newest)] = keys;
+        let keys = items.iter().filter_map(|&item| self.engine.key(item));
+        self.held[usize::from(newest)] = keys.collect();
     }
 
     fn held(&self, newest: bool) -> Option<(usize, usize)> {
@@ -229,7 +226,7 @@ impl<T: 'static> RowViews for Keyed<T> {
             let at = if newest {
                 self.engine.rows_through(key)
             } else {
-                self.engine.with(|rows| rows.position(key))
+                self.engine.position(key)
             };
             Some((nth, at?))
         })
@@ -241,7 +238,7 @@ impl<T: 'static> VirtualModel for Keyed<T> {
         let revision = self.engine.revision();
         let changed = (std::mem::replace(&mut self.revision, revision) != revision)
             .then(|| self.engine.take_changes().removed.into_iter().collect());
-        (self.engine.with(|rows| rows.len()), changed)
+        (self.engine.len(), changed)
     }
 
     fn near(&mut self, rows: std::ops::Range<usize>) {
@@ -249,7 +246,7 @@ impl<T: 'static> VirtualModel for Keyed<T> {
     }
 
     fn position(&self, id: u64) -> Option<usize> {
-        self.engine.with(|rows| rows.position(&id))
+        self.engine.position(&id)
     }
 
     fn status(&self) -> Status {
@@ -271,7 +268,7 @@ fn keyed<T: 'static>(
     key: impl Fn(&T) -> u64 + 'static,
     view: ViewOf<Row<T>>,
 ) -> Model {
-    let engine = Engine::new(source, key);
+    let engine = Engine::new(source, key, Rules::default());
     engine.start();
     Model(Box::new(Keyed {
         engine,

@@ -11,8 +11,8 @@ use crate::{
     CheckState,
     click_open::ClickOpen,
     engine::{
-        Engine, IntoSource, Keyed, Move, Row, SelectedKeys, Selection, Selector, Status, TypeAhead,
-        step,
+        Engine, IntoSource, Keyed, Matcher, Move, Predicate, Row, Rules, SelectedKeys, Selection,
+        Selector, Status, TypeAhead, step,
     },
     menu::{MenuItem, popup_menu},
     rich_text::{TextTrimming, trim_line},
@@ -39,30 +39,21 @@ use std::{cell::Cell, hash::Hash, ops::Range, rc::Rc};
 type Label<T> = Rc<dyn Fn(&T) -> String>;
 /// Builds a row's own view. The key is for state that follows it.
 pub(crate) type ItemView<T, K> = Rc<dyn Fn(Row<T>, &K) -> AnyView>;
-type Predicate<T> = Rc<dyn Fn(&T) -> bool>;
-type Menu<T> = Rc<dyn Fn(&mut Cx<'_>, &T, Point)>;
+type Menu<T> = Rc<dyn Fn(&T) -> Vec<MenuItem>>;
 /// The second line of a row.
 pub(crate) type Description<T> = Rc<dyn Fn(&T) -> Option<String>>;
 /// Finds search text in a label.
 pub(crate) type Mark = fn(&str, &str) -> Option<Range<usize>>;
-/// Sets on the model what a builder method asked for. Only the method names the
-/// code behind it, so a list without it links none of it.
-type Setup<T, K> = Box<dyn FnOnce(&Engine<T, K>, &mut ListData<K>, Option<Predicate<T>>)>;
 type Height<T> = Rc<dyn Fn(&T) -> f64>;
 type Activate<K> = Rc<dyn Fn(&K)>;
 /// Also gets the search text, if the list has one.
 type MakeFold<K> = fn(Keyed<K>, Option<RwSignal<String>>) -> Box<dyn PaneFold>;
-/// Sets up `.filter_text(..)`.
-type Search<T, K> = Box<dyn FnOnce(&Engine<T, K>, Option<Label<T>>, &mut ListData<K>)>;
-
-/// What a row says, read from its item. `None` when it is not loaded.
-type RowText = Rc<dyn Fn(usize) -> Option<String>>;
-/// The height of a row, read from its item.
-type RowHeight = Rc<dyn Fn(usize) -> Option<f64>>;
-/// Opens the menu of a row. False when it is not loaded.
-type RowMenu = Rc<dyn Fn(&mut Cx<'_>, usize, Point) -> bool>;
-/// Builds the view of a row.
-type RowMount<K> = Rc<dyn Fn(&mut TreeLayoutCx<'_>, K) -> Built>;
+/// How `.filter_text(..)` finds text in a label, and the rest of it. Two
+/// functions, as only the first reads an item.
+type MakeMatcher<T> = fn(Option<Label<T>>) -> Matcher<T>;
+type Search<K> = fn(&mut ListData<K>, ReactiveProp<String>);
+/// Shows the menu of a row. Only `.row_menu(..)` links it.
+type OpenMenu = fn(&mut Cx<'_>, Vec<MenuItem>, Point);
 
 /// Identity of a key for the parts of the list that are not generic over it.
 pub(crate) fn key_id(key: &impl Hash) -> u64 {
@@ -1490,20 +1481,159 @@ impl Widget for ListPane {
     }
 }
 
+/// A question about the item of a row.
+#[derive(Clone, Copy)]
+pub(crate) enum Ask {
+    Label,
+    Description,
+    Height,
+    Menu,
+}
+
+pub(crate) enum Answer {
+    Text(String),
+    Height(f64),
+    Menu(Vec<MenuItem>),
+}
+
+/// What reads the items of a list. One method for the small questions, as each
+/// method is compiled again for every item type.
+pub(crate) trait RowItems<K> {
+    fn engine(&self) -> &Keyed<K>;
+    /// `None` when the row is not loaded or has no such thing.
+    fn ask(&self, row: usize, ask: Ask) -> Option<Answer>;
+    fn mount(&self, cx: &mut TreeLayoutCx<'_>, key: K) -> Option<Built>;
+    fn has_descriptions(&self) -> bool;
+    fn has_heights(&self) -> bool;
+    fn has_views(&self) -> bool;
+}
+
+type MountRow<T, K> = fn(&ListItems<T, K>, &mut TreeLayoutCx<'_>, K, &ItemView<T, K>) -> Built;
+
+/// The views of rows and what mounts them. Only [`RowView::new`] names that, so
+/// that a list of texts links none of it.
+pub(crate) struct RowView<T: 'static, K: 'static> {
+    make: ItemView<T, K>,
+    mount: MountRow<T, K>,
+}
+
+impl<T: 'static, K: Clone + Eq + Hash + 'static> RowView<T, K> {
+    pub fn new(make: ItemView<T, K>) -> Self {
+        Self {
+            make,
+            mount: |items, cx, key, make| {
+                let (node, touch) = items.engine.mount(cx, key.clone(), &|item| {
+                    let view = make(item, &key);
+                    match items.rows.disabled.clone() {
+                        Some(off) => disabled_when(
+                            view,
+                            Rc::new(move || item.try_with(|item| off(item)).unwrap_or(false)),
+                        ),
+                        None => view,
+                    }
+                });
+                Built {
+                    node,
+                    touch: Some(touch),
+                }
+            },
+        }
+    }
+}
+
+#[inline(never)]
+fn disabled_when(view: AnyView, off: Rc<dyn Fn() -> bool>) -> AnyView {
+    view.disabled_when(move || off()).boxed()
+}
+
+/// What was said about the rows of a list.
+pub(crate) struct Rows<T: 'static, K: 'static> {
+    pub label: Option<Label<T>>,
+    pub description: Option<Description<T>>,
+    pub height: Option<Height<T>>,
+    pub menu: Option<Menu<T>>,
+    pub view: Option<RowView<T, K>>,
+    /// Disables the views of these rows.
+    pub disabled: Option<Predicate<T>>,
+}
+
+impl<T, K> Default for Rows<T, K> {
+    fn default() -> Self {
+        Self {
+            label: None,
+            description: None,
+            height: None,
+            menu: None,
+            view: None,
+            disabled: None,
+        }
+    }
+}
+
+/// The items of a [`ListData`]: once for each item type.
+pub(crate) struct ListItems<T: 'static, K: 'static> {
+    pub engine: Engine<T, K>,
+    pub rows: Rows<T, K>,
+}
+
+impl<T: 'static, K: Clone + Eq + Hash + 'static> RowItems<K> for ListItems<T, K> {
+    fn engine(&self) -> &Keyed<K> {
+        &self.engine
+    }
+
+    fn ask(&self, row: usize, ask: Ask) -> Option<Answer> {
+        let mut answer = None;
+        self.engine.item(row, &mut |item| {
+            answer = match ask {
+                Ask::Label => Some(Answer::Text(
+                    self.rows
+                        .label
+                        .as_ref()
+                        .map_or_else(String::new, |f| f(item)),
+                )),
+                Ask::Description => self
+                    .rows
+                    .description
+                    .as_ref()
+                    .and_then(|f| f(item))
+                    .map(Answer::Text),
+                Ask::Height => self.rows.height.as_ref().map(|f| Answer::Height(f(item))),
+                Ask::Menu => self.rows.menu.as_ref().map(|f| Answer::Menu(f(item))),
+            };
+        });
+        answer
+    }
+
+    fn mount(&self, cx: &mut TreeLayoutCx<'_>, key: K) -> Option<Built> {
+        let view = self.rows.view.as_ref()?;
+        Some((view.mount)(self, cx, key, &view.make))
+    }
+
+    fn has_descriptions(&self) -> bool {
+        self.rows.description.is_some()
+    }
+
+    fn has_heights(&self) -> bool {
+        self.rows.height.is_some()
+    }
+
+    fn has_views(&self) -> bool {
+        self.rows.view.is_some()
+    }
+}
+
 /// The items of a [`List`]: the engine, the selection and the row callbacks.
 ///
-/// It knows no item type: what reads an item is a function of the row, made by
-/// the setters below, so that the rest is compiled once for each key type.
+/// It knows no item type: what reads an item is in [`ListItems`], so that the
+/// rest is compiled once for each key type.
 pub(crate) struct ListData<K: 'static> {
     pub(crate) engine: Keyed<K>,
     pub(crate) selector: Selector<K>,
     /// Follows the last chosen row next to a multiple selection.
     pub(crate) last: Option<Binding<Option<K>>>,
-    label: RowText,
-    view: Option<RowMount<K>>,
-    heights: Option<RowHeight>,
+    items: Box<dyn RowItems<K>>,
     pub(crate) on_activate: Option<Activate<K>>,
-    menu: Option<RowMenu>,
+    menu: Option<OpenMenu>,
     pub(crate) cursor: Option<K>,
     /// The single selection the cursor last followed.
     pub(crate) followed: Option<K>,
@@ -1514,7 +1644,6 @@ pub(crate) struct ListData<K: 'static> {
     pub(crate) keep_missing: bool,
     /// Rows show a check box.
     pub(crate) checks: bool,
-    description: Option<RowText>,
     /// The search text, tracked.
     pub(crate) query: Option<RwSignal<String>>,
     pub(crate) asked: String,
@@ -1527,25 +1656,14 @@ pub(crate) struct ListData<K: 'static> {
 }
 
 impl<K: Clone + Eq + Hash + 'static> ListData<K> {
-    pub fn new<T: 'static>(engine: &Engine<T, K>, selection: Option<Selection<K>>) -> Self {
-        let items = engine.clone();
-        Self::over(
-            Keyed::clone(engine),
-            Rc::new(move |row| items.with(|rows| rows.item(row).map(|_| String::new()))),
-            selection,
-        )
-    }
-
-    #[inline(never)]
-    fn over(engine: Keyed<K>, label: RowText, selection: Option<Selection<K>>) -> Self {
+    pub fn new(items: Box<dyn RowItems<K>>, selection: Option<Selection<K>>) -> Self {
+        let engine = items.engine().clone();
         let selection = selection.unwrap_or_else(|| Selection::Single(signal(None::<K>).bind()));
         Self {
             engine,
             selector: Selector::new(selection),
             last: None,
-            label,
-            view: None,
-            heights: None,
+            items,
             on_activate: None,
             menu: None,
             cursor: None,
@@ -1554,7 +1672,6 @@ impl<K: Clone + Eq + Hash + 'static> ListData<K> {
             single: false,
             keep_missing: false,
             checks: false,
-            description: None,
             query: None,
             asked: String::new(),
             mark: None,
@@ -1565,62 +1682,11 @@ impl<K: Clone + Eq + Hash + 'static> ListData<K> {
         }
     }
 
-    /// The text of a row, which is its name too.
-    pub fn set_label<T: 'static>(&mut self, engine: &Engine<T, K>, label: Label<T>) {
-        let engine = engine.clone();
-        self.label = Rc::new(move |row| engine.with(|rows| rows.item(row).map(|i| label(i))));
-    }
-
-    pub fn set_description<T: 'static>(&mut self, engine: &Engine<T, K>, of: Description<T>) {
-        let engine = engine.clone();
-        self.description = Some(Rc::new(move |row| {
-            engine.with(|rows| rows.item(row).and_then(|item| of(item)))
-        }));
-    }
-
-    pub fn set_heights<T: 'static>(&mut self, engine: &Engine<T, K>, of: Height<T>) {
-        let engine = engine.clone();
-        self.heights = Some(Rc::new(move |row| {
-            engine.with(|rows| rows.item(row).map(|item| of(item)))
-        }));
-    }
-
-    pub fn set_menu<T: 'static>(&mut self, engine: &Engine<T, K>, menu: Menu<T>) {
-        let engine = engine.clone();
-        self.menu = Some(Rc::new(move |cx, row, at| {
-            engine
-                .with(|rows| rows.item(row).map(|item| menu(cx, item, at)))
-                .is_some()
-        }));
-    }
-
-    /// Rows with a view of their own, disabled as `disabled` says.
-    pub fn set_view<T: 'static>(
-        &mut self,
-        engine: &Engine<T, K>,
-        make: ItemView<T, K>,
-        disabled: Option<Predicate<T>>,
-    ) {
-        let engine = engine.clone();
-        self.view = Some(Rc::new(move |cx, key: K| {
-            let handle = Cell::new(None);
-            let node = cx.mount_child(|| {
-                let item = engine.row(key.clone());
-                handle.set(Some(item));
-                let view = make(item, &key);
-                match disabled.clone() {
-                    Some(off) => view
-                        .disabled_when(move || item.try_with(|item| off(item)).unwrap_or(false))
-                        .boxed(),
-                    None => view,
-                }
-            });
-            let touch = handle.get().map(|item: Row<T>| {
-                let touch: Box<dyn Fn()> = Box::new(move || item.touch());
-                touch
-            });
-            Built { node, touch }
-        }));
+    fn text(&self, row: usize, ask: Ask) -> Option<String> {
+        match self.items.ask(row, ask)? {
+            Answer::Text(text) => Some(text),
+            _ => None,
+        }
     }
 }
 
@@ -1633,9 +1699,7 @@ impl<K: Clone + Eq + Hash + 'static> RowViews for ListData<K> {
     }
 
     fn mount(&mut self, row: usize, cx: &mut TreeLayoutCx<'_>) -> Option<Built> {
-        let make = self.view.clone()?;
-        let key = self.engine.key(row)?;
-        Some(make(cx, key))
+        self.items.mount(cx, self.engine.key(row)?)
     }
 
     fn find(&self, key: RowKey<'_>) -> Option<usize> {
@@ -1721,7 +1785,7 @@ impl<K: Clone + Eq + Hash + 'static> ListModel for ListData<K> {
     }
 
     fn label(&self, row: usize) -> Option<String> {
-        (self.label)(row)
+        self.text(row, Ask::Label)
     }
 
     fn enabled(&self, row: usize) -> bool {
@@ -1758,11 +1822,11 @@ impl<K: Clone + Eq + Hash + 'static> ListModel for ListData<K> {
     }
 
     fn has_descriptions(&self) -> bool {
-        self.description.is_some()
+        self.items.has_descriptions()
     }
 
     fn description(&self, row: usize) -> Option<String> {
-        (self.description.as_ref()?)(row)
+        self.text(row, Ask::Description)
     }
 
     fn mark(&self, text: &str) -> Option<Range<usize>> {
@@ -1806,22 +1870,29 @@ impl<K: Clone + Eq + Hash + 'static> ListModel for ListData<K> {
     }
 
     fn menu(&mut self, cx: &mut Cx<'_>, row: usize, at: Point) -> bool {
-        let Some(menu) = self.menu.clone() else {
+        let Some(open) = self.menu else {
             return false;
         };
-        menu(cx, row, at)
+        let Some(Answer::Menu(items)) = self.items.ask(row, Ask::Menu) else {
+            return false;
+        };
+        open(cx, items, at);
+        true
     }
 
     fn has_views(&self) -> bool {
-        self.view.is_some()
+        self.items.has_views()
     }
 
     fn height(&self, row: usize) -> Option<f64> {
-        (self.heights.as_ref()?)(row)
+        match self.items.ask(row, Ask::Height)? {
+            Answer::Height(height) => Some(height),
+            _ => None,
+        }
     }
 
     fn has_heights(&self) -> bool {
-        self.heights.is_some()
+        self.items.has_heights()
     }
 
     fn near(&mut self, rows: Range<usize>) {
@@ -1843,35 +1914,85 @@ impl<K: Clone + Eq + Hash + 'static> ListModel for ListData<K> {
 }
 
 /// A keyed list of one column. Create with [`list`].
+///
+/// In boxes, so that a chain of modifiers moves two pointers.
 pub struct List<T: 'static, K: 'static> {
+    items: Box<Items<T, K>>,
+    plain: Box<Plain<K>>,
+}
+
+type MakeEngine<T, K> = Box<dyn FnOnce(Rules<T>) -> Engine<T, K>>;
+
+/// What was said about a list that names its item type.
+struct Items<T: 'static, K: 'static> {
+    engine: MakeEngine<T, K>,
+    rules: Rules<T>,
+    /// Only `.filter_text(..)` links the search.
+    matcher: Option<MakeMatcher<T>>,
+    rows: Rows<T, K>,
+}
+
+// For the modifiers every view has.
+impl<T, K> std::ops::Deref for List<T, K> {
+    type Target = Plain<K>;
+
+    fn deref(&self) -> &Plain<K> {
+        &self.plain
+    }
+}
+
+impl<T, K> std::ops::DerefMut for List<T, K> {
+    fn deref_mut(&mut self) -> &mut Plain<K> {
+        &mut self.plain
+    }
+}
+
+/// What was said about a list without naming its item type, so that the code
+/// which reads it is compiled once for each key type.
+#[doc(hidden)]
+pub struct Plain<K: 'static> {
     modifiers: sagui_core::tree::Modifiers,
-    engine: Box<dyn FnOnce() -> Engine<T, K>>,
-    label: Option<Label<T>>,
-    view: Option<Setup<T, K>>,
-    heights: Option<Setup<T, K>>,
     selected: Option<Binding<Option<K>>>,
     many: Option<Selection<K>>,
-    disabled: Option<Predicate<T>>,
-    filter: Option<Predicate<T>>,
-    group: Option<Grouping<T>>,
-    separators: bool,
     collapsible: Option<MakeFold<K>>,
-    search: Option<Search<T, K>>,
+    search: Option<(Search<K>, ReactiveProp<String>)>,
     /// Only `.immutable_rows()` links the memory of matches.
-    immutable: Option<fn(&Engine<T, K>)>,
+    immutable: Option<fn(&Keyed<K>)>,
     /// Only `.shown_into(..)` links the count.
     shown: Option<crate::engine::ShownInto<K>>,
     checkboxes: bool,
     on_activate: Option<Activate<K>>,
-    menu: Option<Setup<T, K>>,
+    menu: Option<OpenMenu>,
     status: StatusViews,
     handle: Option<ScrollHandle>,
     reorder: Option<list_reorder::Make<K>>,
-    open: Option<fn() -> Box<dyn PaneOpen>>,
     reorder_any_view: bool,
-    follow_end: bool,
-    max_rows: Option<usize>,
-    frameless: bool,
+    open: Option<fn() -> Box<dyn PaneOpen>>,
+    style: PaneStyle,
+}
+
+impl<K> Plain<K> {
+    #[inline(never)]
+    fn new() -> Box<Self> {
+        Box::new(Self {
+            modifiers: Default::default(),
+            selected: None,
+            many: None,
+            collapsible: None,
+            search: None,
+            immutable: None,
+            shown: None,
+            checkboxes: false,
+            on_activate: None,
+            menu: None,
+            status: StatusViews::default(),
+            handle: None,
+            reorder: None,
+            reorder_any_view: false,
+            open: None,
+            style: PaneStyle::default(),
+        })
+    }
 }
 
 /// A keyed list over `source`: a `Vec` signal or memo, or a
@@ -1904,37 +2025,23 @@ pub fn list<T: 'static, K: Clone + Eq + Hash + 'static>(
     source: impl IntoSource<T> + 'static,
     key: impl Fn(&T) -> K + 'static,
 ) -> List<T, K> {
-    List {
-        modifiers: Default::default(),
-        engine: Box::new(move || Engine::new(source, key)),
-        immutable: None,
-        shown: None,
-        label: None,
-        view: None,
-        heights: None,
-        selected: None,
-        many: None,
-        disabled: None,
-        filter: None,
-        group: None,
-        separators: false,
-        collapsible: None,
-        search: None,
-        checkboxes: false,
-        on_activate: None,
-        menu: None,
-        status: StatusViews::default(),
-        handle: None,
-        reorder: None,
-        reorder_any_view: false,
-        follow_end: false,
-        open: None,
-        max_rows: None,
-        frameless: false,
-    }
+    List::new(Box::new(move |rules| Engine::new(source, key, rules)))
 }
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
+    #[inline(never)]
+    fn new(engine: MakeEngine<T, K>) -> Self {
+        Self {
+            items: Box::new(Items {
+                engine,
+                rules: Rules::default(),
+                matcher: None,
+                rows: Rows::default(),
+            }),
+            plain: Plain::new(),
+        }
+    }
+
     common_modifiers!();
     common_size!();
     common_width!();
@@ -1949,7 +2056,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
 
     /// Like [`label`](Self::label) for computed text.
     pub fn format_label(mut self, f: impl Fn(&T) -> String + 'static) -> Self {
-        self.label = Some(Rc::new(f));
+        self.items.rows.label = Some(Rc::new(f));
         self
     }
 
@@ -1963,10 +2070,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     ///
     /// Rows take the height of their view, at least the theme's row height.
     pub fn item<V: View + 'static>(mut self, f: impl Fn(Row<T>) -> V + 'static) -> Self {
-        self.view = Some(Box::new(move |engine, data, disabled| {
-            let make: ItemView<T, K> = Rc::new(move |row, _: &K| f(row).boxed());
-            data.set_view(engine, make, disabled);
-        }));
+        self.items.rows.view = Some(RowView::new(Rc::new(move |row, _: &K| f(row).boxed())));
         self
     }
 
@@ -1974,16 +2078,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// of the [`item`](Self::item) view. Called for every item, not only the
     /// visible ones, when the data changes.
     pub fn row_height(mut self, f: impl Fn(&T) -> f64 + 'static) -> Self {
-        self.heights = Some(Box::new(move |engine, data, _| {
-            data.set_heights(engine, Rc::new(f));
-        }));
+        self.items.rows.height = Some(Rc::new(f));
         self
     }
 
     /// The chosen key. Removing the item from a local source clears it; a
     /// filter does not.
     pub fn selected(mut self, value: impl Bind<Option<K>>) -> Self {
-        self.selected = Some(value.bind());
+        self.plain.selected = Some(value.bind());
         self
     }
 
@@ -1991,7 +2093,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// `HashSet` does not. With
     /// [`selected`](Self::selected) too, that one follows the last chosen row.
     pub fn selected_many<C: SelectedKeys<K>>(mut self, value: impl Bind<C>) -> Self {
-        self.many = Some(C::selection(value.bind()));
+        self.plain.many = Some(C::selection(value.bind()));
         self
     }
 
@@ -2000,7 +2102,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// Shift adds a range. The keyboard moves without changing the selection.
     /// Without `selected_many` there are no boxes.
     pub fn checkboxes(mut self) -> Self {
-        self.checkboxes = true;
+        self.plain.checkboxes = true;
         self
     }
 
@@ -2026,7 +2128,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     ///     .immutable_rows();
     /// ```
     pub fn immutable_rows(mut self) -> Self {
-        self.immutable = Some(Engine::set_immutable);
+        self.plain.immutable = Some(Keyed::set_immutable);
         self
     }
 
@@ -2045,13 +2147,13 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     ///     .shown_into(shown);
     /// ```
     pub fn shown_into(mut self, count: RwSignal<usize>) -> Self {
-        self.shown = Some((count, crate::engine::count_into));
+        self.plain.shown = Some((count, crate::engine::count_into));
         self
     }
 
     /// Rows that cannot be chosen. The keyboard skips them.
     pub fn disabled_if(mut self, f: impl Fn(&T) -> bool + 'static) -> Self {
-        self.disabled = Some(Rc::new(f));
+        self.items.rules.disabled = Some(Rc::new(f));
         self
     }
 
@@ -2059,7 +2161,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// they scroll. A remote source is not reordered: it gets a heading wherever
     /// the text changes.
     pub fn group_by<S: Into<String>>(mut self, f: impl Fn(&T) -> S + 'static) -> Self {
-        self.group = Some(Grouping::new(Rc::new(move |item| f(item).into())));
+        self.items.rules.group = Some(Grouping::new(Rc::new(move |item| f(item).into())));
         self
     }
 
@@ -2071,20 +2173,20 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// the loaded rows of a closed group; rows still to come show until they
     /// arrive.
     pub fn collapsible_groups(mut self) -> Self {
-        self.collapsible = Some(list_fold::install::<K>);
+        self.plain.collapsible = Some(list_fold::install::<K>);
         self
     }
 
     /// Hairlines between rows.
     pub fn separators(mut self) -> Self {
-        self.separators = true;
+        self.plain.style.separators = true;
         self
     }
 
     /// Hides local items the function rejects. Signals it reads are tracked. A
     /// remote source is not filtered.
     pub fn filter(mut self, f: impl Fn(&T) -> bool + 'static) -> Self {
-        self.filter = Some(Rc::new(f));
+        self.items.rules.filter = Some(Rc::new(f));
         self
     }
 
@@ -2097,13 +2199,13 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// remote, since what it shows is then not the order being changed. See
     /// [`List::reorder_in_any_view`].
     pub fn on_reorder(mut self, report: impl Fn(crate::Reorder<K>) + 'static) -> Self {
-        self.reorder = Some(list_reorder::plugin(Rc::new(report)));
+        self.plain.reorder = Some(list_reorder::plugin(Rc::new(report)));
         self
     }
     /// Lets `on_reorder` move rows while filtered, grouped or remote too. The
     /// target and side are then those on screen.
     pub fn reorder_in_any_view(mut self, any: bool) -> Self {
-        self.reorder_any_view = any;
+        self.plain.reorder_any_view = any;
         self
     }
 
@@ -2124,16 +2226,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     ///     .filter_text(typed);
     /// ```
     pub fn filter_text(mut self, text: impl IntoReactive<String>) -> Self {
-        let text = text.into_reactive();
-        self.search = Some(Box::new(move |engine, label, data| {
-            list_search(engine, label, data, text)
-        }));
+        self.items.matcher = Some(matcher);
+        self.plain.search = Some((search, text.into_reactive()));
         self
     }
 
     /// Enter or a double click on a row.
     pub fn on_activate(mut self, f: impl Fn(&K) + 'static) -> Self {
-        self.on_activate = Some(Rc::new(f));
+        self.plain.on_activate = Some(Rc::new(f));
         self
     }
 
@@ -2152,35 +2252,32 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     ///     .activate_on_click();
     /// ```
     pub fn activate_on_click(mut self) -> Self {
-        self.open = Some(click_open);
+        self.plain.open = Some(click_open);
         self
     }
 
     /// A context menu for a row, on right click, the menu key or Shift+F10. The
     /// row is selected first if it was not.
     pub fn row_menu(mut self, f: impl Fn(&T) -> Vec<MenuItem> + 'static) -> Self {
-        self.menu = Some(Box::new(move |engine, data, _| {
-            let menu: Menu<T> = Rc::new(move |cx, item, at| {
-                let items = f(item);
-                if !items.is_empty() {
-                    cx.popup(popup_menu(items)).anchor(at).gap(0.).open();
-                }
-            });
-            data.set_menu(engine, menu);
-        }));
+        self.items.rows.menu = Some(Rc::new(f));
+        self.plain.menu = Some(|cx, items, at| {
+            if !items.is_empty() {
+                cx.popup(popup_menu(items)).anchor(at).gap(0.).open();
+            }
+        });
         self
     }
 
     /// Shown when there are no rows. Default: a localized "No items".
     pub fn empty<V: View + 'static>(mut self, f: impl Fn() -> V + 'static) -> Self {
-        self.status.empty = Some(Rc::new(move || f().boxed()));
+        self.plain.status.empty = Some(Rc::new(move || f().boxed()));
         self
     }
 
     /// Shown while a [`remote`](crate::remote) source loads, in place of the
     /// rows or after them. Default: a localized "Loading".
     pub fn loading<V: View + 'static>(mut self, f: impl Fn() -> V + 'static) -> Self {
-        self.status.loading = Some(Rc::new(move || f().boxed()));
+        self.plain.status.loading = Some(Rc::new(move || f().boxed()));
         self
     }
 
@@ -2191,7 +2288,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
         mut self,
         f: impl Fn(String, Rc<dyn Fn()>) -> V + 'static,
     ) -> Self {
-        self.status.failed = Some(Rc::new(move |message, retry| f(message, retry).boxed()));
+        self.plain.status.failed = Some(Rc::new(move |message, retry| f(message, retry).boxed()));
         self
     }
 
@@ -2208,7 +2305,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     ///     .follow_end(true);
     /// ```
     pub fn follow_end(mut self, follow: bool) -> Self {
-        self.follow_end = follow;
+        self.plain.style.follow_end = follow;
         self
     }
 
@@ -2224,7 +2321,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// let view = list(few, |n| *n).format_label(u32::to_string).max_rows(8);
     /// ```
     pub fn max_rows(mut self, rows: usize) -> Self {
-        self.max_rows = Some(rows);
+        self.plain.style.max_rows = Some(rows);
         self
     }
 
@@ -2238,31 +2335,31 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// let view = list(few, |n| *n).format_label(u32::to_string).frameless();
     /// ```
     pub fn frameless(mut self) -> Self {
-        self.frameless = true;
+        self.plain.style.frameless = true;
         self
     }
 
     /// Lets the app read and move the position, and
     /// [`scroll_to_key`](ScrollHandle::scroll_to_key).
     pub fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
-        self.handle = Some(handle);
+        self.plain.handle = Some(handle);
         self
     }
 }
 
-/// Only `.filter_text(..)` links this.
-fn list_search<T: 'static, K: Clone + Eq + Hash + 'static>(
-    engine: &Engine<T, K>,
-    label: Option<Label<T>>,
-    data: &mut ListData<K>,
-    source: ReactiveProp<String>,
-) {
-    let engine = engine.clone();
+/// Whether a row has the text searched for.
+fn matcher<T: 'static>(label: Option<Label<T>>) -> Matcher<T> {
     let finder = std::cell::RefCell::new(crate::fold::Finder::default());
-    engine.set_matcher(Some(Rc::new(move |item: &T, text: &str| {
+    Rc::new(move |item, text| {
         let label = label.as_ref().map(|label| label(item));
         finder.borrow_mut().matches(text, label)
-    })));
+    })
+}
+
+/// The part of the search that is the same for every item type. Call once the
+/// matcher is set.
+fn search<K: Clone + Eq + Hash + 'static>(data: &mut ListData<K>, source: ReactiveProp<String>) {
+    let engine = data.engine.clone();
     engine.set_narrowing();
     let query = signal(String::new());
     data.query = Some(query);
@@ -2281,86 +2378,78 @@ fn list_search<T: 'static, K: Clone + Eq + Hash + 'static>(
     data.engine.want(true);
 }
 
-impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let style = PaneStyle {
-            picker: None,
-            separators: self.separators,
-            bare: false,
-            max_rows: self.max_rows,
-            frameless: self.frameless,
-            follow_end: self.follow_end,
-        };
-        let (modifiers, status, handle) = (self.modifiers, self.status, self.handle);
-        let make = move |tree: &mut UiTree| -> Box<dyn ListModel> {
-            let engine = (self.engine)();
-            engine.set_filter(self.filter);
-            engine.set_disabled(self.disabled.clone());
-            engine.set_group(self.group);
-            if let Some(immutable) = self.immutable {
-                immutable(&engine);
-            }
-            let checks = self.checkboxes && self.many.is_some();
-            let (selection, last) = match (self.many, self.selected) {
-                (Some(many), last) => (Some(many), last),
-                (None, single) => (single.map(Selection::Single), None),
-            };
-            let mut data = ListData::new(&engine, selection);
-            data.last = last;
-            data.checks = checks;
-            if let Some(label) = self.label.clone() {
-                data.set_label(&engine, label);
-            }
-            if let Some(search) = self.search {
-                search(&engine, self.label, &mut data);
-            }
-            data.fold = self
-                .collapsible
-                .map(|make| make(Keyed::clone(&engine), data.query));
-            data.engine.start();
-            // Once the search is in place: counting asks what matches.
-            if let Some((count, watch)) = self.shown {
-                watch(Keyed::clone(&engine), count);
-            }
-            if let Some(view) = self.view {
-                view(&engine, &mut data, self.disabled.clone());
-            }
-            if let Some(heights) = self.heights {
-                heights(&engine, &mut data, None);
-            }
-            data.on_activate = self.on_activate;
-            data.open = self.open.map(|make| make());
-            if let Some(menu) = self.menu {
-                menu(&engine, &mut data, None);
-            }
-            data.reorder = self
-                .reorder
-                .map(|make| make(tree, Keyed::clone(&engine), self.reorder_any_view));
-            Box::new(data)
-        };
-        mount_pane(tree, Box::new(make), style, modifiers, status, handle)
+/// [`Items`] for the code that builds a list, which is compiled once for each key
+/// type.
+trait MakeRows<K> {
+    fn rows(self: Box<Self>) -> Box<dyn RowItems<K>>;
+}
+
+impl<T: 'static, K: Clone + Eq + Hash + 'static> MakeRows<K> for Items<T, K> {
+    fn rows(self: Box<Self>) -> Box<dyn RowItems<K>> {
+        let this = *self;
+        let (mut rules, mut rows) = (this.rules, this.rows);
+        rows.disabled = rules.disabled.clone();
+        rules.matcher = this.matcher.map(|make| make(rows.label.clone()));
+        let engine = (this.engine)(rules);
+        Box::new(ListItems { engine, rows })
     }
 }
 
-/// Reads the source and makes the pane's model.
-type MakeModel<'a> = Box<dyn FnOnce(&mut UiTree) -> Box<dyn ListModel> + 'a>;
+impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        build(tree, self.plain, self.items)
+    }
+}
 
-/// The part of [`List::build`] that is the same for every list: out of line, so
-/// that it is compiled once.
 #[inline(never)]
-fn mount_pane(
+fn build<K: Clone + Eq + Hash + 'static>(
     tree: &mut UiTree,
-    make: MakeModel<'_>,
-    style: PaneStyle,
-    modifiers: sagui_core::tree::Modifiers,
-    status: StatusViews,
-    handle: Option<ScrollHandle>,
+    mut plain: Box<Plain<K>>,
+    items: Box<dyn MakeRows<K>>,
 ) -> NodeId {
-    tree.mount(move |tree| {
-        let model = make(tree);
-        let id = ListPane::insert(tree, model, style, status, handle);
-        modifiers.apply(tree, id)
-    })
+    tree.mount(move |tree| finish(tree, &mut plain, items.rows()))
+}
+
+/// Makes the pane around `items`.
+fn finish<K: Clone + Eq + Hash + 'static>(
+    tree: &mut UiTree,
+    plain: &mut Plain<K>,
+    items: Box<dyn RowItems<K>>,
+) -> NodeId {
+    let engine = items.engine().clone();
+    if let Some(immutable) = plain.immutable {
+        immutable(&engine);
+    }
+    let checks = plain.checkboxes && plain.many.is_some();
+    let (selection, last) = match (plain.many.take(), plain.selected.take()) {
+        (Some(many), last) => (Some(many), last),
+        (None, single) => (single.map(Selection::Single), None),
+    };
+    let mut data = ListData::new(items, selection);
+    data.last = last;
+    data.checks = checks;
+    if let Some((search, text)) = plain.search.take() {
+        search(&mut data, text);
+    }
+    data.fold = plain
+        .collapsible
+        .map(|make| make(engine.clone(), data.query));
+    engine.start();
+    // Once the search is in place: counting asks what matches.
+    if let Some((count, watch)) = plain.shown {
+        watch(engine.clone(), count);
+    }
+    data.on_activate = plain.on_activate.take();
+    data.open = plain.open.map(|make| make());
+    data.menu = plain.menu;
+    data.reorder = plain
+        .reorder
+        .take()
+        .map(|make| make(tree, engine, plain.reorder_any_view));
+    let style = std::mem::take(&mut plain.style);
+    let status = std::mem::take(&mut plain.status);
+    let id = ListPane::insert(tree, Box::new(data), style, status, plain.handle.take());
+    std::mem::take(&mut plain.modifiers).apply(tree, id)
 }
 
 #[cfg(test)]
@@ -2376,10 +2465,15 @@ mod tests {
         let log = chosen.clone();
         let mut tree = UiTree::new();
         let root = tree.mount(|tree| {
-            let engine = Engine::new(source, |n: &u32| *n);
+            let engine = Engine::new(source, |n: &u32| *n, Rules::default());
             engine.start();
-            let mut data = ListData::new(&engine, Some(Selection::Single(selected.bind())));
-            data.set_label(&engine, Rc::new(|n: &u32| n.to_string()));
+            let rows = Rows {
+                label: Some(Rc::new(|n: &u32| n.to_string())),
+                ..Rows::default()
+            };
+            let items = ListItems { engine, rows };
+            let selection = Selection::Single(selected.bind());
+            let mut data = ListData::new(Box::new(items), Some(selection));
             data.on_activate = Some(Rc::new(move |n: &u32| log.borrow_mut().push(*n)));
             let style = PaneStyle {
                 picker: Some(Picker::new(8)),
@@ -2441,9 +2535,14 @@ mod tests {
         let many = signal(vec![3u32]);
         let mut tree = UiTree::new();
         let root = tree.mount(|tree| {
-            let engine = Engine::new(source, |n: &u32| *n);
+            let engine = Engine::new(source, |n: &u32| *n, Rules::default());
             engine.start();
-            let data = ListData::new(&engine, Some(Selection::Several(Box::new(many.bind()))));
+            let selection = Selection::Several(Box::new(many.bind()));
+            let items = Box::new(ListItems {
+                engine,
+                rows: Rows::default(),
+            });
+            let data = ListData::new(items, Some(selection));
             let style = PaneStyle {
                 picker: Some(Picker::new(8)),
                 separators: false,

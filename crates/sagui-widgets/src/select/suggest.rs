@@ -4,10 +4,9 @@
 //! The input only holds a factory, so one without suggestions links none of this.
 
 use super::Choice;
-use crate::engine::Grouping;
 use crate::{
-    engine::{Engine, IntoSource, Status},
-    list::{ListData, ListPane, PaneStyle, Picker},
+    engine::{Engine, Grouping, IntoSource, Rules, Status},
+    list::{ListData, ListItems, ListPane, PaneStyle, Picker, Rows},
     status::StatusViews,
     textbox::{Suggest, SuggestFactory},
 };
@@ -44,15 +43,19 @@ impl View for Pane {
 /// Call the factory inside a mounted view, which owns the engine.
 pub(crate) fn factory<T: Choice>(source: impl IntoSource<T> + 'static) -> SuggestFactory {
     Box::new(move || {
-        let engine = Engine::new(source, T::key);
-        engine.set_disabled(Some(Rc::new(T::disabled)));
-        engine.set_group(Some(Grouping::new(Rc::new(|item: &T| {
-            item.group().map(|g| g.into_owned()).unwrap_or_default()
-        }))));
         let finder = std::cell::RefCell::new(crate::fold::Finder::default());
-        engine.set_matcher(Some(Rc::new(move |item: &T, text| {
-            finder.borrow_mut().matches(text, [item.label()])
-        })));
+        let rules = Rules {
+            filter: None,
+            disabled: Some(Rc::new(T::disabled)),
+            group: Some(Grouping::new(Rc::new(|item: &T| {
+                item.group().map(|g| g.into_owned()).unwrap_or_default()
+            }))),
+            matcher: Some(Rc::new(move |item: &T, text: &str| {
+                finder.borrow_mut().matches(text, [item.label()])
+            })),
+            columns: None,
+        };
+        let engine = Engine::new(source, T::key, rules);
         engine.set_narrowing();
         engine.start_lazy();
         Box::new(Suggestions {
@@ -72,7 +75,7 @@ impl<T: Choice> Suggestions<T> {
         if self.engine.is_remote() {
             !text.is_empty()
         } else {
-            reactive::untracked(|| self.engine.with(|rows| rows.len())) > 0
+            reactive::untracked(|| self.engine.len()) > 0
         }
     }
 
@@ -80,13 +83,12 @@ impl<T: Choice> Suggestions<T> {
     /// would change nothing.
     fn nothing_to_offer(&self) -> bool {
         let text = self.query.get();
-        self.engine.status() == Status::Ready
-            && self.engine.with(|rows| {
-                rows.len() == 1
-                    && rows
-                        .item(0)
-                        .is_some_and(|item| item.label() == text.as_str())
-            })
+        self.engine.status() == Status::Ready && self.engine.len() == 1 && {
+            let mut same = false;
+            let mut compare = |item: &T| same = item.label() == text.as_str();
+            self.engine.item(0, &mut compare);
+            same
+        }
     }
 
     /// `now` when the user asked for the list, rather than typed.
@@ -178,18 +180,24 @@ fn build_pane<T: Choice>(
     query: RwSignal<String>,
     picked: RwSignal<Option<String>>,
 ) -> NodeId {
-    let mut data = ListData::new(&engine, None);
-    data.set_label(&engine, Rc::new(|item: &T| item.label().into_owned()));
-    data.set_description(
-        &engine,
-        Rc::new(|item: &T| item.description().map(|d| d.into_owned())),
-    );
+    let items = Box::new(ListItems {
+        engine: engine.clone(),
+        rows: Rows {
+            label: Some(Rc::new(|item: &T| item.label().into_owned())),
+            description: Some(Rc::new(|item: &T| {
+                item.description().map(|d| d.into_owned())
+            })),
+            ..Rows::default()
+        },
+    });
+    let mut data = ListData::new(items, None);
     data.query = Some(query);
     data.mark = Some(crate::fold::find);
     data.keep_missing = true;
     data.on_activate = Some(Rc::new(move |key: &T::Key| {
-        let text = reactive::untracked(|| {
-            engine.with(|rows| rows.item_of(key).map(|item| item.label().into_owned()))
+        let mut text = None;
+        reactive::untracked(|| {
+            engine.item_of(key, &mut |item| text = Some(item.label().into_owned()));
         });
         picked.set(text);
     }));

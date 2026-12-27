@@ -9,7 +9,7 @@ use sagui_core::{
     timer::{Debounced, debounce},
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
     sync::{
@@ -374,15 +374,14 @@ pub(crate) enum Delivery<T> {
 /// The engine's view of a remote source. A trait object, so that none of this
 /// is linked into an application that only has local items.
 pub(crate) trait Driver<T> {
+    /// The rows that came, for a widget that places them itself.
     fn drain(&self) -> Vec<Delivery<T>>;
-    /// Puts the rows that came where they belong. Returns whether any did.
-    fn deliver(
-        &self,
-        rows: &mut Vec<Option<T>>,
-        sparse: &mut bool,
-        keys: &mut dyn super::Slots<T>,
-    ) -> bool;
-    fn control(&self) -> &dyn Control;
+    /// Puts the rows that came where they belong, tracked. Returns whether any
+    /// did.
+    fn deliver(&self, keys: &mut dyn super::Places<T>) -> bool;
+    /// Gives the rows to `f`, by slot. `None` for one that is not loaded.
+    fn read(&self, f: &mut dyn FnMut(&[Option<T>]));
+    fn control(&self) -> Rc<dyn Control>;
 }
 
 /// Loading, which is the same for every item type.
@@ -661,7 +660,11 @@ struct Controller {
 
 struct RemoteSource<T: 'static> {
     mail: Rc<Inbox<T>>,
-    control: Controller,
+    control: Rc<Controller>,
+    /// Loaded rows by slot.
+    rows: RefCell<Vec<Option<T>>>,
+    /// The total is known, so pages land at their offset.
+    sparse: Cell<bool>,
 }
 
 impl<T: 'static> RemoteSource<T> {
@@ -685,7 +688,12 @@ impl<T: 'static> RemoteSource<T> {
             source.preload,
             source.total_into,
         );
-        Self { mail, control }
+        Self {
+            mail,
+            control: Rc::new(control),
+            rows: RefCell::default(),
+            sparse: Cell::new(false),
+        }
     }
 }
 
@@ -694,13 +702,10 @@ impl<T> Driver<T> for RemoteSource<T> {
         std::mem::take(&mut self.mail.deliveries.borrow_mut())
     }
 
-    fn deliver(
-        &self,
-        rows: &mut Vec<Option<T>>,
-        sparse: &mut bool,
-        keys: &mut dyn super::Slots<T>,
-    ) -> bool {
+    fn deliver(&self, keys: &mut dyn super::Places<T>) -> bool {
+        let _ = self.control.version();
         let deliveries = self.drain();
+        let rows = &mut *self.rows.borrow_mut();
         let any = !deliveries.is_empty();
         for delivery in deliveries {
             let Delivery::Page {
@@ -720,14 +725,15 @@ impl<T> Driver<T> for RemoteSource<T> {
             }
             // With a total the list is sparse and pages land where they were asked
             // for. Without one it only grows.
-            *sparse = total.is_some() || *sparse && !reset;
+            let sparse = total.is_some() || self.sparse.get() && !reset;
+            self.sparse.set(sparse);
             let page = super::Page {
                 reset,
                 offset,
                 len: items.len(),
                 total,
                 more,
-                sparse: *sparse,
+                sparse,
             };
             let slots = keys.place(&page, &items);
             rows.resize_with(keys.len(), || None);
@@ -740,8 +746,12 @@ impl<T> Driver<T> for RemoteSource<T> {
         any
     }
 
-    fn control(&self) -> &dyn Control {
-        &self.control
+    fn read(&self, f: &mut dyn FnMut(&[Option<T>])) {
+        f(&self.rows.borrow());
+    }
+
+    fn control(&self) -> Rc<dyn Control> {
+        self.control.clone()
     }
 }
 

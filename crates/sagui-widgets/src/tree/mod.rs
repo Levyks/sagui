@@ -15,7 +15,7 @@ mod widget;
 
 use crate::{
     IntoSource, Reply, ScrollHandle,
-    engine::{Engine, Many, SelectedKeys, Source},
+    engine::{Engine, Many, Rules, SelectedKeys, Source},
     status::StatusViews,
 };
 use sagui_core::{
@@ -624,7 +624,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Tree<T, K> {
             );
             let source = self.source.take().expect("a tree is built once");
             let key = self.key.clone();
-            let engine = Engine::new(source, move |item| key(item));
+            let engine = Engine::new(source, move |item| key(item), Rules::default());
             engine.start();
             let options = Options {
                 behavior: self.behavior,

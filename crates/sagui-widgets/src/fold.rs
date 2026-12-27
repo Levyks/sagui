@@ -94,6 +94,7 @@ pub(crate) struct Finder {
     asked: String,
     query: String,
     text: String,
+    parts: usize,
 }
 
 impl Finder {
@@ -103,18 +104,34 @@ impl Finder {
         asked: &str,
         parts: impl IntoIterator<Item = S>,
     ) -> bool {
+        self.start(asked);
+        for part in parts {
+            self.add(part.as_ref());
+        }
+        self.found()
+    }
+
+    // The parts come from an iterator for each item type; these do not.
+
+    fn start(&mut self, asked: &str) {
         if self.asked != asked {
             asked.clone_into(&mut self.asked);
             self.query.clear();
             fold_into(&mut self.query, asked);
         }
         self.text.clear();
-        for (at, part) in parts.into_iter().enumerate() {
-            if at > 0 {
-                self.text.push('\n');
-            }
-            fold_into(&mut self.text, part.as_ref());
+        self.parts = 0;
+    }
+
+    fn add(&mut self, part: &str) {
+        if self.parts > 0 {
+            self.text.push('\n');
         }
+        self.parts += 1;
+        fold_into(&mut self.text, part);
+    }
+
+    fn found(&self) -> bool {
         has_words(&self.text, &self.query)
     }
 }

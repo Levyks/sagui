@@ -33,60 +33,77 @@ pub use column::Column;
 pub use edit::CellEditor;
 pub use state::{TableSelection, TableState, table_state};
 
-use crate::engine::{Engine, Grouping, IntoSource, Keyed, Row, SelectedKeys, Selection};
+use crate::engine::{
+    Engine, Grouping, IntoSource, Keyed, Matcher, Row, Rules, SelectedKeys, Selection,
+};
 use crate::scroll::{ScrollHandle, ScrollLink};
 use crate::{BadgeTone, CheckState, MenuItem};
-use column::{Data, Kind, Spec};
+use column::{Kind, Readers, Spec};
 use grid::{Core, Inner, Plugin, Slots, TableWidget, Words};
 use sagui_core::{
     geometry::{Point, Rect, RoundedRectRadii},
     id::NodeId,
-    reactive::{Bind, Binding, IntoReactive, RwSignal, signal},
+    reactive::{Bind, Binding, IntoReactive, ReactiveProp, RwSignal, signal},
     style::TextStyle,
     tree::{UiTree, View, ViewExt},
 };
 use std::{cell::Cell, collections::HashSet, hash::Hash, rc::Rc};
 
-type Label<T> = Rc<dyn Fn(&T) -> String>;
-type RowMenuParts<T> = (model::Menu<T>, fn() -> Box<dyn Plugin>);
-type MakePicks<K> = Box<dyn FnOnce() -> Box<dyn picks::Picks<K>>>;
-type MakeEngine<T, K> = Box<dyn FnOnce() -> Engine<T, K>>;
-type Predicate<T> = Rc<dyn Fn(&T) -> bool>;
-type MakeSearch<T, K> =
-    Box<dyn FnOnce(Engine<T, K>, Vec<column::MarkedText<T>>, Marks) -> Box<dyn Plugin>>;
 type Marks = Rc<Cell<column::Marks>>;
-type MakeTone<T, K> = Box<dyn FnOnce(Engine<T, K>) -> tone::Paint>;
+/// How `.filter_text(..)` finds text in a row, and its marks. Two functions, as
+/// only the first reads an item.
+type MakeMatcher<T> = fn(Rc<Readers<T>>, Marks) -> Matcher<T>;
+type MakeSearch<K> = fn(Keyed<K>, Marks, ReactiveProp<String>) -> Box<dyn Plugin>;
+type MakePicks<K> = Box<dyn FnOnce() -> Box<dyn picks::Picks<K>>>;
+type MakeEngine<T, K> = Box<dyn FnOnce(Rules<T>) -> Engine<T, K>>;
 
 /// Makes the plugin that gives a table the height of its rows.
 type MakeRows = fn(usize) -> Box<dyn Plugin>;
 
 /// A keyed table of any item type. See [`table`].
+///
+/// In boxes, so that a chain of modifiers moves two pointers.
 pub struct Table<T: 'static, K: 'static> {
-    modifiers: sagui_core::tree::Modifiers,
+    items: Box<Items<T, K>>,
+    plain: Box<Plain<K>>,
+}
+
+/// What was said about a table that names its item type.
+struct Items<T: 'static, K: 'static> {
     engine: MakeEngine<T, K>,
-    columns: Vec<Column<T>>,
-    filter: Option<Predicate<T>>,
-    /// Only `.immutable_rows()` links the memory of matches.
-    immutable: Option<fn(&Engine<T, K>)>,
+    rules: Rules<T>,
     /// Only `.filter_text(..)` links the search.
-    search: Option<MakeSearch<T, K>>,
-    disabled_rows: Option<Predicate<T>>,
-    group: Option<Grouping<T>>,
-    label: Option<Label<T>>,
-    height: Option<model::RowHeight<T>>,
-    detail: Option<model::Detail<T>>,
-    row_menu: Option<RowMenuParts<T>>,
-    tone: Option<MakeTone<T, K>>,
-    plain: Plain<K>,
+    matcher: Option<MakeMatcher<T>>,
+    readers: Readers<T>,
+}
+
+// For the modifiers every view has.
+impl<T, K> std::ops::Deref for Table<T, K> {
+    type Target = Plain<K>;
+
+    fn deref(&self) -> &Plain<K> {
+        &self.plain
+    }
+}
+
+impl<T, K> std::ops::DerefMut for Table<T, K> {
+    fn deref_mut(&mut self) -> &mut Plain<K> {
+        &mut self.plain
+    }
 }
 
 /// What was said about a table without naming its item type, so that the code
 /// which reads it is compiled once for each key type.
-struct Plain<K: 'static> {
+#[doc(hidden)]
+pub struct Plain<K: 'static> {
+    modifiers: sagui_core::tree::Modifiers,
     single: Option<Binding<Option<K>>>,
     multi: Option<Selection<K>>,
     /// A function pointer, so that only `.selection()` links its code.
     matching: Option<MakePicks<K>>,
+    /// Only `.immutable_rows()` links the memory of matches.
+    immutable: Option<fn(&Keyed<K>)>,
+    search: Option<(MakeSearch<K>, ReactiveProp<String>)>,
     /// Only `.shown_into(..)` links the count.
     shown: Option<crate::engine::ShownInto<K>>,
     on_activate: Option<Rc<dyn Fn(K)>>,
@@ -95,18 +112,22 @@ struct Plain<K: 'static> {
     parts: Box<Parts>,
 }
 
-impl<K> Default for Plain<K> {
-    fn default() -> Self {
-        Self {
+impl<K> Plain<K> {
+    #[inline(never)]
+    fn new() -> Box<Self> {
+        Box::new(Self {
+            modifiers: Default::default(),
             single: None,
             multi: None,
             matching: None,
+            immutable: None,
+            search: None,
             shown: None,
             on_activate: None,
             reorder: None,
             reorder_any_view: false,
             parts: Parts::new(),
-        }
+        })
     }
 }
 
@@ -152,25 +173,36 @@ pub fn table<T: 'static, K: Clone + Eq + Hash + 'static>(
     items: impl IntoSource<T> + 'static,
     key: impl Fn(&T) -> K + 'static,
 ) -> Table<T, K> {
-    Table {
-        modifiers: Default::default(),
-        engine: Box::new(move || Engine::new(items, key)),
-        columns: Vec::new(),
-        filter: None,
-        immutable: None,
-        search: None,
-        disabled_rows: None,
-        group: None,
-        label: None,
-        height: None,
-        detail: None,
-        row_menu: None,
-        tone: None,
-        plain: Plain::default(),
-    }
+    Table::new(Box::new(move |rules| Engine::new(items, key, rules)))
 }
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
+    #[inline(never)]
+    fn new(engine: MakeEngine<T, K>) -> Self {
+        Self {
+            items: Box::new(Items {
+                engine,
+                rules: Rules::default(),
+                matcher: None,
+                readers: Readers {
+                    columns: Vec::new(),
+                    label: None,
+                    height: None,
+                    detail: None,
+                    row_menu: None,
+                    tone: None,
+                },
+            }),
+            plain: Plain::new(),
+        }
+    }
+
+    #[inline(never)]
+    fn add(&mut self, column: Column<T>) {
+        self.items.readers.columns.push(column.data);
+        self.plain.parts.add(column.spec);
+    }
+
     common_modifiers!();
     common_size!();
     common_width!();
@@ -178,7 +210,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
 
     /// The columns, in order. Calling it again adds more.
     pub fn columns(mut self, columns: impl IntoIterator<Item = Column<T>>) -> Self {
-        self.columns.extend(columns);
+        for column in columns {
+            self.add(column);
+        }
         self
     }
 
@@ -219,7 +253,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// Shows only the items the predicate accepts. Signals it reads are
     /// tracked. A remote source is never filtered here.
     pub fn filter(mut self, predicate: impl Fn(&T) -> bool + 'static) -> Self {
-        self.filter = Some(Rc::new(predicate));
+        self.items.rules.filter = Some(Rc::new(predicate));
         self
     }
 
@@ -230,10 +264,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// applies. With a remote source the text is sent to the loader as
     /// [`Query::text`](crate::Query) instead.
     pub fn filter_text(mut self, text: impl IntoReactive<String>) -> Self {
-        let text = text.into_reactive();
-        self.search = Some(Box::new(move |engine, columns, marks| {
-            search::install(engine, columns, marks, text)
-        }));
+        self.items.matcher = Some(search::matcher);
+        self.plain.search = Some((search::plugin, text.into_reactive()));
         self
     }
 
@@ -258,7 +290,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     ///     .immutable_rows();
     /// ```
     pub fn immutable_rows(mut self) -> Self {
-        self.immutable = Some(Engine::set_immutable);
+        self.plain.immutable = Some(Keyed::set_immutable);
         self
     }
 
@@ -283,7 +315,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
 
     /// Rows that cannot be selected, activated or edited.
     pub fn disabled_if(mut self, predicate: impl Fn(&T) -> bool + 'static) -> Self {
-        self.disabled_rows = Some(Rc::new(predicate));
+        self.items.rules.disabled = Some(Rc::new(predicate));
         self
     }
 
@@ -295,7 +327,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
 
     /// The name of a row for accessibility and tests, made when needed.
     pub fn format_label(mut self, label: impl Fn(&T) -> String + 'static) -> Self {
-        self.label = Some(Rc::new(label));
+        self.items.readers.label = Some(Rc::new(label));
         self
     }
 
@@ -308,7 +340,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// A height for each row. It is asked of every row when the data changes,
     /// so it should be cheap.
     pub fn row_heights(mut self, height: impl Fn(&T) -> f64 + 'static) -> Self {
-        self.height = Some(Rc::new(height));
+        self.items.readers.height = Some(Rc::new(height));
         self
     }
 
@@ -456,7 +488,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     ///     .row_tone(|n| (*n >= 100).then_some(BadgeTone::Warning));
     /// ```
     pub fn row_tone(mut self, tone: impl Fn(&T) -> Option<BadgeTone> + 'static) -> Self {
-        self.tone = Some(Box::new(move |engine| tone::paint(engine, tone)));
+        self.items.readers.tone = Some(Rc::new(tone));
+        self.plain.parts.tone = Some(tone::tint);
         self
     }
 
@@ -500,14 +533,15 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// The context menu of a row: right click, the menu key or Shift+F10. The
     /// row is selected first, so the menu can act on the selection.
     pub fn row_menu(mut self, menu: impl Fn(&T) -> Vec<MenuItem> + 'static) -> Self {
-        self.row_menu = Some((Rc::new(menu), menu::RowMenu::plugin));
+        self.items.readers.row_menu = Some(Rc::new(menu));
+        self.plain.parts.menu = Some(menu::RowMenu::plugin);
         self
     }
 
     /// A view that opens under a row from a chevron column. Its height is the
     /// view's own.
     pub fn detail<V: View + 'static>(mut self, detail: impl Fn(Row<T>) -> V + 'static) -> Self {
-        self.detail = Some(Rc::new(move |row| detail(row).boxed()));
+        self.items.readers.detail = Some(Rc::new(move |row| detail(row).boxed()));
         self
     }
 
@@ -516,7 +550,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// remote source keeps its order and gets a header wherever the label
     /// changes.
     pub fn group_by(mut self, label: impl Fn(&T) -> String + 'static) -> Self {
-        self.group = Some(Grouping::new(Rc::new(label)));
+        self.items.rules.group = Some(Grouping::new(Rc::new(label)));
         self
     }
 
@@ -609,12 +643,8 @@ type MakeReorder<'a> = dyn FnMut(&mut UiTree) -> Box<dyn Plugin> + 'a;
 
 /// The parts of a table that do not know the item and key types.
 struct Parts {
-    modifiers: sagui_core::tree::Modifiers,
     specs: Vec<Spec>,
     state: Option<TableState>,
-    has_footer: bool,
-    editing: Option<fn() -> Box<dyn Plugin>>,
-    hiding: Option<fn() -> Box<dyn Plugin>>,
     copy: Option<fn(bool) -> Box<dyn Plugin>>,
     copy_headers: bool,
     menu: Option<fn() -> Box<dyn Plugin>>,
@@ -627,10 +657,9 @@ struct Parts {
     row_height: Option<f64>,
     slots: Slots,
     marks: Marks,
-    search: Option<Box<dyn Plugin>>,
     open: Option<fn() -> Box<dyn Plugin>>,
     max_rows: Option<(usize, MakeRows)>,
-    tone: Option<tone::Paint>,
+    tone: Option<tone::Tint>,
     frameless: bool,
     header_style: Option<TextStyle>,
     cell_padding: Option<f64>,
@@ -640,14 +669,16 @@ struct Parts {
 
 impl Parts {
     #[inline(never)]
+    #[allow(clippy::boxed_local)] // Unboxed here, once.
+    fn add(&mut self, spec: Box<Spec>) {
+        self.specs.push(*spec);
+    }
+
+    #[inline(never)]
     fn new() -> Box<Self> {
         Box::new(Self {
-            modifiers: Default::default(),
             specs: Vec::new(),
             state: None,
-            has_footer: false,
-            editing: None,
-            hiding: None,
             copy: None,
             copy_headers: false,
             menu: None,
@@ -660,7 +691,6 @@ impl Parts {
             row_height: None,
             slots: Slots::default(),
             marks: model::plain_marks(),
-            search: None,
             open: None,
             max_rows: None,
             tone: None,
@@ -685,17 +715,19 @@ fn localize(tree: &UiTree, marks: &Marks) {
 #[inline(never)]
 fn assemble(
     tree: &mut UiTree,
-    parts: Box<Parts>,
+    parts: &mut Parts,
     mut model: Box<dyn model::Model>,
     start: &dyn Fn(),
+    search: Option<Box<dyn Plugin>>,
     reorder: Option<&mut MakeReorder<'_>>,
 ) -> NodeId {
-    let parts = *parts;
-    let specs = parts.specs;
-    let has_footer = parts.has_footer;
-    let marks = parts.marks;
+    let specs = std::mem::take(&mut parts.specs);
+    let has_footer = specs.iter().any(|spec| spec.footer);
+    let hiding = specs.iter().find_map(|spec| spec.hiding);
+    let editing = specs.iter().find_map(|spec| spec.editing);
+    let marks = parts.marks.clone();
     let ids = ids(&specs);
-    let state = parts.state.unwrap_or_else(table_state);
+    let state = parts.state.take().unwrap_or_else(table_state);
     sagui_core::reactive::untracked(|| {
         if state.saved.with(|s| s.0.hidden.is_none()) {
             let hidden = specs
@@ -723,7 +755,7 @@ fn assemble(
         look: Default::default(),
         words: Words::default(),
         scroll: Point::ZERO,
-        link: ScrollLink::new(parts.scroll),
+        link: ScrollLink::new(parts.scroll.take()),
         lines: Default::default(),
         display: None,
         groups: Vec::new(),
@@ -762,7 +794,7 @@ fn assemble(
         footer: Rect::ZERO,
         opens: parts.open.is_some() && model.has_activate(),
         border: if parts.frameless { 0. } else { 1. },
-        header_style: parts.header_style,
+        header_style: parts.header_style.take(),
         cell_padding: parts.cell_padding,
         edge_padding: parts.edge_padding,
         corners: parts.corners,
@@ -777,11 +809,11 @@ fn assemble(
 
     let waker = signal(0);
     let mut plugins: Vec<Box<dyn Plugin>> = Vec::new();
-    if let Some(hiding) = parts.hiding {
+    if let Some(hiding) = hiding {
         plugins.push(hiding());
     }
-    plugins.extend(parts.search);
-    if let Some(editing) = parts.editing {
+    plugins.extend(search);
+    if let Some(editing) = editing {
         plugins.push(editing());
     }
     if let Some(arrivals) = parts.arrivals {
@@ -809,7 +841,7 @@ fn assemble(
     plugins.push(Box::new(tip::Tip::new(move || waker.update(|n| *n += 1))));
 
     let id = core.id.clone();
-    let inner = Inner::new(core, model, parts.slots, waker);
+    let inner = Inner::new(core, model, std::mem::take(&mut parts.slots), waker);
     let node = tree.insert_widget(
         TableWidget {
             inner,
@@ -819,36 +851,57 @@ fn assemble(
         Default::default(),
     );
     id.set(node);
-    parts.modifiers.apply(tree, node)
+    node
 }
 
-/// The rest of [`Table::build`], once for each key type.
-#[inline(never)]
+/// Makes the widget around `cells`.
 fn finish<K: Clone + Eq + Hash + 'static>(
     tree: &mut UiTree,
-    plain: Plain<K>,
-    engine: Keyed<K>,
-    cells: Box<dyn model::Cells>,
+    plain: &mut Plain<K>,
+    cells: Box<dyn model::Cells<K>>,
 ) -> NodeId {
-    let picks: Box<dyn picks::Picks<K>> = match plain.matching {
+    let engine = cells.engine().clone();
+    if let Some(immutable) = plain.immutable {
+        immutable(&engine);
+    }
+    let marks = plain.parts.marks.clone();
+    let search = plain
+        .search
+        .take()
+        .map(|(plugin, text)| plugin(engine.clone(), marks.clone(), text));
+    let picks: Box<dyn picks::Picks<K>> = match plain.matching.take() {
         Some(matching) => matching(),
         None => {
             // Check boxes need somewhere to keep several rows.
             let has_check = plain.parts.specs.iter().any(|s| s.kind == Kind::Check);
-            let multi = plain.multi.or_else(|| {
+            let multi = plain.multi.take().or_else(|| {
                 (has_check && plain.single.is_none())
                     .then(|| Selection::Several(Box::new(signal(HashSet::new()).bind())))
             });
-            Box::new(picks::Chosen::new(plain.single, multi, || signal(None)))
+            Box::new(picks::Chosen::new(plain.single.take(), multi, || {
+                signal(None)
+            }))
         }
     };
     // Once the search is in place: counting asks what matches.
     if let Some((count, watch)) = plain.shown {
         watch(engine.clone(), count);
     }
-    let model = model::Items::new(engine.clone(), picks, cells, plain.on_activate);
+    let name_column = plain
+        .parts
+        .specs
+        .iter()
+        .position(|spec| spec.kind == Kind::Data && spec.names);
+    let model = model::Items::new(
+        engine.clone(),
+        picks,
+        cells,
+        plain.on_activate.take(),
+        name_column,
+        marks,
+    );
     let any_view = plain.reorder_any_view;
-    let mut reorder = plain.reorder.map(|make| {
+    let mut reorder = plain.reorder.take().map(|make| {
         let engine = engine.clone();
         let mut make = Some(make);
         move |tree: &mut UiTree| {
@@ -856,69 +909,62 @@ fn finish<K: Clone + Eq + Hash + 'static>(
             make(tree, engine.clone(), any_view)
         }
     });
-    assemble(
+    let node = assemble(
         tree,
-        plain.parts,
+        &mut plain.parts,
         Box::new(model),
         &|| engine.start(),
+        search,
         reorder.as_mut().map(|make| make as &mut MakeReorder<'_>),
-    )
+    );
+    std::mem::take(&mut plain.modifiers).apply(tree, node)
+}
+
+impl<T: 'static, K: Clone + Eq + Hash + 'static> MakeCells<K> for Items<T, K> {
+    fn has_detail(&self) -> bool {
+        self.readers.detail.is_some()
+    }
+
+    fn cells(self: Box<Self>, marks: &Marks) -> Box<dyn model::Cells<K>> {
+        let this = *self;
+        let readers = Rc::new(this.readers);
+        let mut rules = this.rules;
+        rules.matcher = this
+            .matcher
+            .map(|make| make(readers.clone(), marks.clone()));
+        rules.columns = Some(readers.clone());
+        let engine = (this.engine)(rules);
+        Box::new(model::Typed { engine, readers })
+    }
+}
+
+/// [`Items`] for the code that builds a table, which is compiled once for each
+/// key type.
+trait MakeCells<K> {
+    fn has_detail(&self) -> bool;
+    fn cells(self: Box<Self>, marks: &Marks) -> Box<dyn model::Cells<K>>;
+}
+
+#[inline(never)]
+fn build<K: Clone + Eq + Hash + 'static>(
+    tree: &mut UiTree,
+    mut plain: Box<Plain<K>>,
+    items: Box<dyn MakeCells<K>>,
+) -> NodeId {
+    tree.mount(move |tree| {
+        let parts = &mut *plain.parts;
+        assert!(!parts.specs.is_empty(), "table() needs at least one column");
+        if items.has_detail() {
+            parts.specs.insert(0, *Spec::expander());
+        }
+        localize(tree, &parts.marks);
+        let cells = items.cells(&parts.marks);
+        finish(tree, &mut plain, cells)
+    })
 }
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let make = move |tree: &mut UiTree| {
-            assert!(
-                !self.columns.is_empty(),
-                "table() needs at least one column"
-            );
-            if self.detail.is_some() {
-                self.columns.insert(0, Column::expander());
-            }
-            let parts = &mut *self.plain.parts;
-            parts.modifiers = self.modifiers;
-            parts.specs = Vec::with_capacity(self.columns.len());
-            let mut data: Vec<Data<T>> = Vec::with_capacity(self.columns.len());
-            for column in self.columns {
-                parts.editing = parts.editing.or(column.editing);
-                parts.hiding = parts.hiding.or(column.hiding);
-                parts.specs.push(column.spec);
-                data.push(column.data);
-            }
-            parts.has_footer = data.iter().any(|d| d.footer.is_some());
-            let name_column = parts.specs.iter().zip(&data).position(|(spec, d)| {
-                spec.kind == Kind::Data && !matches!(d.value, column::Value::View(_, None))
-            });
-
-            let engine = (self.engine)();
-            engine.set_filter(self.filter);
-            engine.set_disabled(self.disabled_rows);
-            engine.set_group(self.group);
-            if let Some(immutable) = self.immutable {
-                immutable(&engine);
-            }
-            let (row_menu, menu) = self.row_menu.unzip();
-            parts.menu = menu;
-            localize(tree, &parts.marks);
-            parts.search = self.search.map(|make| {
-                let columns = data.iter().filter_map(Data::searched).collect();
-                make(engine.clone(), columns, parts.marks.clone())
-            });
-            parts.tone = self.tone.map(|make| make(engine.clone()));
-            let marks = parts.marks.clone();
-            let keyed = Keyed::clone(&engine);
-            let cells: Box<dyn model::Cells> = Box::new(model::Typed {
-                engine,
-                columns: data,
-                label: self.label,
-                name_column,
-                height: self.height,
-                detail: self.detail,
-                row_menu,
-                marks,
-            });
-            finish(tree, self.plain, keyed, cells)
-        };
-        crate::mount_out_of_line(tree, Box::new(make))
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        build(tree, self.plain, self.items)
     }
 }

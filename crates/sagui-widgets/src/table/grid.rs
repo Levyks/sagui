@@ -288,7 +288,7 @@ pub(crate) struct Core {
     pub edge_padding: Option<f64>,
     /// `.corner_radii()`, over the frame's.
     pub corners: Option<RoundedRectRadii>,
-    pub tone: Option<super::tone::Paint>,
+    pub tone: Option<super::tone::Tint>,
 }
 
 /// A footer text and its measured width.

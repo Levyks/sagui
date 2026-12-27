@@ -93,7 +93,7 @@ type TestEngine = Engine<Item, u32>;
 
 fn engine(host: &mut Host, source: impl IntoSource<Item>) -> TestEngine {
     host.mount(|| {
-        let engine = Engine::new(source, |item: &Item| item.id);
+        let engine = Engine::new(source, |item: &Item| item.id, Rules::default());
         engine.start();
         engine
     })
@@ -110,17 +110,90 @@ fn names(engine: &TestEngine) -> Vec<String> {
     })
 }
 
-fn sorter(column: &str, descending: bool, by: SortBy<Item>) -> Sorter<Item> {
-    Sorter {
-        sort: Sort {
-            column: column.to_owned(),
-            descending,
-        },
-        by,
+/// What a column of a test sorts by.
+enum SortBy {
+    Value(Rc<dyn Fn(&Item) -> SortValue>),
+    Compare(Comparer<Item>),
+}
+
+struct Columns(Vec<SortBy>);
+
+impl SortColumns<Item> for Columns {
+    fn value(&self, column: usize, item: &Item) -> SortValue {
+        match &self.0[column] {
+            SortBy::Value(value) => value(item),
+            SortBy::Compare(_) => unreachable!("a comparison has no value"),
+        }
+    }
+
+    fn comparer(&self, column: usize) -> Option<&Comparer<Item>> {
+        match &self.0[column] {
+            SortBy::Value(_) => None,
+            SortBy::Compare(by) => Some(by),
+        }
     }
 }
 
-fn by_name(calls: &Rc<Cell<usize>>) -> SortBy<Item> {
+/// Changes one rule at a time, which widgets have no need for.
+trait Change {
+    fn change(&self, change: impl FnOnce(&mut Rules<Item>));
+    fn set_filter(&self, filter: Option<Predicate<Item>>) {
+        self.change(|rules| rules.filter = filter);
+    }
+    fn set_disabled(&self, disabled: Option<Predicate<Item>>) {
+        self.change(|rules| rules.disabled = disabled);
+    }
+    fn set_group(&self, group: Option<Grouping<Item>>) {
+        self.change(|rules| rules.group = group);
+    }
+    fn set_matcher(&self, matcher: Matcher<Item>) {
+        self.change(|rules| rules.matcher = Some(matcher));
+    }
+    fn set_sort(&self, by: Vec<(Sort, SortBy)>);
+}
+
+impl Change for TestEngine {
+    fn change(&self, change: impl FnOnce(&mut Rules<Item>)) {
+        let mut rules = self.items.rules().borrow_mut();
+        change(&mut rules);
+        let now = Asked::of(&rules);
+        drop(rules);
+        {
+            let view = &mut self.keyed.core.borrow_mut().view;
+            view.asked = now;
+            view.matched = None;
+        }
+        self.forget_matches();
+    }
+
+    fn set_sort(&self, by: Vec<(Sort, SortBy)>) {
+        let (sorts, columns): (Vec<_>, Vec<_>) = by.into_iter().unzip();
+        let sorters = sorts.into_iter().enumerate().map(|(column, sort)| Sorter {
+            sort,
+            column,
+            compares: matches!(columns[column], SortBy::Compare(_)),
+        });
+        let sorters = sorters.collect();
+        self.items.rules().borrow_mut().columns = Some(Rc::new(Columns(columns)));
+        self.keyed.set_sort(sorters);
+    }
+}
+
+fn enabled(engine: &TestEngine, row: usize) -> bool {
+    let mut enabled = false;
+    engine.with_keys(&mut |rows| enabled = rows.is_enabled(row));
+    enabled
+}
+
+fn sorter(column: &str, descending: bool, by: SortBy) -> (Sort, SortBy) {
+    let sort = Sort {
+        column: column.to_owned(),
+        descending,
+    };
+    (sort, by)
+}
+
+fn by_name(calls: &Rc<Cell<usize>>) -> SortBy {
     let calls = calls.clone();
     SortBy::Value(Rc::new(move |item: &Item| {
         calls.set(calls.get() + 1);
@@ -194,9 +267,9 @@ fn filter_and_several_sort_columns_change_only_the_order_on_screen() {
 fn search_text_matches_local_items_in_lower_case() {
     let mut host = Host::new();
     let engine = engine(&mut host, signal(items(&["Apple", "Banana", "Apricot"])));
-    engine.set_matcher(Some(Rc::new(|i: &Item, text: &str| {
+    engine.set_matcher(Rc::new(|i: &Item, text: &str| {
         i.name.to_lowercase().contains(text)
-    })));
+    }));
     engine.set_text("AP");
     assert_eq!(names(&engine), ["Apple", "Apricot"]);
     engine.set_text("");
@@ -310,12 +383,13 @@ fn memo_and_read_only_sources_work() {
     let mut host = Host::new();
     let count = signal(2u32);
     let model = sagui_core::reactive::Memo::new(move || (0..count.get()).collect::<Vec<_>>());
-    let engine: Engine<u32, u32> = host.mount(|| Engine::new(model, |n: &u32| *n));
+    let engine: Engine<u32, u32> =
+        host.mount(|| Engine::new(model, |n: &u32| *n, Rules::default()));
     assert_eq!(engine.with(|r| r.len()), 2);
     count.set(5);
     assert_eq!(engine.with(|r| r.len()), 5);
     let read = signal(vec![7u32]).read_only();
-    let engine: Engine<u32, u32> = host.mount(|| Engine::new(read, |n: &u32| *n));
+    let engine: Engine<u32, u32> = host.mount(|| Engine::new(read, |n: &u32| *n, Rules::default()));
     assert_eq!(engine.with(|r| r.item(0).copied()), Some(7));
 }
 
@@ -345,24 +419,24 @@ fn ranges_follow_screen_order_and_skip_disabled_rows() {
     let set = signal(HashSet::new());
     let mut selector = Selector::new(Selection::Set(set.bind()));
     // On screen: a(4) b(3) c(2) d(1).
-    engine.with(|rows| selector.choose(&rows, 0, false, false));
-    engine.with(|rows| selector.choose(&rows, 2, false, true));
+    engine.with_keys(&mut |rows| selector.choose_key(rows, 0, false, false));
+    engine.with_keys(&mut |rows| selector.choose_key(rows, 2, false, true));
     assert_eq!(set.get(), HashSet::from([4, 2]));
     // The anchor stays, so another Shift click replaces the range.
-    engine.with(|rows| selector.choose(&rows, 3, false, true));
+    engine.with_keys(&mut |rows| selector.choose_key(rows, 3, false, true));
     assert_eq!(set.get(), HashSet::from([4, 2, 1]));
-    engine.with(|rows| selector.choose(&rows, 2, true, false));
+    engine.with_keys(&mut |rows| selector.choose_key(rows, 2, true, false));
     assert_eq!(set.get(), HashSet::from([4, 1]));
-    engine.with(|rows| selector.choose(&rows, 1, false, false));
+    engine.with_keys(&mut |rows| selector.choose_key(rows, 1, false, false));
     assert_eq!(set.get(), HashSet::from([4, 1]), "disabled");
-    engine.with(|rows| selector.choose(&rows, 3, false, false));
+    engine.with_keys(&mut |rows| selector.choose_key(rows, 3, false, false));
     assert_eq!(set.get(), HashSet::from([1]));
     // Ctrl+Shift adds the range to what is there.
-    engine.with(|rows| selector.choose(&rows, 0, true, false));
-    engine.with(|rows| selector.choose(&rows, 2, true, true));
+    engine.with_keys(&mut |rows| selector.choose_key(rows, 0, true, false));
+    engine.with_keys(&mut |rows| selector.choose_key(rows, 2, true, true));
     assert_eq!(set.get(), HashSet::from([4, 2, 1]));
     selector.clear();
-    engine.with(|rows| selector.select_all(&rows));
+    engine.with_keys(&mut |rows| selector.select_all_keys(rows));
     assert_eq!(set.get(), HashSet::from([4, 2, 1]));
 }
 
@@ -374,13 +448,13 @@ fn ordered_selection_keeps_the_order_of_choosing_up_to_a_maximum() {
     let mut selector = Selector::new(Selection::Ordered(chosen.bind()));
     selector.max = 3;
     for row in [2, 0, 3, 1] {
-        engine.with(|rows| selector.choose(&rows, row, true, false));
+        engine.with_keys(&mut |rows| selector.choose_key(rows, row, true, false));
     }
     assert_eq!(chosen.get(), [3, 1, 4], "full");
-    engine.with(|rows| selector.choose(&rows, 0, true, false));
+    engine.with_keys(&mut |rows| selector.choose_key(rows, 0, true, false));
     assert_eq!(chosen.get(), [3, 4]);
     selector.clear();
-    engine.with(|rows| selector.select_all(&rows));
+    engine.with_keys(&mut |rows| selector.select_all_keys(rows));
     assert_eq!(chosen.get(), [1, 2, 3]);
 }
 
@@ -521,7 +595,7 @@ fn a_known_total_leaves_placeholders_and_fills_asked_ranges() {
         names(&engine),
         ["a", "b", "-", "-", "-", "-", "-", "-", "-"]
     );
-    assert!(!engine.with(|r| r.is_enabled(5)));
+    assert!(!enabled(&engine, 5));
 
     engine.ensure_range(6..9);
     engine.ensure_range(6..9);
@@ -703,6 +777,7 @@ fn items_that_cannot_leave_the_ui_thread_load_too() {
         let engine = Engine::new(
             remote(|_, reply: Reply<Rc<u32>>| reply.page(vec![Rc::new(5)], false)),
             |n: &Rc<u32>| **n,
+            Rules::default(),
         );
         engine.start();
         engine
@@ -756,7 +831,7 @@ struct ProbeView<S>(S);
 impl<S: IntoSource<Item> + 'static> View for ProbeView<S> {
     fn build(self, tree: &mut UiTree) -> NodeId {
         tree.mount(|tree| {
-            let engine = Engine::new(self.0, |item: &Item| item.id);
+            let engine = Engine::new(self.0, |item: &Item| item.id, Rules::default());
             engine.start();
             tree.insert_widget(Probe { engine }, Default::default())
         })
@@ -888,7 +963,7 @@ fn engine_bench() {
         let mut selector = Selector::new(Selection::Single(chosen.bind()));
         engine.revision();
         time("select a row in the middle", || {
-            engine.with(|rows| selector.choose(&rows, 50_000, false, false));
+            engine.with_keys(&mut |rows| selector.choose_key(rows, 50_000, false, false));
             engine.with(|rows| rows.position(&chosen.get().unwrap()));
         });
         engine.set_filter(Some(Rc::new(move |i: &Item| {
@@ -919,7 +994,7 @@ fn engine_bench() {
     let mut host = Host::new();
     let model = signal(data());
     let strings: Engine<Item, String> =
-        host.mount(|| Engine::new(model, |i: &Item| i.name.clone()));
+        host.mount(|| Engine::new(model, |i: &Item| i.name.clone(), Rules::default()));
     strings.revision();
     time("one item changes, same key", || {
         model.update(|m| m[500].id = 500);
@@ -1023,7 +1098,7 @@ fn a_row_handle_follows_its_item_and_survives_its_removal() {
     let mut host = Host::new();
     let source = sagui_core::reactive::signal(items(&["Ada", "Bob"]));
     let (engine, row) = host.mount(|| {
-        let engine: TestEngine = Engine::new(source, |item: &Item| item.id);
+        let engine: TestEngine = Engine::new(source, |item: &Item| item.id, Rules::default());
         let row = engine.row(2);
         (engine, row)
     });
@@ -1086,7 +1161,7 @@ fn random_changes(seed: u64) {
     let engine = engine(&mut host, model);
     let chosen = signal(HashSet::<u32>::new());
     let mut selector = Selector::new(Selection::Set(chosen.bind()));
-    engine.set_matcher(Some(Rc::new(|i: &Item, text: &str| i.name.contains(text))));
+    engine.set_matcher(Rc::new(|i: &Item, text: &str| i.name.contains(text)));
     engine.set_disabled(Some(Rc::new(|i: &Item| i.name.starts_with('d'))));
     let _ = engine.take_changes();
 
@@ -1148,9 +1223,9 @@ fn random_changes(seed: u64) {
                 let rows = engine.with(|rows| rows.len());
                 if rows > 0 {
                     let row = below(rows as u64);
-                    engine.with(|rows| selector.choose(&rows, row, what == 8, false));
+                    engine.with_keys(&mut |rows| selector.choose_key(rows, row, what == 8, false));
                     let (id, enabled) =
-                        engine.with(|rows| (*rows.key(row).unwrap(), rows.is_enabled(row)));
+                        engine.with(|rows| (*rows.key(row).unwrap(), enabled(&engine, row)));
                     if enabled {
                         if what == 9 {
                             expected_chosen.clear();
@@ -1162,10 +1237,10 @@ fn random_changes(seed: u64) {
                 }
             }
             _ => {
-                engine.with(|rows| selector.select_all(&rows));
+                engine.with_keys(&mut |rows| selector.select_all_keys(rows));
                 expected_chosen.extend(engine.with(|rows| {
                     (0..rows.len())
-                        .filter(|&row| rows.is_enabled(row))
+                        .filter(|&row| enabled(&engine, row))
                         .map(|row| *rows.key(row).unwrap())
                         .collect::<Vec<_>>()
                 }));
@@ -1193,7 +1268,7 @@ fn random_changes(seed: u64) {
             for (row, item) in shown.iter().enumerate() {
                 assert_eq!(rows.item(row).unwrap().name, item.name, "{at}");
                 assert_eq!(rows.position(&item.id), Some(row), "{at}");
-                assert_eq!(rows.is_enabled(row), !item.name.starts_with('d'), "{at}");
+                assert_eq!(enabled(&engine, row), !item.name.starts_with('d'), "{at}");
             }
             for item in &source {
                 assert_eq!(rows.item_of(&item.id).unwrap().name, item.name, "{at}");
@@ -1219,5 +1294,45 @@ fn random_changes(seed: u64) {
             emptied = now.is_empty();
             known = now;
         }
+    }
+}
+
+/// One changed item, many of them and a turned order take different ways.
+#[test]
+fn a_comparison_sorts_like_a_plain_sort_after_any_change() {
+    let mut state = 7u32;
+    let mut random = move |n: u32| {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (state >> 16) % n
+    };
+    let mut host = Host::new();
+    let name = |n: u32| format!("{n:03}");
+    let model = signal(
+        (0..200)
+            .map(|id| item(id, &name(random(90))))
+            .collect::<Vec<_>>(),
+    );
+    let engine = engine(&mut host, model);
+    for step in 0..200 {
+        let changes = [0, 1, 2, 7, 15, 16, 17, 40, 200][random(9) as usize];
+        let by = |a: &Item, b: &Item| a.name.cmp(&b.name);
+        let descending = random(2) == 0;
+        engine.set_sort(vec![sorter(
+            "name",
+            descending,
+            SortBy::Compare(Comparer::new(Rc::new(by))),
+        )]);
+        model.update(|items| {
+            for _ in 0..changes {
+                let at = random(items.len() as u32) as usize;
+                items[at].name = name(random(90));
+            }
+        });
+        let mut expected = model.with(Clone::clone);
+        expected.sort_by(|a, b| if descending { by(b, a) } else { by(a, b) });
+        let ids: Vec<u32> = expected.iter().map(|item| item.id).collect();
+        let shown: Vec<u32> =
+            engine.with(|rows| (0..rows.len()).map(|r| *rows.key(r).unwrap()).collect());
+        assert_eq!(shown, ids, "step {step}");
     }
 }

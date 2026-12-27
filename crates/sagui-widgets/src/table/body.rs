@@ -75,7 +75,10 @@ fn row_line(table: &Inner, cx: &mut PaintCx<'_>, shown: &Shown, row: usize, stat
     if selected {
         crate::chrome::accent_bar(cx, area, focused);
     }
-    if let Some(tint) = core.tone.as_ref().and_then(|tone| tone(&c, row)) {
+    if let Some(tint) = core
+        .tone
+        .and_then(|tint| Some(tint(&c, table.model.tone(row)?)))
+    {
         core.fill(cx, area, tint);
     }
     for &column in &core.shown {
