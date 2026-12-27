@@ -14,7 +14,7 @@ use crate::{
     rich_text::{TextTrimming, trim_line},
     scroll::{Reveal, ScrollLink, ScrollbarOutcome, VScrollbar, reveal_offset},
 };
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use sagui_core::{
     animation::RevealFrame,
     event::{Event, Key, Modifiers, MouseButton, Propagation},
@@ -159,7 +159,7 @@ pub(super) struct TreeWidget {
     next_ticket: u64,
     pub(super) model: Model,
     /// Branches opened or closed by hand while a filter lasts.
-    overrides: FxHashMap<usize, bool>,
+    overrides: sagui_core::map::Map<usize, bool>,
     /// Bumped to lay the rows out again after `overrides` changed.
     reflow: RwSignal<u64>,
     filtering: Rc<Cell<bool>>,
@@ -182,7 +182,7 @@ pub(super) struct TreeWidget {
     pub(super) height: f64,
     pub(super) bar: VScrollbar,
     link: ScrollLink,
-    mounted: FxHashMap<usize, Mounted>,
+    mounted: sagui_core::map::Map<usize, Mounted>,
     pub(super) motion: Motion,
     /// The row of each mounted view, kept while rows move.
     view_rows: Vec<usize>,
@@ -193,7 +193,7 @@ pub(super) struct TreeWidget {
     /// A sample as last measured. It differs under another text measurer.
     text_probe: Size,
     /// Shortened labels of the realized rows.
-    pub(super) fitted: FxHashMap<usize, Fitted>,
+    pub(super) fitted: sagui_core::map::Map<usize, Fitted>,
     /// The row under the pointer, and whether it is on the check box.
     pub(super) hovered: Option<(usize, bool)>,
     pub(super) geo: Geo,
@@ -259,7 +259,7 @@ pub(super) fn insert(
             reorder,
             next_ticket: 0,
             model: Model::default(),
-            overrides: FxHashMap::default(),
+            overrides: sagui_core::map::Map::default(),
             reflow: signal(0),
             filtering: Rc::default(),
             typed: String::new(),
@@ -274,12 +274,12 @@ pub(super) fn insert(
             scroll: 0.,
             height: 0.,
             bar: VScrollbar::default(),
-            mounted: FxHashMap::default(),
+            mounted: sagui_core::map::Map::default(),
             motion: Motion::default(),
             view_rows: Vec::new(),
             leaving: usize::MAX,
             placed: None,
-            fitted: FxHashMap::default(),
+            fitted: sagui_core::map::Map::default(),
             hovered: None,
             clicks: Default::default(),
             geo: Geo::default(),
@@ -871,7 +871,7 @@ impl TreeWidget {
         theme: &Theme,
         i: usize,
         width: f64,
-        before: &mut FxHashMap<usize, Fitted>,
+        before: &mut sagui_core::map::Map<usize, Fitted>,
     ) {
         let e = &self.model.entries[i];
         let font = self.font(theme, e.depth);
@@ -972,7 +972,7 @@ impl TreeWidget {
         }
         self.placed = Some(placed);
         let mut fitted = std::mem::take(&mut self.fitted);
-        let mut realized = FxHashMap::default();
+        let mut realized = sagui_core::map::Map::default();
         let mut ids = Vec::new();
         let frame = self.motion.painted();
         self.view_rows.clear();

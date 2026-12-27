@@ -25,12 +25,7 @@ use sagui_core::{
     render::Icon,
     tree::{AnyView, Modifiers, UiTree, View, ViewExt},
 };
-use std::{
-    cell::Cell,
-    collections::{HashMap, HashSet},
-    hash::Hash,
-    rc::Rc,
-};
+use std::{cell::Cell, collections::HashSet, hash::Hash, rc::Rc};
 
 /// The mark of a check box.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -66,14 +61,14 @@ pub enum ScrollBehavior {
 /// The checks of a tree.
 #[derive(Clone, Debug)]
 pub struct CheckSet<K> {
-    rules: HashMap<K, bool>,
-    states: HashMap<K, CheckState>,
+    rules: sagui_core::map::Map<K, bool>,
+    states: sagui_core::map::Map<K, CheckState>,
 }
 impl<K: Eq + Hash> Default for CheckSet<K> {
     fn default() -> Self {
         Self {
-            rules: HashMap::new(),
-            states: HashMap::new(),
+            rules: Default::default(),
+            states: Default::default(),
         }
     }
 }
@@ -171,7 +166,7 @@ enum Load<T> {
     Ready(Vec<T>),
     Failed(String),
 }
-type Loads<T, K> = RwSignal<HashMap<K, Load<T>>>;
+type Loads<T, K> = RwSignal<sagui_core::map::Map<K, Load<T>>>;
 
 /// Completion on the UI thread. A collapse, replaced model or unmount cancels it.
 pub struct TreeLoad<T: 'static, K: 'static> {

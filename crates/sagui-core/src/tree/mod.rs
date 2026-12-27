@@ -48,7 +48,7 @@ use crate::render::{ApproximateTextMeasurer, Damage, PaintCx, RenderList, TextMe
 use crate::style::{Theme, ThemeMode, ThemeSource};
 use crate::timer::Timers;
 use bitflags::bitflags;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use slotmap::SlotMap;
 use smallvec::SmallVec;
 use std::cmp::Reverse;
@@ -1311,7 +1311,7 @@ pub struct UiTree {
     own_mode: Option<(Option<ReactiveProp<ThemeMode>>, Option<bool>)>,
     /// See [`UiTree::event_used`].
     event_used: bool,
-    signal_subs: FxHashMap<SignalId, SmallVec<[SignalSubscriber; 4]>>,
+    signal_subs: crate::map::Map<SignalId, SmallVec<[SignalSubscriber; 4]>>,
     hovered: Option<NodeId>,
     tooltips: tooltip::TooltipDriver,
     /// Set once something asks for a native view.
@@ -1617,7 +1617,7 @@ impl UiTree {
             #[cfg(feature = "inspect")]
             own_mode: None,
             event_used: false,
-            signal_subs: FxHashMap::default(),
+            signal_subs: crate::map::Map::default(),
             hovered: None,
             tooltips: Default::default(),
             native: None,
@@ -2181,7 +2181,7 @@ impl UiTree {
         let next = &node.dependencies[phase as usize];
         let subscriber = SignalSubscriber { node: id, phase };
         for &signal in next.difference(&previous) {
-            self.signal_subs.entry(signal).or_default().push(subscriber);
+            self.signal_subs.or_default(signal).push(subscriber);
         }
         let removed: SmallVec<[_; 4]> = previous.difference(next).copied().collect();
         for signal in removed {

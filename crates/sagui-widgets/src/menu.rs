@@ -505,7 +505,7 @@ struct PopupMenuWidget {
     /// Sizes taken from the theme at the last measure.
     look: MenuLook,
     /// Measured so that shortcuts can be drawn against the right edge.
-    shortcut_widths: rustc_hash::FxHashMap<String, f64>,
+    shortcut_widths: sagui_core::map::Map<String, f64>,
     /// The locale's names of the keys that shortcuts write in English.
     key_names: Vec<(&'static str, String)>,
     /// Letters typed for type-ahead, forgotten after a pause.

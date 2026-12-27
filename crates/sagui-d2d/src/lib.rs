@@ -14,7 +14,6 @@ pub use fonts::register_font;
 mod win32 {
     use super::emoji::{EmojiRange, emoji_ranges};
     use super::fonts::collection_of;
-    use rustc_hash::FxHashMap;
     use sagui_core::color::{Brush, Color, StrokeLineCap, StrokeLineJoin, StrokeStyle};
     use sagui_core::geometry::{Point, Rect, Size};
     use sagui_core::render::{
@@ -204,7 +203,7 @@ mod win32 {
         (family, weight, italic): (&str, u16, bool),
     ) -> bool {
         thread_local! {
-            static FACES: std::cell::RefCell<std::collections::HashMap<(String, u16, bool), bool>> =
+            static FACES: std::cell::RefCell<sagui_core::map::Map<(String, u16, bool), bool>> =
                 Default::default();
         }
         let face = (family.to_owned(), weight, italic);
@@ -316,7 +315,7 @@ mod win32 {
         dwrite: Option<IDWriteFactory>,
         default_family: String,
         language_tag: String,
-        formats: RefCell<FxHashMap<FormatKey, IDWriteTextFormat>>,
+        formats: RefCell<sagui_core::map::Map<FormatKey, IDWriteTextFormat>>,
     }
 
     impl Default for D2dTextMeasurer {
@@ -341,7 +340,7 @@ mod win32 {
                 dwrite,
                 default_family: family.unwrap_or("Segoe UI").to_owned(),
                 language_tag: language_tag.to_owned(),
-                formats: RefCell::new(FxHashMap::default()),
+                formats: RefCell::new(sagui_core::map::Map::default()),
             }
         }
     }
@@ -458,7 +457,7 @@ mod win32 {
         brush: Option<ID2D1SolidColorBrush>,
         default_family: String,
         language_tag: String,
-        formats: FxHashMap<FormatKey, IDWriteTextFormat>,
+        formats: sagui_core::map::Map<FormatKey, IDWriteTextFormat>,
         /// Belong to the target, so they go when it does.
         emoji: Vec<(EmojiKey, EmojiBitmap)>,
         width: u32,
@@ -505,7 +504,7 @@ mod win32 {
                 brush: None,
                 default_family: family.unwrap_or_else(|| "Segoe UI".to_owned()),
                 language_tag: language_tag.to_owned(),
-                formats: FxHashMap::default(),
+                formats: sagui_core::map::Map::default(),
                 emoji: Vec::new(),
                 width: width.max(1),
                 height: height.max(1),

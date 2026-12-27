@@ -11,19 +11,13 @@ use crate::{
     engine::{Engine, Many, Status},
     scroll::RowKey,
 };
-use rustc_hash::FxHashMap;
 use sagui_core::{
     id::NodeId,
     platform::UiDispatcher,
     reactive::{self, RwSignal, signal},
     tree::{TreeLayoutCx, ViewExt},
 };
-use std::{
-    cell::Cell,
-    collections::{HashMap, HashSet},
-    hash::Hash,
-    rc::Rc,
-};
+use std::{cell::Cell, collections::HashSet, hash::Hash, rc::Rc};
 
 /// Takes one item's new rule (set, or removed) and new mark.
 pub(super) type Emit<'a> = dyn FnMut(usize, Option<Option<bool>>, Option<CheckState>) + 'a;
@@ -131,7 +125,7 @@ pub(super) struct Keyed<T: 'static, K: 'static> {
     loads: Loads<T, K>,
     /// The key of each entry of the model. Notes have none.
     keys: Vec<Option<K>>,
-    index: FxHashMap<K, usize>,
+    index: sagui_core::map::Map<K, usize>,
     /// The keys before the last walk.
     old: Vec<Option<K>>,
     /// Set in a local tree that loads children.
@@ -144,9 +138,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
             selected: config.selected.unwrap_or_else(|| signal(None)),
             multi: config.selected_many.take(),
             expanded: config.expanded.unwrap_or_else(|| signal(HashSet::new())),
-            loads: signal(HashMap::new()),
+            loads: signal(Default::default()),
             keys: Vec::new(),
-            index: FxHashMap::default(),
+            index: sagui_core::map::Map::default(),
             old: Vec::new(),
             memory: config
                 .memory
@@ -172,7 +166,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
     fn walk(
         &mut self,
         model: &mut Model,
-        loads: &HashMap<K, Load<T>>,
+        loads: &sagui_core::map::Map<K, Load<T>>,
         item: &T,
         key: K,
         parent: Option<usize>,

@@ -91,7 +91,7 @@ Sizes in bytes. "fat LTO" is the profile of this repository (`lto = "fat"`,
 
 | Example | fat LTO | stock | abort |
 |---|---:|---:|---:|
-| counter | 755,200 | 813,568 | 573,440 |
-| permissions | 1,582,592 | 1,693,184 | 1,155,584 |
-| form | 1,785,344 | 1,898,496 | 1,271,808 |
-| data_table | 1,621,504 | 1,729,536 | 1,200,128 |
+| counter | 730,112 | 798,720 | 554,496 |
+| permissions | 1,567,744 | 1,672,192 | 1,159,168 |
+| form | 1,771,520 | 1,875,968 | 1,271,296 |
+| data_table | 1,604,096 | 1,714,688 | 1,200,640 |

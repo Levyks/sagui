@@ -6,8 +6,9 @@ What people write before reading the guides now does what they meant, and progra
 
 **Smaller**
 
-- sagui has its own windows and its own link to screen readers on Windows, and its own page in browsers, in place of `winit` and AccessKit. Linux and macOS keep both. A counter for Windows went from 1.04 to 0.76 MB, a client with ten tables from 6.24 to 5.03 MB, and a web application is about 200 KB smaller.
+- sagui has its own windows and its own link to screen readers on Windows, and its own page in browsers, in place of `winit` and AccessKit. Linux and macOS keep both. A counter for Windows went from 1.04 to 0.73 MB, a client with ten tables from 6.24 to 4.98 MB, and a web application is about 200 KB smaller.
 - One more table or list of a new item type costs about half of what it did, and the modifiers of a view are no longer copied into every page.
+- Filtering and updating a table by a signal is about a fifth faster, measured with 200,000 rows.
 - A small Windows program needs less memory and about half the processor time to start.
 
 **Screen readers**

@@ -327,7 +327,7 @@ type UiTask = Box<dyn FnOnce() + Send>;
 pub struct UiDispatcher {
     shutdown: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
     sender: std::sync::Arc<dyn Fn(UiTask) + Send + Sync>,
-    pending_merge_keys: std::sync::Arc<std::sync::Mutex<rustc_hash::FxHashSet<DispatcherMergeKey>>>,
+    pending_merge_keys: std::sync::Arc<std::sync::Mutex<crate::map::Set<DispatcherMergeKey>>>,
 }
 
 impl UiDispatcher {
@@ -336,7 +336,7 @@ impl UiDispatcher {
             sender: std::sync::Arc::new(sender),
             shutdown: None,
             pending_merge_keys: std::sync::Arc::new(std::sync::Mutex::new(
-                rustc_hash::FxHashSet::default(),
+                crate::map::Set::default(),
             )),
         }
     }

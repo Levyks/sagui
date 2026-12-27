@@ -844,7 +844,7 @@ impl WinitAppHandler {
             self.bench_first_frame_ms = Some(ms);
             if !self.bench_stress {
                 if let Some(path) = &self.bench_out {
-                    let _ = std::fs::write(path, format!("first_frame_ms={ms:.2}\n"));
+                    let _ = std::fs::write(path, format!("first_frame_ms={}\n", decimal(ms)));
                 }
             } else {
                 self.bench_stress_start = Some(Instant::now());
@@ -857,14 +857,18 @@ impl WinitAppHandler {
                     let fps = self.bench_stress_frames as f64 / elapsed;
                     let ff = self.bench_first_frame_ms.unwrap_or(0.0);
                     if let Some(path) = &self.bench_out {
-                        let mut output = format!("first_frame_ms={ff:.2}\nstress_fps={fps:.1}\n");
+                        let mut output = format!(
+                            "first_frame_ms={}\nstress_fps={}\n",
+                            decimal(ff),
+                            decimal(fps)
+                        );
                         if let Some(window) = &self.main.window {
                             let size = window.inner_size();
                             output.push_str(&format!(
-                                "window_physical={}x{}\nscale_factor={:.3}\n",
+                                "window_physical={}x{}\nscale_factor={}\n",
                                 size.width,
                                 size.height,
-                                window.scale_factor()
+                                decimal(window.scale_factor())
                             ));
                         }
                         if self.bench_profile && self.bench_phase_frames > 0 {
@@ -878,7 +882,10 @@ impl WinitAppHandler {
                                 ("rasterize", self.bench_phase_totals_us[5]),
                                 ("present", self.bench_phase_totals_us[6]),
                             ] {
-                                output.push_str(&format!("{name}_avg_us={:.2}\n", total / frames));
+                                output.push_str(&format!(
+                                    "{name}_avg_us={}\n",
+                                    decimal(total / frames)
+                                ));
                             }
                         }
                         let _ = std::fs::write(path, output);
@@ -1786,6 +1793,13 @@ impl WinitAppHandler {
             _ => {}
         }
     }
+}
+
+/// `value` with two decimals. The formatting of `f64` is 16 KB, which most programs would
+/// have for the numbers of the benchmarks alone.
+fn decimal(value: f64) -> String {
+    let hundredths = (value * 100.0).round() as i64;
+    format!("{}.{:02}", hundredths / 100, hundredths % 100)
 }
 
 fn drain_window_commands(

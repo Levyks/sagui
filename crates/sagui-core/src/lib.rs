@@ -25,6 +25,8 @@ pub mod layout;
 #[doc(hidden)]
 pub mod line_break;
 pub mod localization;
+#[doc(hidden)]
+pub mod map;
 pub mod platform;
 pub mod reactive;
 pub mod render;

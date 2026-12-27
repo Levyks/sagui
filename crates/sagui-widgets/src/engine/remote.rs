@@ -1,7 +1,6 @@
 //! Items loaded on demand: the public loader contract and the request
 //! bookkeeping behind it.
 use super::source::{IntoSource, Kind, Source};
-use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::{
     host::ui_dispatcher,
     platform::UiDispatcher,
@@ -10,7 +9,6 @@ use sagui_core::{
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
     rc::Rc,
     sync::{
         Arc, Mutex,
@@ -243,7 +241,7 @@ pub(crate) fn request<T: 'static>(
     }
 }
 thread_local! {
-    static RECEIVERS: RefCell<HashMap<usize, Receiver>> = RefCell::new(HashMap::new());
+    static RECEIVERS: RefCell<sagui_core::map::Map<usize, Receiver>> = RefCell::default();
 }
 static NEXT_RECEIVER: AtomicUsize = AtomicUsize::new(1);
 
@@ -520,7 +518,7 @@ struct State {
     text: String,
     sort: Vec<Sort>,
     next_id: u64,
-    pending: FxHashMap<u64, Request>,
+    pending: sagui_core::map::Map<u64, Request>,
     failed: Vec<Request>,
     error: String,
     idle: bool,
@@ -535,7 +533,7 @@ struct State {
     received: usize,
     cursor: Option<String>,
     /// Pages asked for and answered, by page number.
-    pages: FxHashSet<usize>,
+    pages: sagui_core::map::Set<usize>,
 }
 
 impl State {

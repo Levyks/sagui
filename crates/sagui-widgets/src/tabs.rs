@@ -3,7 +3,7 @@ use crate::drag::{DropEdge, drop_edge, paint_drop_mark};
 use crate::label::{IntoTextSource, TextSource};
 use crate::menu::{Closing, Entries, IntoItemIcon, ItemIcon, MenuItem, popup_menu};
 use crate::reorder::{MoveWords, Reorder, landed, order, step};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::event::{
     DragDropEffects, DragEvent, Event, Key, Modifiers, MouseButton, Propagation,
@@ -263,7 +263,7 @@ pub fn keyed_tabs<T: 'static, K: Clone + Eq + std::hash::Hash + 'static, V: View
     );
     let tabs = ReactiveProp::Dynamic(Rc::new(move || {
         items.with(|rows| {
-            let mut keys = FxHashSet::default();
+            let mut keys = sagui_core::map::Set::default();
             rows.iter()
                 .map(|item| {
                     let k = key(item);
@@ -405,7 +405,7 @@ struct TabControlWidget {
     cached_selected: usize,
     items_source: ReactiveProp<Vec<TabItem>>,
     items: Vec<TabItem>,
-    mounted: FxHashMap<String, NodeId>,
+    mounted: sagui_core::map::Map<String, NodeId>,
     pending_items: Option<Vec<TabItem>>,
     headers: Vec<String>,
     enabled: Vec<bool>,
@@ -490,7 +490,7 @@ impl<K: 'static> View for TabControl<K> {
                     keyed: self.keyed,
                     items_source: self.tabs,
                     items: initial_items.clone(),
-                    mounted: FxHashMap::default(),
+                    mounted: sagui_core::map::Map::default(),
                     pending_items: Some(initial_items),
                     headers: Vec::new(),
                     enabled: Vec::new(),
@@ -933,18 +933,13 @@ impl Widget for TabControlWidget {
         let Some(items) = self.pending_items.take() else {
             return false;
         };
-        let keys: FxHashSet<&str> = items.iter().map(|item| item.key.as_str()).collect();
+        let keys: sagui_core::map::Set<&str> = items.iter().map(|item| item.key.as_str()).collect();
         assert_eq!(keys.len(), items.len(), "Sagui tab keys must be unique");
         self.mounted.retain(|key, _| keys.contains(key.as_str()));
         let mut children = SmallVec::with_capacity(items.len());
         for item in items {
-            let node = match self.mounted.entry(item.key.clone()) {
-                std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    *entry.insert(tree.mount(|tree| (item.builder)(tree)))
-                }
-            };
-            children.push(node);
+            let build = || tree.mount(|tree| (item.builder)(tree));
+            children.push(*self.mounted.or_insert_with(item.key.clone(), build));
         }
         if tree.children_of(self_id) == children {
             return false;

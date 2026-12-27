@@ -1,7 +1,6 @@
 //! The system files asked for a character that the chosen face lacks. Each is
 //! read the first time a character needs it and then kept for the process.
 use super::FontData;
-use rustc_hash::FxHashMap;
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use swash::scale::ScaleContext;
 
@@ -251,7 +250,7 @@ fn ask(slot: usize, ch: char) -> Option<Found> {
 }
 
 /// What each character found, misses included, so that no frame searches twice.
-type Cache = FxHashMap<(char, u8), Option<Found>>;
+type Cache = crate::map::Map<(char, u8), Option<Found>>;
 static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Default::default);
 
 pub(super) fn find(ch: char, language: u8) -> Option<Found> {
@@ -262,7 +261,7 @@ pub(super) fn find(ch: char, language: u8) -> Option<Found> {
         return japanese.then(|| ask(JA, ch)).flatten().or_else(search);
     }
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    *cache.entry((ch, language)).or_insert_with(search)
+    *cache.or_insert_with((ch, language), search)
 }
 
 #[cfg(test)]

@@ -342,9 +342,9 @@ impl UiTree {
             self.viewport.height * scale,
         ));
         let mut nodes = vec![(WINDOW_ROOT_ID, window)];
-        let mut parents = rustc_hash::FxHashMap::<A11yId, Vec<A11yId>>::default();
+        let mut parents = crate::map::Map::<A11yId, Vec<A11yId>>::default();
         // How many there are of what each holds.
-        let mut sizes = rustc_hash::FxHashMap::<A11yId, usize>::default();
+        let mut sizes = crate::map::Map::<A11yId, usize>::default();
         let mut focus = WINDOW_ROOT_ID;
         for mut item in self.semantics() {
             let b = item.bounds;
@@ -368,7 +368,7 @@ impl UiTree {
             if let Some(level) = item.node.level() {
                 item.node.set_level(level.saturating_sub(1));
             }
-            parents.entry(item.parent).or_default().push(item.id);
+            parents.or_default(item.parent).push(item.id);
             nodes.push((item.id, item.node));
         }
         // A field that keeps the focus while its popup takes the arrows, such as

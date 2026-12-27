@@ -39,7 +39,7 @@ impl<K: Eq + Hash> Reorder<K> {
         if self.edge == DropEdge::Into {
             return false;
         }
-        let moved: rustc_hash::FxHashSet<&K> = self.moved.iter().collect();
+        let moved: sagui_core::map::Set<&K> = self.moved.iter().collect();
         if moved.contains(&self.target) || !items.iter().any(|i| key(i) == self.target) {
             return false;
         }

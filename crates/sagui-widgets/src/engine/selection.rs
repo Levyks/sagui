@@ -107,7 +107,7 @@ impl<K: Clone + Eq + Hash + 'static> Many<K> for Binding<Vec<K>> {
                 keys.clear();
             }
             if let Some(range) = range {
-                let mut have: HashSet<K> = keys.iter().cloned().collect();
+                let mut have: sagui_core::map::Set<K> = keys.iter().cloned().collect();
                 keys.extend(range.filter(|k| have.insert(k.clone())));
             } else if let Some(at) = keys.iter().position(|k| k == key) {
                 keys.remove(at);
@@ -170,7 +170,7 @@ impl<K: Clone + Eq + Hash + 'static> Several<K> for Binding<Vec<K>> {
             if clear {
                 chosen.clear();
             }
-            let mut have: HashSet<K> = chosen.iter().cloned().collect();
+            let mut have: sagui_core::map::Set<K> = chosen.iter().cloned().collect();
             for key in keys {
                 if chosen.len() < max && have.insert(key.clone()) {
                     chosen.push(key);
@@ -183,7 +183,7 @@ impl<K: Clone + Eq + Hash + 'static> Several<K> for Binding<Vec<K>> {
     }
     fn test(&self, with: &mut dyn FnMut(Contains<'_, K>)) {
         self.with(|keys| {
-            let set: HashSet<&K> = keys.iter().collect();
+            let set: sagui_core::map::Set<&K> = keys.iter().collect();
             with(&|key| set.contains(key));
         });
     }

@@ -1,7 +1,7 @@
 //! The pages of a router: the current one shown, the others of its history kept.
 
 use super::{BUILDING, History, Router};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use sagui_core::geometry::{BoxConstraints, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive;
@@ -56,7 +56,7 @@ impl<R: Clone + PartialEq + 'static> View for RouterView<R> {
                 keep: self.keep,
                 wanted: router.history(),
                 mounted: Vec::new(),
-                focus: FxHashMap::default(),
+                focus: sagui_core::map::Map::default(),
             },
             smallvec![],
         );
@@ -82,7 +82,7 @@ struct Pages<R: 'static> {
     /// Key and node of the pages kept, the one seen last at the end: the one shown.
     mounted: Vec<(u64, NodeId)>,
     /// What had the focus on each page when it was left.
-    focus: FxHashMap<u64, (NodeId, bool)>,
+    focus: sagui_core::map::Map<u64, (NodeId, bool)>,
 }
 
 impl<R> Pages<R> {

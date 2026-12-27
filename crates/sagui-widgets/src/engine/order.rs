@@ -361,7 +361,7 @@ pub(crate) type Grouped = (Vec<u32>, Headings);
 
 /// Puts the rows of a group together, groups in order of first appearance.
 pub(crate) fn group(rows: Vec<u32>, label: &dyn Fn(usize) -> String) -> Grouped {
-    let mut index = rustc_hash::FxHashMap::<String, usize>::default();
+    let mut index = sagui_core::map::Map::<String, usize>::default();
     let mut members: Vec<(Rc<str>, Vec<u32>)> = Vec::new();
     for slot in rows {
         let name = label(slot as usize);

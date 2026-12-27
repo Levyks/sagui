@@ -143,7 +143,7 @@ impl<K: Eq + Hash> Remember<K> for Memory {
         }
         let ruled = |key: &K| under.binary_search(&identity(key)).is_ok();
         set.rules.retain(|key, _| !ruled(key));
-        for (key, state) in &mut set.states {
+        for (key, state) in set.states.iter_mut() {
             if ruled(key) {
                 *state = mark;
             }

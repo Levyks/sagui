@@ -1,11 +1,10 @@
 //! Groups that close: the state `list` and `table` keep.
 
-use rustc_hash::FxHashSet;
 use std::rc::Rc;
 
 /// The groups that are closed, by their name. All start open.
 #[derive(Default)]
-pub(crate) struct Closed(FxHashSet<Rc<str>>);
+pub(crate) struct Closed(sagui_core::map::Set<Rc<str>>);
 
 impl Closed {
     pub fn contains(&self, name: &str) -> bool {

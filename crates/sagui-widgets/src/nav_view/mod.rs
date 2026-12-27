@@ -17,7 +17,7 @@ pub use routes::{nav_route, nav_routes};
 use crate::chrome;
 use crate::label::{IntoTextSource, TextSource};
 use crate::menu::{IntoItemIcon, ItemIcon};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
@@ -427,7 +427,7 @@ struct NavigationViewWidget {
     items: Vec<NavItem>,
     /// Where the footer items begin.
     footer_from: usize,
-    mounted: FxHashMap<String, NodeId>,
+    mounted: sagui_core::map::Map<String, NodeId>,
     pending_items: Option<Vec<NavItem>>,
     titles: Vec<String>,
     badges: Vec<String>,
@@ -546,7 +546,7 @@ impl View for NavigationView {
                         footer_source: self.footer_items,
                         items: initial_items,
                         footer_from,
-                        mounted: FxHashMap::default(),
+                        mounted: sagui_core::map::Map::default(),
                         titles: Vec::new(),
                         badges: Vec::new(),
                         badge_widths: Vec::new(),
@@ -909,7 +909,7 @@ impl Widget for NavigationViewWidget {
         let Some(items) = self.pending_items.take() else {
             return false;
         };
-        let keys: FxHashSet<&str> = items.iter().map(|item| item.key.as_str()).collect();
+        let keys: sagui_core::map::Set<&str> = items.iter().map(|item| item.key.as_str()).collect();
         assert_eq!(
             keys.len(),
             items.len(),
@@ -918,13 +918,8 @@ impl Widget for NavigationViewWidget {
         self.mounted.retain(|key, _| keys.contains(key.as_str()));
         let mut children = SmallVec::with_capacity(items.len());
         for item in items {
-            let node = match self.mounted.entry(item.key.clone()) {
-                std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    *entry.insert(tree.mount(|tree| (item.builder)(tree)))
-                }
-            };
-            children.push(node);
+            let build = || tree.mount(|tree| (item.builder)(tree));
+            children.push(*self.mounted.or_insert_with(item.key.clone(), build));
         }
         self.page_count = children.len();
         children.extend(parts);

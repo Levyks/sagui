@@ -7,7 +7,6 @@ mod binding;
 pub use binding::{Bind, Binding, FormModel, Store, store};
 
 use crate::id::SignalId;
-use rustc_hash::FxHashMap;
 pub use rustc_hash::FxHashSet;
 use slotmap::{Key, KeyData, SlotMap, new_key_type};
 use std::any::Any;
@@ -28,7 +27,7 @@ const MAX_EFFECT_ROUNDS: usize = 100;
 #[derive(Default)]
 struct Pending {
     queue: VecDeque<KeyData>,
-    live: FxHashSet<KeyData>,
+    live: crate::map::Set<KeyData>,
 }
 
 impl Pending {
@@ -53,7 +52,7 @@ impl Pending {
 
 #[inline(never)]
 fn replace_edges(
-    index: &mut FxHashMap<SignalId, FxHashSet<KeyData>>,
+    index: &mut crate::map::Map<SignalId, crate::map::Set<KeyData>>,
     dependent: KeyData,
     previous: &FxHashSet<SignalId>,
     next: &FxHashSet<SignalId>,
@@ -67,7 +66,7 @@ fn replace_edges(
         }
     }
     for source in next.difference(previous) {
-        index.entry(*source).or_default().insert(dependent);
+        index.or_default(*source).insert(dependent);
     }
 }
 
@@ -98,16 +97,19 @@ struct EffectEntry {
 struct ReactiveRuntime {
     signals: SlotMap<SignalId, SignalEntry>,
     effects: SlotMap<EffectId, EffectEntry>,
-    observers: FxHashMap<SignalId, Vec<Weak<dyn Fn()>>>,
+    observers: crate::map::Map<SignalId, Vec<Weak<dyn Fn()>>>,
     write_observers: Vec<Weak<dyn Fn()>>,
-    memo_dependents: FxHashMap<SignalId, FxHashSet<KeyData>>,
-    effect_dependents: FxHashMap<SignalId, FxHashSet<KeyData>>,
+    memo_dependents: crate::map::Map<SignalId, crate::map::Set<KeyData>>,
+    effect_dependents: crate::map::Map<SignalId, crate::map::Set<KeyData>>,
     pending_memos: Pending,
     pending_effects: Pending,
     refreshing_memos: FxHashSet<SignalId>,
     flushing_effects: bool,
     /// Stack of currently-recording dependency sets (for reactive reads).
     tracking_stack: Vec<FxHashSet<SignalId>>,
+    /// The signal in the last of these sets that was read last. A filter reads the same
+    /// one for every row.
+    last_read: Option<SignalId>,
     /// Monotonic counter incremented on every signal mutation (multi-window safe).
     global_epoch: u64,
     /// Bounded `(epoch, SignalId)` mutation ring for `O(changed)` dirty queries.
@@ -762,7 +764,7 @@ impl<T: 'static> ReadSignal<T> {
         let callback: Rc<dyn Fn()> = Rc::new(callback);
         RUNTIME.with(|rt| {
             let mut runtime = rt.borrow_mut();
-            let observers = runtime.observers.entry(self.id).or_default();
+            let observers = runtime.observers.or_default(self.id);
             observers.retain(|observer| observer.strong_count() != 0);
             observers.push(Rc::downgrade(&callback));
         });
@@ -1381,8 +1383,11 @@ fn insert_memo(
 fn tracked_value(id: SignalId) -> SignalValue {
     RUNTIME.with(|rt| {
         let mut runtime = rt.borrow_mut();
-        if let Some(deps) = runtime.tracking_stack.last_mut() {
+        if runtime.last_read != Some(id)
+            && let Some(deps) = runtime.tracking_stack.last_mut()
+        {
             deps.insert(id);
+            runtime.last_read = Some(id);
         }
         runtime
             .signals
@@ -1644,20 +1649,32 @@ struct ReadTracking(bool);
 
 impl ReadTracking {
     fn start() -> Self {
-        RUNTIME.with(|rt| rt.borrow_mut().tracking_stack.push(FxHashSet::default()));
+        RUNTIME.with(|rt| {
+            let mut runtime = rt.borrow_mut();
+            runtime.tracking_stack.push(FxHashSet::default());
+            runtime.last_read = None;
+        });
         Self(true)
+    }
+
+    fn stop() -> FxHashSet<SignalId> {
+        RUNTIME.with(|rt| {
+            let mut runtime = rt.borrow_mut();
+            runtime.last_read = None;
+            runtime.tracking_stack.pop().unwrap_or_default()
+        })
     }
 
     fn finish(mut self) -> FxHashSet<SignalId> {
         self.0 = false;
-        RUNTIME.with(|rt| rt.borrow_mut().tracking_stack.pop().unwrap_or_default())
+        Self::stop()
     }
 }
 
 impl Drop for ReadTracking {
     fn drop(&mut self) {
         if self.0 {
-            RUNTIME.with(|rt| rt.borrow_mut().tracking_stack.pop());
+            Self::stop();
         }
     }
 }

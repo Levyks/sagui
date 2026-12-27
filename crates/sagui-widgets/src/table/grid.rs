@@ -9,7 +9,7 @@ use crate::CheckState;
 use crate::engine::Status;
 use crate::rich_text::{Cutter, TextTrimming};
 use crate::scroll::{Reveal, ScrollLink, Scrollbar, ScrollbarOutcome, reveal_offset};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use sagui_core::{
     color::Color,
     event::{Event, Propagation},
@@ -231,9 +231,9 @@ pub(crate) struct Core {
     pub display: Option<Vec<Line>>,
     pub groups: Vec<(usize, Rc<str>)>,
     pub collapsed: crate::collapse::Closed,
-    pub expanded: FxHashSet<u64>,
-    pub detail_heights: FxHashMap<u64, f64>,
-    pub wrapped: FxHashMap<u64, f64>,
+    pub expanded: sagui_core::map::Set<u64>,
+    pub detail_heights: sagui_core::map::Map<u64, f64>,
+    pub wrapped: sagui_core::map::Map<u64, f64>,
     pub rows: usize,
     pub total: Option<usize>,
     pub status: Status,
@@ -747,12 +747,12 @@ pub(crate) struct Inner {
     /// Written to wake `update_reactive` from a layout or a timer.
     pub waker: RwSignal<u64>,
     pub model: Box<dyn Model>,
-    pub mounted: FxHashMap<(u64, usize), Mounted>,
+    pub mounted: sagui_core::map::Map<(u64, usize), Mounted>,
     /// Cells kept mounted off screen after the data moved their rows.
-    retained: FxHashSet<(u64, usize)>,
+    retained: sagui_core::map::Set<(u64, usize)>,
     /// Children and their clips, in the order given to the tree.
     pub children: Vec<(NodeId, Rect)>,
-    fitted: FxHashMap<(u64, usize), Rc<Fitted>>,
+    fitted: sagui_core::map::Map<(u64, usize), Rc<Fitted>>,
     pub headings: Vec<Fitted>,
     pub frame: Vec<Shown>,
     text_probe: Size,
@@ -781,10 +781,10 @@ impl Inner {
             core,
             waker,
             model,
-            mounted: FxHashMap::default(),
-            retained: FxHashSet::default(),
+            mounted: sagui_core::map::Map::default(),
+            retained: Default::default(),
             children: Vec::new(),
-            fitted: FxHashMap::default(),
+            fitted: sagui_core::map::Map::default(),
             headings: Vec::new(),
             frame: Vec::new(),
             text_probe: Size::ZERO,
@@ -938,12 +938,12 @@ impl Inner {
             }));
             core.measured = Some(base);
         }
-        let mut extra: FxHashMap<usize, f64> = FxHashMap::default();
+        let mut extra: sagui_core::map::Map<usize, f64> = sagui_core::map::Map::default();
         for (&token, &height) in &core.wrapped {
             if let Some(row) = self.model.row_of(token)
                 && let Some(line) = core.line_of_row(row)
             {
-                *extra.entry(line).or_default() += (height - core.lines.height(line)).max(0.);
+                *extra.or_default(line) += (height - core.lines.height(line)).max(0.);
             }
         }
         for &token in &core.expanded {
@@ -951,7 +951,7 @@ impl Inner {
                 && let Some(row) = self.model.row_of(token)
                 && let Some(line) = core.line_of_row(row)
             {
-                *extra.entry(line).or_default() += height;
+                *extra.or_default(line) += height;
             }
         }
         core.lines.grow(extra.into_iter().collect());
@@ -1286,10 +1286,10 @@ impl Inner {
     fn keep_offscreen(
         &mut self,
         cx: &mut TreeLayoutCx<'_>,
-        previous: FxHashMap<(u64, usize), Mounted>,
+        previous: sagui_core::map::Map<(u64, usize), Mounted>,
     ) {
         let limit = 2 * (self.frame.len() + 1) * self.core.shown.len().max(1);
-        let mut kept = FxHashSet::default();
+        let mut kept = sagui_core::map::Set::default();
         for (key, cell) in previous {
             let (token, column) = key;
             let stays = (self.reanchor || self.retained.contains(&key))

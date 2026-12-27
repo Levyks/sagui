@@ -13,7 +13,7 @@ use crate::text_boundary::snap_to_grapheme;
 use crate::text_edit::{DragScroll, EditPolicy, Outcome, TextBuffer, TextLink, TextScroll};
 use crate::text_lines::{LineInfo, Lines, Shaper, Span};
 use crate::textbox::InputRestyle;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, ImeEvent, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
@@ -193,7 +193,7 @@ impl Area {
                 tab_width: self.tab_width,
                 scroll_to: None,
                 advance: None,
-                char_widths: FxHashMap::default(),
+                char_widths: sagui_core::map::Map::default(),
                 measured_scale: 0.,
                 text_probe: Size::ZERO,
                 bounds: Rect::ZERO,
@@ -332,7 +332,7 @@ pub(crate) struct TextAreaWidget {
     scroll_to: Option<TextScroll>,
     /// The advance of the monospace font, in code.
     advance: Option<f64>,
-    char_widths: FxHashMap<char, f64>,
+    char_widths: sagui_core::map::Map<char, f64>,
     measured_scale: f64,
     /// A sample as last measured. It differs under another text measurer.
     text_probe: Size,

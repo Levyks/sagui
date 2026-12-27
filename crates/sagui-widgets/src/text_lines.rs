@@ -4,7 +4,6 @@
 
 use crate::syntax::{LineState, TokenKind};
 use crate::text_edit::Damage;
-use rustc_hash::FxHashMap;
 use sagui_core::geometry::Size;
 use sagui_core::line_break::{LineBreaks, is_break_space};
 use sagui_core::style::FontSpec;
@@ -63,7 +62,7 @@ pub(crate) struct Shaper<'a> {
     /// The width of every ASCII char in the monospace font.
     pub advance: Option<f64>,
     /// Cache of the measured width of single chars in `font`.
-    pub widths: &'a mut FxHashMap<char, f64>,
+    pub widths: &'a mut sagui_core::map::Map<char, f64>,
     /// Columns (spaces) between two tab stops.
     pub tab_width: usize,
     /// `None` for plain text.
@@ -74,10 +73,9 @@ impl Shaper<'_> {
     fn char_width(&mut self, c: char) -> f64 {
         match self.advance {
             Some(advance) if c.is_ascii() => advance,
-            _ => *self
-                .widths
-                .entry(c)
-                .or_insert_with(|| (self.measure)(c.encode_utf8(&mut [0; 4]), &self.font).width),
+            _ => *self.widths.or_insert_with(c, || {
+                (self.measure)(c.encode_utf8(&mut [0; 4]), &self.font).width
+            }),
         }
     }
 
@@ -419,7 +417,7 @@ mod tests {
         };
         let text = "Tap Twice on A Word, to select It too. e\u{301}A 漢字 \u{1F600} End of it";
         for wrap in [None, Some(120.0)] {
-            let mut widths = FxHashMap::default();
+            let mut widths = sagui_core::map::Map::default();
             let mut lines = Lines::default();
             lines.rebuild(&mut shaper(&mut widths, false, false), text);
             lines.wrap(wrap);
@@ -462,7 +460,7 @@ mod tests {
         }]
     }
 
-    fn shaper(widths: &mut FxHashMap<char, f64>, mono: bool, lang: bool) -> Shaper<'_> {
+    fn shaper(widths: &mut sagui_core::map::Map<char, f64>, mono: bool, lang: bool) -> Shaper<'_> {
         Shaper {
             measure: &measure,
             font: FontSpec::default(),
@@ -493,7 +491,7 @@ mod tests {
             }
             let text = text.trim_end_matches(' ');
             let width = 14.0 + 7.0 * random.below(14) as f64;
-            let mut widths = FxHashMap::default();
+            let mut widths = sagui_core::map::Map::default();
             let mut lines = Lines::default();
             lines.rebuild(&mut shaper(&mut widths, false, false), text);
             lines.wrap(Some(width));
@@ -534,7 +532,7 @@ mod tests {
             let mut random = Random(seed);
             let (mono, lang) = (seed % 2 == 0, seed % 3 != 0);
             let wrap = (seed % 4 != 0).then_some(80.0);
-            let mut widths = FxHashMap::default();
+            let mut widths = sagui_core::map::Map::default();
             let mut buf = TextBuffer::new(signal(String::from("<a>\n\t/* b\n*/\n漢</a>")));
             buf.update_reactive();
             buf.take_damage();

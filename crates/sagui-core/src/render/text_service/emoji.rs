@@ -1,7 +1,6 @@
 //! Colour emoji: the glyphs a colour face draws a sequence with, and their
 //! images.
 use super::{FontData, gsub};
-use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::sync::{LazyLock, Mutex};
 use swash::scale::image::{Content, Image};
@@ -140,7 +139,7 @@ fn layered(scaler: &mut Scaler, face: &FontData, id: u16) -> Option<Image> {
 
 /// What each face made of each sequence, so that no frame reads the tables
 /// again.
-type Cache = FxHashMap<(u64, Box<str>), Option<Ids>>;
+type Cache = crate::map::Map<(u64, Box<str>), Option<Ids>>;
 static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Default::default);
 
 /// The glyphs `face` draws `sequence` with: one where the face joins it, its

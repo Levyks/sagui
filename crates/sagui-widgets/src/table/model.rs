@@ -8,7 +8,6 @@ use super::picks::Picks;
 use crate::engine::{Engine, Keyed, Sort, Sorter, Status};
 use crate::scroll::RowKey;
 use crate::{BadgeTone, CheckState, MenuItem};
-use rustc_hash::FxHashMap;
 use sagui_core::{id::NodeId, tree::TreeLayoutCx};
 use std::{cell::RefCell, hash::Hash, rc::Rc};
 
@@ -84,8 +83,8 @@ pub(crate) trait Model {
 
 #[derive(Default)]
 struct Tokens<K> {
-    by_key: FxHashMap<K, u64>,
-    keys: FxHashMap<u64, K>,
+    by_key: sagui_core::map::Map<K, u64>,
+    keys: sagui_core::map::Map<u64, K>,
     last: u64,
 }
 
@@ -169,8 +168,8 @@ impl<K: Clone + Eq + Hash + 'static> Items<K> {
             name_column,
             marks,
             tokens: RefCell::new(Tokens {
-                by_key: FxHashMap::default(),
-                keys: FxHashMap::default(),
+                by_key: sagui_core::map::Map::default(),
+                keys: sagui_core::map::Map::default(),
                 last: 0,
             }),
         }

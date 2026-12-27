@@ -336,7 +336,7 @@ impl Widget for StackPanelWidget {
                 .or_else(|| flex.iter().position(|&(_, w, _, max)| unit * w > max))
                 .unwrap_or(flex.len() - 1);
             let (index, w, min, max) = flex.swap_remove(freeze);
-            let allocation = (unit * w).clamp(min, max);
+            let allocation = (unit * w).min(max).max(min);
             let mut limits = child_constraints;
             if vertical {
                 limits.min.height = allocation;

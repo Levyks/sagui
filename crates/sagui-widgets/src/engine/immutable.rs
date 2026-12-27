@@ -1,7 +1,7 @@
 //! What the engine remembers when rows never change, see `.immutable_rows()`:
 //! the answer of the filter and the search for each key, so that a write asks
 //! about new keys only. Only widgets that ask for it link this.
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use sagui_core::{id::SignalId, reactive};
 use std::hash::Hash;
 
@@ -25,7 +25,7 @@ pub(super) trait Kept<K> {
 }
 
 struct Matches<K> {
-    known: FxHashMap<K, bool>,
+    known: sagui_core::map::Map<K, bool>,
     /// The search text the answers are for.
     text: String,
     /// What the filter and the search read to give them, and when.
@@ -35,7 +35,7 @@ struct Matches<K> {
 
 pub(super) fn memory<K: Clone + Eq + Hash + 'static>() -> Box<dyn Kept<K>> {
     Box::new(Matches {
-        known: FxHashMap::default(),
+        known: sagui_core::map::Map::default(),
         text: String::new(),
         reads: FxHashSet::default(),
         epoch: 0,

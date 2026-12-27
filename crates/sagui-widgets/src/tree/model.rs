@@ -4,7 +4,6 @@
 
 use super::{CheckBehavior, CheckState, items::Emit};
 use crate::fold::{fold_into, has_words};
-use rustc_hash::FxHashMap;
 use sagui_core::render::Icon;
 
 /// A row that reports the state of loading instead of an item.
@@ -218,7 +217,7 @@ impl Model {
         &mut self,
         filtering: bool,
         open: &dyn Fn(usize) -> bool,
-        overrides: &FxHashMap<usize, bool>,
+        overrides: &sagui_core::map::Map<usize, bool>,
         group_roots: bool,
     ) {
         // Without a filter `shown` is not read, so closed branches cost nothing.

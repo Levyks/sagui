@@ -28,7 +28,6 @@ use crate::{
 };
 use actions::{Action, WithActions};
 use field::{Chosen, Link, Model, Open, SelectField};
-use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::{
     id::NodeId,
     localization::Message,
@@ -176,7 +175,7 @@ struct Shared<K: 'static> {
     many: bool,
     rules: Rules<K>,
     /// Labels of keys that were chosen, for when their item is gone.
-    known: RefCell<FxHashMap<K, String>>,
+    known: RefCell<sagui_core::map::Map<K, String>>,
 }
 
 /// What reads the items: the little that is compiled for each item type.
@@ -523,7 +522,7 @@ fn offered<K: Clone + Eq + Hash + 'static>(shared: &Shared<K>) -> Vec<K> {
 }
 
 fn all_of<K: Clone + Eq + Hash + 'static>(shared: &Shared<K>, keys: &[K]) -> CheckState {
-    let chosen: FxHashSet<K> = shared.mirror.with(|m| m.iter().cloned().collect());
+    let chosen: sagui_core::map::Set<K> = shared.mirror.with(|m| m.iter().cloned().collect());
     match keys.iter().filter(|key| chosen.contains(key)).count() {
         0 => CheckState::Unchecked,
         n if n == keys.len() => CheckState::Checked,
@@ -546,10 +545,10 @@ fn select_all_command<K: Clone + Eq + Hash + 'static>(
             let max = run.rules.max;
             run.mirror.update(|chosen| {
                 if clear {
-                    let gone: FxHashSet<&K> = keys.iter().collect();
+                    let gone: sagui_core::map::Set<&K> = keys.iter().collect();
                     chosen.retain(|key| !gone.contains(key));
                 } else {
-                    let mut have: FxHashSet<K> = chosen.iter().cloned().collect();
+                    let mut have: sagui_core::map::Set<K> = chosen.iter().cloned().collect();
                     for key in keys {
                         if chosen.len() < max && have.insert(key.clone()) {
                             chosen.push(key);

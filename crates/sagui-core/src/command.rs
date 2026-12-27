@@ -3,7 +3,6 @@
 
 use crate::event::{Key, Modifiers};
 use crate::render::Icon;
-use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 
 /// Identifier for a routed application command.
@@ -147,7 +146,7 @@ struct CommandHandler {
 /// Routes [`CommandId`] invocations to registered handlers (equivalent to MewUI's `CommandRouter`).
 #[derive(Default)]
 pub struct CommandRouter {
-    handlers: FxHashMap<CommandId, CommandHandler>,
+    handlers: crate::map::Map<CommandId, CommandHandler>,
 }
 
 impl CommandRouter {

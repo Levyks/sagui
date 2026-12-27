@@ -20,7 +20,7 @@ use crate::{
     status::{Retry, StatusArea, StatusViews},
     virtual_rows::{Built, RowViews, VirtualRows},
 };
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use sagui_core::{
     color::Color,
     event::{Event, Key, Modifiers, MouseButton, Propagation},
@@ -68,7 +68,7 @@ pub(crate) fn key_id(key: &impl Hash) -> u64 {
 pub(crate) struct Synced {
     /// The rows, their content or the loading state changed.
     pub data: bool,
-    pub removed: FxHashSet<u64>,
+    pub removed: sagui_core::map::Set<u64>,
     /// The search text changed.
     pub requery: bool,
 }
@@ -370,7 +370,7 @@ pub(crate) struct ListPane {
     pub(crate) keyboard: bool,
     type_ahead: TypeAhead,
     /// Shared so that painting a row copies no text.
-    fitted: FxHashMap<u64, Fitted>,
+    fitted: sagui_core::map::Map<u64, Fitted>,
     /// Size of a sample string. It changes with the text service and scale.
     probe: Size,
     status: StatusArea,
@@ -416,7 +416,7 @@ impl ListPane {
             clicks: Default::default(),
             keyboard: false,
             type_ahead: TypeAhead::new(),
-            fitted: FxHashMap::default(),
+            fitted: sagui_core::map::Map::default(),
             probe: Size::ZERO,
             row_height: 1.,
             wanted: None,

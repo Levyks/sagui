@@ -1486,7 +1486,7 @@ mod wrap_tests {
             // Every letter is kept, in order, and no line ends inside a grapheme or
             // next to a no-break character.
             let joined = super::collapsed(&text);
-            let starts: std::collections::HashSet<usize> =
+            let starts: sagui_core::map::Set<usize> =
                 joined.grapheme_indices(true).map(|(i, _)| i).collect();
             let mut at = 0;
             for line in lines.iter().filter(|l| !l.is_empty()) {

@@ -6,7 +6,6 @@ use crate::{
     engine::{Keyed, Move, hide},
     list::{Ghost, ListPane, PaneFold},
 };
-use rustc_hash::FxHashSet;
 use sagui_core::{
     animation::{RevealFrame, RowReveal},
     color::Color,
@@ -256,7 +255,7 @@ impl Folding {
         motion.travel = height.min(room);
         motion.scroll = pane.rows.offset();
         // Rows still in the layout are drawn from it.
-        let realized: FxHashSet<u64> = pane
+        let realized: sagui_core::map::Set<u64> = pane
             .rows
             .realized
             .clone()

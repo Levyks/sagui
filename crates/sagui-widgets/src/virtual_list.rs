@@ -8,7 +8,7 @@ use crate::{
     status::{Retry, StatusArea, StatusViews},
     virtual_rows::{Built, RowViews, VirtualRows},
 };
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use sagui_core::{
     event::{Event, Key, Propagation},
     geometry::{BoxConstraints, Point, Rect, Size},
@@ -51,7 +51,7 @@ pub struct Model(Box<dyn VirtualModel>);
 
 pub(crate) trait VirtualModel: RowViews {
     /// Tracked. The number of items, and the keys gone when the data changed.
-    fn sync(&mut self) -> (usize, Option<FxHashSet<u64>>);
+    fn sync(&mut self) -> (usize, Option<sagui_core::map::Set<u64>>);
     /// The rows in and near sight: ask for what is missing.
     fn near(&mut self, _rows: std::ops::Range<usize>) {}
     /// Where the item with this id is.
@@ -113,7 +113,7 @@ impl RowViews for Counted {
             return (len > 0).then(|| found(0, item.min(len - 1)));
         }
         let &(first, at) = held.first()?;
-        let ids: FxHashMap<u64, usize> = held
+        let ids: sagui_core::map::Map<u64, usize> = held
             .iter()
             .enumerate()
             .map(|(nth, &(id, _))| (id, nth))
@@ -133,10 +133,10 @@ impl RowViews for Counted {
 }
 
 impl VirtualModel for Counted {
-    fn sync(&mut self) -> (usize, Option<FxHashSet<u64>>) {
+    fn sync(&mut self) -> (usize, Option<sagui_core::map::Set<u64>>) {
         let count = (self.count)();
         let changed = std::mem::replace(&mut self.last, count) != count;
-        (count, changed.then(FxHashSet::default))
+        (count, changed.then(sagui_core::map::Set::default))
     }
 
     fn position(&self, id: u64) -> Option<usize> {
@@ -234,7 +234,7 @@ impl<T: 'static> RowViews for Keyed<T> {
 }
 
 impl<T: 'static> VirtualModel for Keyed<T> {
-    fn sync(&mut self) -> (usize, Option<FxHashSet<u64>>) {
+    fn sync(&mut self) -> (usize, Option<sagui_core::map::Set<u64>>) {
         let revision = self.engine.revision();
         let changed = (std::mem::replace(&mut self.revision, revision) != revision)
             .then(|| self.engine.take_changes().removed.into_iter().collect());
@@ -308,7 +308,7 @@ impl<T: 'static> RowViews for Positional<T> {
 }
 
 impl<T: 'static> VirtualModel for Positional<T> {
-    fn sync(&mut self) -> (usize, Option<FxHashSet<u64>>) {
+    fn sync(&mut self) -> (usize, Option<sagui_core::map::Set<u64>>) {
         let revision = (self.revision)();
         let mut len = 0;
         (self.with)(&mut |items| len = items.len());

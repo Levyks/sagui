@@ -18,7 +18,6 @@ use crate::sys::page::Page;
 use crate::sys::window::Window;
 use accesskit::{Action, ActionData, ActionRequest, Node, NodeId, TreeId, TreeUpdate};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
 use web_sys::{Document, Element, HtmlElement, Text};
@@ -52,7 +51,7 @@ struct Cover {
     element: HtmlElement,
     /// Where messages are said, politely and at once.
     voices: [HtmlElement; 2],
-    nodes: HashMap<u64, Shown>,
+    nodes: sagui_core::map::Map<u64, Shown>,
     update: u32,
     /// Where the canvas is.
     place: [i32; 4],
@@ -194,7 +193,7 @@ impl Shared {
         *self.cover.borrow_mut() = Some(Cover {
             element,
             voices,
-            nodes: HashMap::new(),
+            nodes: Default::default(),
             update: 0,
             place: [0; 4],
             typing: Attributes::new(),
@@ -255,7 +254,8 @@ impl Shared {
         let nodes = &update.nodes;
         cover.update += 1;
         let now = cover.update;
-        let places: HashMap<u64, usize> = (0..).zip(nodes).map(|(i, (id, _))| (id.0, i)).collect();
+        let places: sagui_core::map::Map<u64, usize> =
+            (0..).zip(nodes).map(|(i, (id, _))| (id.0, i)).collect();
         let mut parents = vec![NONE; nodes.len()];
         for (i, (_, node)) in nodes.iter().enumerate() {
             for child in node.children() {

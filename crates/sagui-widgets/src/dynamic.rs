@@ -3,7 +3,7 @@
 
 use crate::label::{IntoTextSource, TextSource};
 use crate::stack::Orientation;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use sagui_core::animation::{AnimatedValue, Easing};
 use sagui_core::color::Color;
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
@@ -604,10 +604,10 @@ where
         item: RwSignal<T>,
     }
 
-    let mut rows = FxHashMap::<K, Row<T>>::default();
+    let mut rows = sagui_core::map::Map::<K, Row<T>>::default();
     let reconcile = move |tree: &mut UiTree, parent, items: Vec<T>| {
         let keys: Vec<K> = items.iter().map(&key).collect();
-        let unique: FxHashSet<_> = keys.iter().collect();
+        let unique: sagui_core::map::Set<_> = keys.iter().collect();
         assert_eq!(
             unique.len(),
             keys.len(),
@@ -617,28 +617,28 @@ where
 
         let mut children = SmallVec::with_capacity(items.len());
         for (index, (key, item)) in keys.into_iter().zip(items).enumerate() {
-            let row = match rows.entry(key) {
-                std::collections::hash_map::Entry::Occupied(entry) => {
-                    let row = entry.into_mut();
+            let node = match rows.get_mut(&key) {
+                Some(row) => {
                     if row.index.get_untracked() != index {
                         row.index.set(index);
                     }
                     if row.item.with(|previous| previous != &item) {
                         row.item.set(item);
                     }
-                    row
+                    row.node
                 }
-                std::collections::hash_map::Entry::Vacant(entry) => {
+                None => {
                     let mut scope = ReactiveScope::new();
                     let index = scope.signal(index);
                     let item = scope.signal(item);
                     let node = tree
                         .mount(|tree| template(index.read_only(), item.read_only()).build(tree));
                     tree.attach_reactive_scope(node, scope);
-                    entry.insert(Row { node, index, item })
+                    rows.insert(key, Row { node, index, item });
+                    node
                 }
             };
-            children.push(row.node);
+            children.push(node);
         }
         if tree.children_of(parent) == children {
             return false;

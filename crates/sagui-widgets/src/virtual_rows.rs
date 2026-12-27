@@ -8,7 +8,7 @@
 use crate::scroll::{
     Arrivals, Reveal, RowKey, ScrollHandle, ScrollLink, Scrollbar, ScrollbarOutcome, reveal_offset,
 };
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use sagui_core::{
     event::{Event, Propagation},
     geometry::{BoxConstraints, Point, Rect, Size},
@@ -157,7 +157,7 @@ pub(crate) struct VirtualRows {
     taken: f64,
     bar: Scrollbar,
     link: ScrollLink,
-    mounted: FxHashMap<u64, Slot>,
+    mounted: sagui_core::map::Map<u64, Slot>,
     /// Items with a place on screen or in the overscan.
     pub realized: Range<usize>,
     reveal: Option<usize>,
@@ -198,7 +198,7 @@ impl VirtualRows {
                 Scrollbar::default()
             },
             link: ScrollLink::new(handle),
-            mounted: FxHashMap::default(),
+            mounted: sagui_core::map::Map::default(),
             realized: 0..0,
             reveal: None,
             dpi: 1.,
@@ -593,7 +593,7 @@ impl VirtualRows {
     }
 
     /// Tells built views whose items survive to read them again.
-    pub fn touch(&self, removed: &FxHashSet<u64>) {
+    pub fn touch(&self, removed: &sagui_core::map::Set<u64>) {
         for (id, slot) in &self.mounted {
             if let Some(touch) = &slot.touch
                 && !removed.contains(id)

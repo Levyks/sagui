@@ -1,7 +1,6 @@
 use crate::geometry::{Point, Rect};
 use crate::system::PickedFile;
 use bitflags::bitflags;
-use rustc_hash::FxHashMap;
 use std::any::{Any, TypeId};
 use std::cell::{Ref, RefCell};
 use std::rc::Rc;
@@ -32,7 +31,7 @@ bitflags! {
 /// (equivalent to MewUI's `DataObject` / `IDataObject`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DataObject {
-    formats: FxHashMap<String, Vec<u8>>,
+    formats: crate::map::Map<String, Vec<u8>>,
 }
 
 impl DataObject {

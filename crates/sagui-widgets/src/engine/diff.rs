@@ -1,5 +1,4 @@
 //! Keys by position, and what changed between two revisions of them.
-use rustc_hash::FxHashMap;
 use std::hash::Hash;
 
 /// What happened to the rows since the widget last asked. A widget drops the
@@ -29,14 +28,14 @@ impl<K> Default for Changed<K> {
 /// not loaded.
 pub(crate) struct Keys<K> {
     pub slots: Vec<Option<K>>,
-    pub by_key: FxHashMap<K, u32>,
+    pub by_key: sagui_core::map::Map<K, u32>,
 }
 
 impl<K> Default for Keys<K> {
     fn default() -> Self {
         Self {
             slots: Vec::new(),
-            by_key: FxHashMap::default(),
+            by_key: sagui_core::map::Map::default(),
         }
     }
 }
@@ -61,7 +60,7 @@ impl<K: Clone + Eq + Hash> Keys<K> {
     /// They come in one go, as this is compiled for keys and not for items: a
     /// closure would be a second call for each row.
     pub fn assign(&mut self, slots: Vec<Option<K>>, changed: &mut Changed<K>) {
-        let mut by_key = FxHashMap::with_capacity_and_hasher(slots.len(), Default::default());
+        let mut by_key = sagui_core::map::Map::with_capacity(slots.len());
         for (index, key) in slots.iter().flatten().enumerate() {
             if let Some(other) = by_key.insert(key.clone(), index as u32) {
                 panic!("duplicate item key at source positions {other} and {index}");

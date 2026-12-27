@@ -510,13 +510,13 @@ enum Entry {
 }
 
 /// Cuts ranked entries down to the limit of each group.
-type Limiter = fn(Vec<Entry>, &[Section], usize, &FxHashSet<usize>) -> Vec<Entry>;
+type Limiter = fn(Vec<Entry>, &[Section], usize, &sagui_core::map::Set<usize>) -> Vec<Entry>;
 
 fn limit(
     ranked: Vec<Entry>,
     sections: &[Section],
     rows: usize,
-    expanded: &FxHashSet<usize>,
+    expanded: &sagui_core::map::Set<usize>,
 ) -> Vec<Entry> {
     let cut = |section: usize| sections[section].title.is_some() && !expanded.contains(&section);
     let mut counts = vec![0; sections.len()];
@@ -673,7 +673,7 @@ struct Session {
     /// Whether the user moved the highlight since the search text changed.
     moved_by_user: Cell<bool>,
     /// Sections listed beyond their limit.
-    expanded: RefCell<FxHashSet<usize>>,
+    expanded: RefCell<sagui_core::map::Set<usize>>,
     /// The section just expanded, whose first new entry takes the highlight.
     reveal: Cell<Option<usize>>,
     /// Counts the moves of the highlight made by the search box.
@@ -789,7 +789,7 @@ struct Model {
     listed: Option<(String, Vec<u64>, usize)>,
     names: Vec<(&'static str, String)>,
     /// The text at the end of each row and its width, by row id.
-    ends: RefCell<rustc_hash::FxHashMap<u64, (String, f64)>>,
+    ends: RefCell<sagui_core::map::Map<u64, (String, f64)>>,
 }
 
 impl Model {
@@ -826,7 +826,7 @@ impl Model {
     /// Lists the entries with an id each, which a result keeps when it is found
     /// again.
     fn identify(&self, entries: Vec<Entry>) -> Vec<(u64, Entry)> {
-        let mut seen = FxHashSet::default();
+        let mut seen = sagui_core::map::Set::default();
         let identify = |entry: Entry| {
             let mut id = match &entry {
                 Entry::Item { item, section } => match (item.command, item.entry.key) {

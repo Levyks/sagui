@@ -15,7 +15,6 @@
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -559,7 +558,7 @@ type OnTap = Box<dyn FnMut(u32)>;
 thread_local! {
     static HOST: RefCell<Option<Rc<dyn SystemHost>>> = const { RefCell::new(None) };
     static NEXT: Cell<u64> = const { Cell::new(1) };
-    static WAITING: RefCell<HashMap<u64, Box<dyn Any>>> = RefCell::default();
+    static WAITING: RefCell<crate::map::Map<u64, Box<dyn Any>>> = RefCell::default();
     static ON_TAP: RefCell<Option<OnTap>> = const { RefCell::new(None) };
     /// Taps that came before anyone listened, such as the one that started the app.
     static TAPS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
