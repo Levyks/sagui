@@ -47,7 +47,12 @@ type Spinner = (
     fn(&mut PaintCx<'_>, Point, f64, f64, Color),
 );
 
-pub struct Button {
+/// See [`button`].
+pub struct Button(Box<ButtonParts>);
+boxed_builder!(Button, ButtonParts);
+
+#[doc(hidden)]
+pub struct ButtonParts {
     variant: ButtonVariant,
     destructive: bool,
     style: Option<ButtonPainter>,
@@ -115,7 +120,7 @@ impl IntoButton for sagui_core::command::UiAction {
 }
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 fn plain(text: impl IntoTextSource) -> Button {
-    Button {
+    Button(Box::new(ButtonParts {
         variant: ButtonVariant::Secondary,
         style: None,
         content: None,
@@ -137,7 +142,7 @@ fn plain(text: impl IntoTextSource) -> Button {
         failure: None,
         icon_only: false,
         on_click: None,
-    }
+    }))
 }
 
 /// A square button that shows only `icon`. `name` is required: it is the
@@ -162,11 +167,9 @@ pub fn icon_button(icon: Icon, name: impl IntoTextSource) -> Button {
 /// Creates a button whose label follows a message in the tree's active locale.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn localized_button(message: Message) -> Button {
-    Button {
-        modifiers: Default::default(),
-        text_key: Some(message),
-        ..button("")
-    }
+    let mut button = button("");
+    button.text_key = Some(message);
+    button
 }
 
 impl Button {
@@ -422,7 +425,7 @@ impl View for Button {
                 Some(key) => tree.localization().message(key).to_owned(),
                 None => String::new(),
             };
-            let action = self.action;
+            let action = self.action.take();
             let mut children = SmallVec::new();
             if let Some(content) = self.content.take() {
                 children.push(content.build(tree));

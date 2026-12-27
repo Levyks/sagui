@@ -45,6 +45,24 @@ macro_rules! common_limit {
         }
     )*};
 }
+/// Makes `$name` hold its fields, `$parts`, in one box. A chain of modifiers then moves
+/// a pointer, and what a panic in the middle of it has to clean up is one call: with the
+/// fields by value both are repeated in the application for each builder it writes.
+macro_rules! boxed_builder {
+    ($name:ident, $parts:ident) => {
+        impl std::ops::Deref for $name {
+            type Target = $parts;
+            fn deref(&self) -> &$parts {
+                &self.0
+            }
+        }
+        impl std::ops::DerefMut for $name {
+            fn deref_mut(&mut self) -> &mut $parts {
+                &mut self.0
+            }
+        }
+    };
+}
 macro_rules! common_modifiers {
     () => {
         common_limit!(min_width max_height);

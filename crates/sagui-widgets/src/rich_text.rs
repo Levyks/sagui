@@ -120,7 +120,11 @@ static_text_reactive!(TextWrapping, TextTrimming, TextAlignment);
 
 /// Multi-line capable text display with wrapping, ellipsis trimming, alignment, optional
 /// `_` mnemonic underlining (`AccessText`), and click-to-copy selection.
-pub struct TextBlock {
+pub struct TextBlock(Box<TextBlockParts>);
+boxed_builder!(TextBlock, TextBlockParts);
+
+#[doc(hidden)]
+pub struct TextBlockParts {
     muted: ReactiveProp<bool>,
     role: TextRole,
     tone: Tone,
@@ -159,7 +163,7 @@ type MountSelectable = fn(&mut UiTree, TextBlockWidget, ReactiveProp<bool>) -> N
 
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn text_block(text: impl IntoTextSource) -> TextBlock {
-    TextBlock {
+    TextBlock(Box::new(TextBlockParts {
         muted: false.into_reactive(),
         role: TextRole::Body,
         tone: Tone::Plain,
@@ -185,7 +189,7 @@ pub fn text_block(text: impl IntoTextSource) -> TextBlock {
         underline: ReactiveProp::Static(false),
         strikethrough: ReactiveProp::Static(false),
         selectable: None,
-    }
+    }))
 }
 
 /// Shorthand for a mnemonic-enabled `AccessText` (`"_File"` underlines `'F'`).
@@ -544,7 +548,8 @@ impl View for TextBlock {
         font.italic = self.italic;
         font.tabular = self.tabular;
         let selectable = self.selectable.take();
-        let (report, attach) = self.tip.map(|make| make()).unzip();
+        let tip = self.tip;
+        let (report, attach) = tip.map(|make| make()).unzip();
         let id = {
             let widget = TextBlockWidget {
                 muted: false,
