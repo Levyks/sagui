@@ -76,7 +76,8 @@ struct Frame {
 
 fn element(document: &Document, tag: &str, style: &str) -> Result<HtmlElement, JsValue> {
     let element = document.create_element(tag)?.dyn_into::<HtmlElement>()?;
-    element.set_attribute("style", style)?;
+    // A style attribute would need `unsafe-inline` in the policy of the page.
+    element.style().set_css_text(style);
     Ok(element)
 }
 
@@ -121,13 +122,12 @@ impl Frame {
             "div",
             "position:absolute;visibility:hidden;margin:0;padding:0;border:0",
         )?;
-        let frame = document
-            .create_element("iframe")?
-            .dyn_into::<HtmlIFrameElement>()?;
-        frame.set_attribute(
-            "style",
+        let frame = element(
+            &document,
+            "iframe",
             "display:block;width:100%;height:100%;border:0;margin:0",
-        )?;
+        )?
+        .dyn_into::<HtmlIFrameElement>()?;
         frame.set_attribute("referrerpolicy", "strict-origin-when-cross-origin")?;
         let sentinel = || {
             let e = element(

@@ -227,6 +227,7 @@ pub struct NavigationView {
     items: ReactiveProp<Vec<NavItem>>,
     footer_items: Option<ReactiveProp<Vec<NavItem>>>,
     header: Option<PartBuilder>,
+    header_beside: bool,
     footer: Option<PartBuilder>,
     /// What the header and the footer are drawn on, set with either of them.
     backdrop: Option<Backdrop>,
@@ -301,6 +302,7 @@ impl NavigationView {
             items,
             footer_items: None,
             header: None,
+            header_beside: false,
             footer: None,
             backdrop: None,
             content: None,
@@ -355,6 +357,22 @@ impl NavigationView {
     ) -> Self {
         self.header = Some(Box::new(move |tree, folded| view(folded).build(tree)));
         self.backdrop = Some(parts::backdrop);
+        self
+    }
+
+    /// Puts the [`header`](Self::header) in the row of the pane button, beside it,
+    /// instead of under it. While the pane is folded to icons it is under the button.
+    ///
+    /// ```
+    /// use sagui_widgets::{label, nav_item, navigation_view};
+    /// use sagui_core::reactive::signal;
+    /// navigation_view(signal(0), vec![nav_item("Home", label("..."))])
+    ///     .header(|_| label("Meters"))
+    ///     .header_beside_button();
+    /// ```
+    #[inline(never)]
+    pub fn header_beside_button(mut self) -> Self {
+        self.header_beside = true;
         self
     }
 
@@ -478,6 +496,7 @@ struct NavigationViewWidget {
     page_count: usize,
     shade: Option<(NodeId, Rc<Shade>)>,
     header: Option<NodeId>,
+    header_beside: bool,
     footer: Option<NodeId>,
     header_h: f64,
     footer_h: f64,
@@ -580,6 +599,7 @@ impl View for NavigationView {
                         page_count: pages,
                         shade,
                         header,
+                        header_beside: self.header_beside,
                         footer,
                         header_h: 0.0,
                         footer_h: 0.0,
@@ -977,15 +997,16 @@ impl Widget for NavigationViewWidget {
             content_sz = cx.measure_child(child, BoxConstraints::loose(content_max));
         }
         // The header and the footer are as wide as the pane is going to be.
-        let width = (self.part_width() - look.margin * 2.0).max(0.0);
-        let limits = BoxConstraints {
-            min: Size::new(width, 0.0),
-            max: Size::new(width, constraints.max.height),
+        let mut measure = |id: Option<NodeId>, width: f64| {
+            let limits = BoxConstraints {
+                min: Size::new(width, 0.0),
+                max: Size::new(width, constraints.max.height),
+            };
+            id.map_or(0.0, |id| cx.measure_child(id, limits).height)
         };
-        let mut measure =
-            |id: Option<NodeId>| id.map_or(0.0, |id| cx.measure_child(id, limits).height);
-        self.header_h = measure(self.header);
-        self.footer_h = measure(self.footer);
+        self.header_h = measure(self.header, self.header_width());
+        let width = (self.part_width() - look.margin * 2.0).max(0.0);
+        self.footer_h = measure(self.footer, width);
         let min_h = self.least_height();
         let w = if constraints.max.width.is_finite() {
             constraints.max.width

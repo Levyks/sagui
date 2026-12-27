@@ -214,18 +214,22 @@ impl Widget for DockPanelWidget {
         let mut max_h = 0.0_f64;
 
         let count = children.len();
+        let last = children.iter().rposition(|&child| cx.participates(child));
         for (i, &child) in children.iter().enumerate() {
             let is_fill = self.last_child_fill && i + 1 == count;
             let child_constraints = BoxConstraints::loose(Size::new(avail_w, avail_h));
             let desired = cx.measure_child(child, child_constraints);
             self.child_sizes.push(desired);
+            if !cx.participates(child) {
+                continue;
+            }
 
             if is_fill {
                 max_w = max_w.max(used_w + desired.width);
                 max_h = max_h.max(used_h + desired.height);
             } else {
                 let dock = self.docks.get(i).copied().unwrap_or(Dock::Left);
-                let gap = if i + 1 < count { self.spacing } else { 0.0 };
+                let gap = if Some(i) < last { self.spacing } else { 0.0 };
                 match dock {
                     Dock::Left | Dock::Right => {
                         max_h = max_h.max(used_h + desired.height);
@@ -253,7 +257,12 @@ impl Widget for DockPanelWidget {
         let mut bottom = (bounds.y1 - self.padding.y1).max(top);
 
         let count = children.len();
+        let last = children.iter().rposition(|&child| cx.participates(child));
         for (i, &child) in children.iter().enumerate() {
+            if !cx.participates(child) {
+                cx.arrange_child(child, Rect::ZERO);
+                continue;
+            }
             let is_fill = self.last_child_fill && i + 1 == count;
             let desired = self.child_sizes.get(i).copied().unwrap_or(Size::ZERO);
             let rem_w = (right - left).max(0.0);
@@ -263,7 +272,7 @@ impl Widget for DockPanelWidget {
                 Rect::new(left, top, right, bottom)
             } else {
                 let dock = self.docks.get(i).copied().unwrap_or(Dock::Left);
-                let gap = if i + 1 < count { self.spacing } else { 0.0 };
+                let gap = if Some(i) < last { self.spacing } else { 0.0 };
                 match dock {
                     Dock::Left => {
                         let w = desired.width.min(rem_w);

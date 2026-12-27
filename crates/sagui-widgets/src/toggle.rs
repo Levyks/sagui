@@ -94,9 +94,8 @@ struct ToggleSwitchWidget {
     cached_on: bool,
     font_size_prop: Option<ReactiveProp<f64>>,
     font_size: Option<f64>,
-    scale: f64,
     layout_changed: bool,
-    text_size: Size,
+    label: crate::chrome::Choice,
     knob: Transition,
     hover: Transition,
     /// Set while there is an error to show.
@@ -123,9 +122,8 @@ impl View for ToggleSwitch {
                 cached_on: initial,
                 font_size_prop: self.font_size,
                 font_size: None,
-                scale: 1.0,
                 layout_changed: false,
-                text_size: Size::ZERO,
+                label: Default::default(),
                 knob: Default::default(),
                 hover: Default::default(),
                 invalid: Default::default(),
@@ -139,10 +137,6 @@ impl View for ToggleSwitch {
 }
 
 impl ToggleSwitchWidget {
-    fn text_font(&self, theme: &Theme) -> f64 {
-        self.font_size
-            .unwrap_or_else(|| f64::from(theme.typography.body.size))
-    }
     fn flip(&mut self, cx: &mut Cx<'_>) {
         self.on.update(|v| *v = !*v);
         cx.request_paint();
@@ -227,18 +221,17 @@ impl Widget for ToggleSwitchWidget {
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        let theme = *cx.theme();
-        let track = track_size(&theme);
-        self.scale = cx.dpi_scale();
-        self.text_size = cx.measure_text(&self.text, self.text_font(&theme));
-        constraints.constrain(Size::new(
-            track.width + f64::from(theme.check.gap) + self.text_size.width,
-            crate::chrome::labelled_height(
-                &theme,
-                self.text_size.height.max(track.height),
-                &self.text,
-            ),
-        ))
+        let mark = track_size(cx.theme());
+        self.label
+            .measure(cx, &self.text, self.font_size, mark, constraints)
+    }
+
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        self.label.control_box(size)
+    }
+
+    fn unfit_width(&self) -> f64 {
+        self.label.unfit_width()
     }
 
     fn paint_bounds(&self, bounds: Rect) -> Rect {
@@ -248,7 +241,7 @@ impl Widget for ToggleSwitchWidget {
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
         let size = track_size(&theme);
-        let center = crate::chrome::mark_center(bounds, size.width, size.height, self.scale);
+        let center = self.label.mark_center(bounds);
         let track = Rect::from_center_size(center, size);
         let radius = size.height * 0.5;
         let on = self.cached_on;
@@ -281,20 +274,7 @@ impl Widget for ToggleSwitchWidget {
             crate::chrome::focus_ring(cx, track, radius as f32);
         }
 
-        let color = if state.contains(NodeFlags::DISABLED) {
-            theme.colors.disabled_text
-        } else {
-            theme.colors.text
-        };
-        crate::chrome::choice_text(
-            cx,
-            bounds,
-            size.width + f64::from(theme.check.gap),
-            &self.text,
-            self.text_size,
-            self.text_font(&theme),
-            color,
-        );
+        self.label.paint_text(cx, bounds, state);
     }
 
     fn event(

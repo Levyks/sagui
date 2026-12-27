@@ -1053,17 +1053,12 @@ impl Inner {
             return fitted;
         }
         let measure = |s: &str| cx.measure_text_styled(s, size, font).width;
-        let mut lines = Vec::new();
         let mut cut = false;
-        if wrap {
-            for part in full.split('\n') {
-                let joined = crate::rich_text::collapsed(part);
-                let ranges = sagui_core::line_break::wrap(&joined, true, &|s| measure(s) <= avail);
-                lines.extend(ranges.into_iter().map(|r| joined[r].to_string()));
-            }
+        let lines = if wrap {
+            crate::rich_text::broken(&full, true, &|s| measure(s) <= avail)
         } else {
-            lines.push(full.replace('\n', " "));
-        }
+            vec![full.replace('\n', " ")]
+        };
         let lines = lines
             .into_iter()
             .map(|line| {

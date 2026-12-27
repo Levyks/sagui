@@ -63,6 +63,10 @@ whether the pane is folded, so it can show a short form. Read that inside
 header, the footer items and the footer stay. In a window too short for the
 header and footer alone, the items get no room.
 
+`header_beside_button` puts the header in the row of the pane button instead of
+under it, which suits a small logo and a name. Folded to icons it is under the
+button.
+
 A badge is hidden while the pane is folded. Its tone says nothing to a screen
 reader, so let the text say it. A folded item shows its name beside it, under
 the pointer and at the keyboard highlight. `compact_width` sets how wide the

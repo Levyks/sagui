@@ -371,6 +371,7 @@ impl Widget for GridWidget {
         let mut auto_rows = vec![0.0_f64; num_rows];
 
         // Pass 1: measure children for Auto/Star intrinsic hints.
+        let mut widths = Vec::with_capacity(children.len());
         for (idx, &child) in children.iter().enumerate() {
             let p = self.placements[idx];
             let r = p.row.min(num_rows - 1);
@@ -392,6 +393,7 @@ impl Widget for GridWidget {
                 f64::INFINITY
             };
             let size = cx.measure_child(child, BoxConstraints::loose(Size::new(max_w, max_h)));
+            widths.push(size.width);
             if p.col_span == 1 {
                 auto_cols[c] = auto_cols[c].max(size.width);
             }
@@ -404,6 +406,18 @@ impl Widget for GridWidget {
         let inner_h = (constraints.max.height - self.padding.y_value()).max(0.0);
         self.measured_col_widths =
             resolve_tracks(&self.cols, &auto_cols, inner_w, self.col_spacing);
+        // Text that gets less than its width may wrap, and its row be taller for it.
+        for (idx, &child) in children.iter().enumerate() {
+            let p = self.placements[idx];
+            let r = p.row.min(num_rows - 1);
+            let width = self
+                .cell_size(p, &self.measured_col_widths, &auto_rows)
+                .width;
+            if p.row_span == 1 && self.rows[r] == GridLength::Auto && width < widths[idx] - 0.01 {
+                let room = BoxConstraints::loose(Size::new(width, f64::INFINITY));
+                auto_rows[r] = auto_rows[r].max(cx.measure_child(child, room).height);
+            }
+        }
         self.measured_row_heights =
             resolve_tracks(&self.rows, &auto_rows, inner_h, self.row_spacing);
 

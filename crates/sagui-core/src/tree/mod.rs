@@ -549,6 +549,15 @@ impl<'a> TreeLayoutCx<'a> {
         size
     }
 
+    /// How much of something `width` wide is cut off within `constraints`, for
+    /// [`Widget::unfit_width`]. Zero in a cell of a table, which cuts what is in it.
+    pub fn cut_off(&self, width: f64, constraints: BoxConstraints) -> f64 {
+        if self.tree.squeeze.is_some() {
+            return 0.0;
+        }
+        (width - constraints.max.width).max(0.0)
+    }
+
     /// Set while measuring under [`measure_squeezed`](Self::measure_squeezed).
     #[doc(hidden)]
     pub fn squeeze(&self) -> Option<Squeeze> {
@@ -1449,6 +1458,22 @@ impl Node {
     /// Whether it takes part in the layout of its parent.
     fn participates(&self) -> bool {
         self.props.cached_visible && self.widget.as_ref().is_none_or(|w| !w.is_collapsed())
+    }
+
+    /// Whether it is as wide and as tall as it measured, at a side or the middle of
+    /// the slot its parent gives it. One with a size or a maximum goes up to that, and
+    /// one that fills the width of a column fills the slot.
+    #[inline(never)]
+    fn keeps_own_size(&self) -> (bool, bool) {
+        let p = &self.props;
+        let stretch = crate::style::Alignment::Stretch;
+        (
+            p.h_align != stretch
+                && p.width.is_none()
+                && p.max_width.is_none()
+                && !self.fills_width(),
+            p.v_align != stretch && p.height.is_none() && p.max_height.is_none(),
+        )
     }
 
     /// Whether a column gives it all of its width.

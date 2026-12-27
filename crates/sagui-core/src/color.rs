@@ -166,9 +166,46 @@ impl Brush {
     }
 }
 
+impl From<LinearGradient> for Brush {
+    fn from(gradient: LinearGradient) -> Self {
+        Self::LinearGradient(gradient)
+    }
+}
+
+impl From<RadialGradient> for Brush {
+    fn from(gradient: RadialGradient) -> Self {
+        Self::RadialGradient(gradient)
+    }
+}
+
 impl From<Color> for Brush {
     #[inline]
     fn from(color: Color) -> Self {
         Self::Solid(color)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_gradient_is_a_brush() {
+        let stops = vec![GradientStop {
+            offset: 0.0,
+            color: Color::BLACK,
+        }];
+        let linear = LinearGradient {
+            start: Point::ORIGIN,
+            end: Point::new(1.0, 0.0),
+            stops: stops.clone(),
+        };
+        let radial = RadialGradient {
+            center: Point::ORIGIN,
+            radius: 1.0,
+            stops,
+        };
+        assert_eq!(Brush::from(linear.clone()), Brush::LinearGradient(linear));
+        assert_eq!(Brush::from(radial.clone()), Brush::RadialGradient(radial));
     }
 }

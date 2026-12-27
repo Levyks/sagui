@@ -444,3 +444,177 @@ fn containers_nest_deeply() {
     let ui = TestHarness::new(page).with_size(4000., 9000.);
     assert_eq!(ui.drawn_texts().len(), 67);
 }
+
+/// Where each text is drawn.
+fn places(size: (u32, u32), view: impl View + 'static) -> Vec<(String, f64, f64)> {
+    let ui = TestApp::builder().size(size.0, size.1).mount(move || view);
+    let runs = ui.text_runs().into_iter();
+    runs.map(|run| (run.text, run.bounds.x0, run.bounds.y0))
+        .collect()
+}
+
+#[test]
+fn a_hidden_child_takes_no_gap_and_no_cell() {
+    let hidden = || show(false, badge("no"));
+    macro_rules! same {
+        ($make:expr) => {{
+            let make = $make;
+            let with = make(vec![
+                hidden().boxed(),
+                badge("A").boxed(),
+                hidden().boxed(),
+                badge("B").visible(false).boxed(),
+                badge("C").boxed(),
+                hidden().boxed(),
+            ]);
+            let without = make(vec![badge("A").boxed(), badge("C").boxed()]);
+            assert_eq!(places((300, 200), with), places((300, 200), without));
+        }};
+    }
+    type Views = Vec<AnyView>;
+    same!(|views: Views| wrap_panel(views).gap(8).boxed());
+    same!(|views: Views| wrap_panel(views).gap(8).align_controls().boxed());
+    same!(|views: Views| uniform_grid(views).columns(2).spacing(8.0).boxed());
+    same!(|views: Views| uniform_grid(views).spacing(8.0).boxed());
+    same!(|views: Views| uniform_grid(views)
+        .min_column_width(100.0)
+        .spacing(8.0)
+        .boxed());
+    same!(|views: Views| tool_bar(views).gap(8.0).boxed());
+    same!(|views: Views| button_group(views).boxed());
+
+    // The items of a `for_each`, by whether they show.
+    let items = |all: bool| {
+        let items = if all { vec![0, 1, 0, 2, 0] } else { vec![1, 2] };
+        for_each(items, |_, n: &i32| show(*n > 0, badge(format!("{n}"))))
+    };
+    let at = |view: AnyView| places((300, 200), view);
+    assert_eq!(at(items(true).boxed()), at(items(false).boxed()));
+    let row = |all| items(all).horizontal(8.0).boxed();
+    assert_eq!(at(row(true)), at(row(false)));
+    let wrapped = |all| items(all).wrap(8.0, 8.0).boxed();
+    assert_eq!(at(wrapped(true)), at(wrapped(false)));
+
+    let with = dock_panel((
+        text("side").dock_left(),
+        hidden().dock_left(),
+        text("top").dock_top(),
+        show(false, text("no")).dock_bottom(),
+        text("rest"),
+    ));
+    let without = dock_panel((
+        text("side").dock_left(),
+        text("top").dock_top(),
+        text("rest"),
+    ));
+    assert_eq!(
+        places((300, 200), with.spacing(8.0)),
+        places((300, 200), without.spacing(8.0))
+    );
+}
+
+#[test]
+fn a_hidden_button_of_a_group_leaves_no_line_and_no_room() {
+    let shown = signal(true);
+    let mut ui = TestApp::builder().size(300, 100).mount(move || {
+        col![button_group((
+            button("Day").on_click(|| {}),
+            button("Week").on_click(|| {}).visible(shown),
+            button("Month").on_click(|| {}),
+        ))]
+    });
+    let lines = |ui: &TestApp| {
+        let commands = ui.commands().iter();
+        commands
+            .filter(|c| matches!(c, sagui::core::render::RenderCommand::DrawLine { .. }))
+            .count()
+    };
+    let before = (lines(&ui), ui.button("Month").bounds().x0);
+    shown.set(false);
+    ui.pump_frame();
+    assert_eq!(lines(&ui) + 1, before.0);
+    assert!(ui.button("Month").bounds().x0 < before.1 - 20.0);
+}
+
+#[test]
+fn an_alignment_and_a_margin_count_in_every_slot() {
+    use sagui::core::{geometry::Rect, style::Alignment::*};
+    // The box of the view, and its size on its own.
+    let place = |make: &dyn Fn(AnyView) -> AnyView, view: AnyView| {
+        let view = make(view.test_id("it").boxed());
+        let mut ui = TestApp::builder().size(400, 300).mount(move || view);
+        ui.expect_no_overflow();
+        ui.by_test_id("it").bounds()
+    };
+    let own = {
+        let mut ui = TestApp::builder()
+            .size(400, 300)
+            .mount(|| col![row![text("middle").test_id("it")]]);
+        ui.by_test_id("it").bounds().size()
+    };
+    // Each gives its child all of the area on the right.
+    type Slot = (&'static str, Box<dyn Fn(AnyView) -> AnyView>, Rect);
+    let whole = Rect::new(0.0, 0.0, 400.0, 300.0);
+    let slots: Vec<Slot> = vec![
+        ("root", Box::new(|v| v), whole),
+        (
+            "rest of a dock",
+            Box::new(|v| dock![spacer().height(40).dock_top(), v].boxed()),
+            Rect::new(0.0, 40.0, 400.0, 300.0),
+        ),
+        ("stack", Box::new(|v| stack![v].boxed()), whole),
+        (
+            "show in a flexible border",
+            Box::new(|v| {
+                col![border(show(true, v)).padding(10).flex(1)]
+                    .stretch()
+                    .boxed()
+            }),
+            Rect::new(10.0, 10.0, 390.0, 290.0),
+        ),
+        (
+            "splitter",
+            Box::new(|v| vsplitter(signal(0.5), v, text("below")).boxed()),
+            Rect::new(0.0, 0.0, 400.0, 149.5),
+        ),
+    ];
+    for (name, make, slot) in &slots {
+        for (at, along) in [(Start, 0.0), (Center, 0.5), (End, 1.0)] {
+            let view = text("middle").align_self(at, at).margin(5).boxed();
+            let found = place(make, view);
+            let x = slot.x0 + 5.0 + (slot.width() - 10.0 - own.width) * along;
+            let y = slot.y0 + 5.0 + (slot.height() - 10.0 - own.height) * along;
+            let near = (found.x0 - x).abs() < 1.5 && (found.y0 - y).abs() < 1.5;
+            assert!(near, "{name} {at:?}: {found:?}, wanted {x} {y}");
+            let same = (found.width() - own.width).abs() + (found.height() - own.height).abs();
+            assert!(same < 0.01, "{name} {at:?}: {found:?}");
+        }
+        // One without a side fills the slot, and so does a field.
+        let filled = place(make, text("middle").boxed());
+        assert!((filled.width() - slot.width()).abs() < 1.0, "{name}");
+        assert!((filled.height() - slot.height()).abs() < 4.0, "{name}");
+        let field = text_box(signal(String::new())).align_self(Center, Center);
+        let field = place(make, field.boxed());
+        if *name != "stack" {
+            assert!((field.width() - slot.width()).abs() < 1.0, "{name}");
+        }
+        assert!(field.height() < 60.0, "{name}");
+    }
+
+    // A docked child across its edge, and a flexible one along its row or column.
+    let docked = |v: AnyView| dock![v.dock_top(), spacer()].boxed();
+    let found = place(&docked, text("middle").h_align(End).boxed());
+    assert_eq!((found.x1, found.y0), (400.0, 0.0));
+    let docked = |v: AnyView| dock![v.dock_left(), spacer()].boxed();
+    let found = place(&docked, text("middle").v_align(End).boxed());
+    assert_eq!((found.x0, found.y1), (0.0, 300.0));
+    let row = |v: AnyView| row![spacer().width(100), v].boxed();
+    let found = place(&row, text("middle").h_align(End).flex(1).boxed());
+    assert_eq!(
+        (found.x1, found.width().round()),
+        (400.0, own.width.round())
+    );
+    let column = |v: AnyView| col![spacer().height(100), v].boxed();
+    let found = place(&column, text("middle").v_align(End).flex(1).boxed());
+    assert_eq!((found.y1, found.height()), (300.0, own.height));
+}

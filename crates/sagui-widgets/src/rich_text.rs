@@ -435,7 +435,7 @@ pub(crate) fn wrap_lines(
 ) -> Vec<String> {
     let breaker = breaker.filter(|_| wrapping != TextWrapping::NoWrap && max_width.is_finite());
     let Some(breaker) = breaker else {
-        return text.lines().map(ToString::to_string).collect();
+        return text.lines().map(untabbed).collect();
     };
     let fits = |s: &str| measure(s) <= max_width + FIT_TOLERANCE;
     breaker(text, wrapping == TextWrapping::Wrap, &fits)
@@ -446,25 +446,16 @@ pub(crate) fn wrap_lines(
 pub(crate) fn broken(text: &str, split: bool, fits: &dyn Fn(&str) -> bool) -> Vec<String> {
     let mut lines = Vec::new();
     for para in text.split('\n') {
-        let joined = collapsed(para);
-        let ranges = line_break::wrap(&joined, split, fits);
-        lines.extend(ranges.into_iter().map(|r| joined[r].to_string()));
+        let para = untabbed(para);
+        let ranges = line_break::wrap(&para, split, fits);
+        lines.extend(ranges.into_iter().map(|r| para[r].to_string()));
     }
     lines
 }
 
-/// `text` with each run of the spaces that may break made one space, and none at the ends.
-pub(crate) fn collapsed(text: &str) -> String {
-    let mut joined = String::with_capacity(text.len());
-    for word in text.split(line_break::is_break_space) {
-        if !word.is_empty() {
-            if !joined.is_empty() {
-                joined.push(' ');
-            }
-            joined.push_str(word);
-        }
-    }
-    joined
+/// A tab as spaces, since a font has nothing to draw for it.
+fn untabbed(line: &str) -> String {
+    line.replace('\t', "    ")
 }
 
 /// Byte offset of the end of every char of `text`.
@@ -561,6 +552,8 @@ struct TextBlockWidget {
     /// Whether any line was shortened at the last measure.
     shortened: bool,
     report: Option<CutTip>,
+    /// How far a line reaches past the bounds, without a tooltip to say so.
+    unfit: f64,
 }
 
 impl TextBlock {
@@ -604,6 +597,7 @@ impl View for TextBlock {
                 own_line_height: None,
                 shortened: false,
                 report,
+                unfit: 0.0,
             };
             match selectable {
                 Some((on, mount)) => mount(tree, widget, on),
@@ -735,6 +729,11 @@ impl Widget for TextBlockWidget {
             .map(|line| line.width)
             .fold(0.0_f64, f64::max);
         let total_h = (self.cached_lines.len().max(1) as f64) * self.line_height;
+        self.unfit = if self.report.is_some() {
+            0.0
+        } else {
+            cx.cut_off(max_w + self.padding.x_value(), constraints)
+        };
         constraints.constrain(Size::new(
             max_w + self.padding.x_value(),
             total_h + self.padding.y_value(),
@@ -751,6 +750,10 @@ impl Widget for TextBlockWidget {
             || self.cached_lines.iter().any(|line| line.width > width)
             || self.cached_lines.len() as f64 * self.line_height > height;
         report(cut.then_some(self.display_text.as_str()));
+    }
+
+    fn unfit_width(&self) -> f64 {
+        self.unfit
     }
 
     fn control_box(&self, size: Size) -> (f64, f64) {
@@ -853,6 +856,10 @@ impl Selectable {
 impl Widget for Selectable {
     fn control_box(&self, size: Size) -> (f64, f64) {
         self.text.control_box(size)
+    }
+
+    fn unfit_width(&self) -> f64 {
+        self.text.unfit_width()
     }
 
     fn localization_changed(&mut self, localization: &Localization) {
@@ -1434,6 +1441,23 @@ mod wrap_tests {
     }
 
     #[test]
+    fn a_line_keeps_the_spaces_it_starts_with_and_those_inside() {
+        let wrap = |text, width| wrap(text, width, TextWrapping::Wrap);
+        assert_eq!(
+            wrap("{\n  \"order\": 1\n}", 20),
+            ["{", "  \"order\": 1", "}"]
+        );
+        assert_eq!(wrap("\ta:   1\r\n b", 20), ["    a:   1", " b"]);
+        // Where a line was wrapped, the spaces go.
+        assert_eq!(wrap("  one   two  ", 6), ["  one", "two"]);
+        // A word too long is split beside them.
+        assert_eq!(wrap("  abcdefgh", 6), ["  abcd", "efgh"]);
+        // Without room for a letter beside them they go too.
+        assert_eq!(wrap("        ab", 6), ["ab"]);
+        assert_eq!(wrap("   ", 2), [""]);
+    }
+
+    #[test]
     fn random_text_keeps_every_letter_and_stays_within_the_width() {
         const PIECES: [&str; 20] = [
             "a",
@@ -1485,23 +1509,22 @@ mod wrap_tests {
             );
             // Every letter is kept, in order, and no line ends inside a grapheme or
             // next to a no-break character.
-            let joined = super::collapsed(&text);
             let starts: sagui_core::map::Set<usize> =
-                joined.grapheme_indices(true).map(|(i, _)| i).collect();
+                text.grapheme_indices(true).map(|(i, _)| i).collect();
             let mut at = 0;
             for line in lines.iter().filter(|l| !l.is_empty()) {
-                let from = at + joined[at..].find(line.as_str()).expect(&context);
-                assert!(joined[at..from].trim().is_empty(), "{context}");
+                let from = at + text[at..].find(line.as_str()).expect(&context);
+                assert!(text[at..from].trim().is_empty(), "{context}");
                 at = from + line.len();
                 assert!(starts.contains(&from), "{context}");
-                assert!(at == joined.len() || starts.contains(&at), "{context}");
+                assert!(at == text.len() || starts.contains(&at), "{context}");
                 let glue = |c| matches!(c, '\u{a0}' | '\u{2011}');
-                if from > 0 && !joined[..from].ends_with(' ') {
+                if from > 0 && !text[..from].ends_with(' ') {
                     assert!(!line.starts_with(glue), "{context}");
-                    assert!(!joined[..from].ends_with(glue), "{context}");
+                    assert!(!text[..from].ends_with(glue), "{context}");
                 }
             }
-            assert!(joined[at..].trim().is_empty(), "{context}");
+            assert!(text[at..].trim().is_empty(), "{context}");
         }
     }
 

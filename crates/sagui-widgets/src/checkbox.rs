@@ -112,8 +112,7 @@ struct CheckBoxWidget {
     font_size_prop: Option<ReactiveProp<f64>>,
     font_size: Option<f64>,
     layout_changed: bool,
-    text_size: Size,
-    scale: f64,
+    label: crate::chrome::Choice,
     hover: Transition,
     /// Set while there is an error to show.
     invalid: Rc<Cell<bool>>,
@@ -141,8 +140,7 @@ impl View for CheckBox {
                 font_size_prop: self.font_size,
                 font_size: None,
                 layout_changed: false,
-                text_size: Size::ZERO,
-                scale: 1.0,
+                label: Default::default(),
                 hover: Default::default(),
                 invalid: Default::default(),
                 style: self.style,
@@ -155,11 +153,6 @@ impl View for CheckBox {
 }
 
 impl CheckBoxWidget {
-    fn text_font(&self, theme: &sagui_core::style::Theme) -> f64 {
-        self.font_size
-            .unwrap_or_else(|| f64::from(theme.typography.body.size))
-    }
-
     fn toggle(&mut self) {
         if let Some(mixed) = &self.indeterminate
             && mixed.get()
@@ -253,18 +246,18 @@ impl Widget for CheckBoxWidget {
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        let theme = *cx.theme();
-        let box_size = f64::from(theme.check.size);
-        self.scale = cx.dpi_scale();
-        self.text_size = cx.measure_text(&self.text, self.text_font(&theme));
-        let height =
-            crate::chrome::labelled_height(&theme, self.text_size.height.max(box_size), &self.text);
-        // Leaf-control contract: never report desired size beyond the offered
-        // constraints; paint clips text overflow to the arranged bounds.
-        constraints.constrain(Size::new(
-            box_size + f64::from(theme.check.gap) + self.text_size.width,
-            height,
-        ))
+        let side = f64::from(cx.theme().check.size);
+        let mark = Size::new(side, side);
+        self.label
+            .measure(cx, &self.text, self.font_size, mark, constraints)
+    }
+
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        self.label.control_box(size)
+    }
+
+    fn unfit_width(&self) -> f64 {
+        self.label.unfit_width()
     }
 
     fn paint_bounds(&self, bounds: Rect) -> Rect {
@@ -274,7 +267,7 @@ impl Widget for CheckBoxWidget {
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
         let box_size = f64::from(theme.check.size);
-        let center = crate::chrome::mark_center(bounds, box_size, box_size, self.scale);
+        let center = self.label.mark_center(bounds);
         let check = if self.cached_indeterminate {
             CheckState::Mixed
         } else if self.cached_checked {
@@ -297,20 +290,7 @@ impl Widget for CheckBoxWidget {
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
             crate::chrome::focus_ring(cx, square, style.radius as f32);
         }
-        let color = if disabled {
-            theme.colors.disabled_text
-        } else {
-            theme.colors.text
-        };
-        crate::chrome::choice_text(
-            cx,
-            bounds,
-            box_size + f64::from(theme.check.gap),
-            &self.text,
-            self.text_size,
-            self.text_font(&theme),
-            color,
-        );
+        self.label.paint_text(cx, bounds, state);
     }
 
     fn event(

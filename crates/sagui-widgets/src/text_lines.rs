@@ -364,14 +364,14 @@ fn wrap_line(rows: &mut Vec<Row>, li: usize, line: &LineInfo, wrap: Option<f64>)
     while s < n {
         let limit = line.xs[s] + wrap_w;
         let mut fit = line.xs.partition_point(|&x| x <= limit).saturating_sub(1);
-        // A space that does not fit hangs at the end of the row.
-        if fit < n && is_break_space(line.chars[fit]) {
+        // Spaces that do not fit hang at the end of the row.
+        while fit < n && is_break_space(line.chars[fit]) {
             fit += 1;
         }
         // A cluster wider than the viewport still gets a whole row.
         let mut b = breaks.end(s, fit, true);
-        // What could not be broken ran over; the space after it goes with it.
-        if b < n && is_break_space(line.chars[b]) {
+        // What could not be broken ran over; the spaces after it go with it.
+        while b < n && is_break_space(line.chars[b]) {
             b += 1;
         }
         rows.push(Row {
@@ -484,10 +484,7 @@ mod tests {
             let mut text = String::new();
             for _ in 0..random.below(30) {
                 let piece = PIECES[random.below(PIECES.len())];
-                // A text block makes one space of a run of them.
-                if !(piece == " " && (text.is_empty() || text.ends_with(' '))) {
-                    text.push_str(piece);
-                }
+                text.push_str(piece);
             }
             let text = text.trim_end_matches(' ');
             let width = 14.0 + 7.0 * random.below(14) as f64;
@@ -495,7 +492,7 @@ mod tests {
             let mut lines = Lines::default();
             lines.rebuild(&mut shaper(&mut widths, false, false), text);
             lines.wrap(Some(width));
-            let rows: Vec<String> = lines
+            let mut rows: Vec<String> = lines
                 .rows
                 .iter()
                 .map(|r| {
@@ -504,6 +501,11 @@ mod tests {
                 })
                 .collect();
             let shown = wrap_lines(text, width, TextWrapping::Wrap, &block, Some(broken));
+            // An indentation with no room beside it is a row of the area, and no line
+            // of the block.
+            if rows.len() > 1 && rows[0].is_empty() {
+                rows.remove(0);
+            }
             assert_eq!(rows, shown, "{text:?} {width}");
             // Nothing is added or lost.
             assert_eq!(lines.lines[0].chars.iter().collect::<String>(), text);

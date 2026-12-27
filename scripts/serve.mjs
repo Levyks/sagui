@@ -2,7 +2,8 @@
 //
 // For an application with routes, `pages` answers every path without a file
 // extension with index.html, and `folder`, such as '/app/', serves the directory
-// under it, writing it into the `<base href="/">` of the page.
+// under it, writing it into the `<base href="/">` of the page. `headers` go with
+// every answer.
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {resolve, extname, sep} from 'node:path';
@@ -10,7 +11,7 @@ import {resolve, extname, sep} from 'node:path';
 const TYPES = {'.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm',
     '.css': 'text/css', '.ttf': 'font/ttf'};
 
-export async function serve(directory, port = 0, {pages = false, folder = '/'} = {}) {
+export async function serve(directory, port = 0, {pages = false, folder = '/', headers = {}} = {}) {
     const root = resolve(directory);
     const server = createServer(async (req, res) => {
         try {
@@ -25,6 +26,7 @@ export async function serve(directory, port = 0, {pages = false, folder = '/'} =
                 data = data.toString().replace('<base href="/">', `<base href="${folder}">`);
             }
             res.setHeader('Content-Type', TYPES[extname(name)] || 'application/octet-stream');
+            for (const [header, value] of Object.entries(headers)) res.setHeader(header, value);
             res.end(data);
         } catch { res.writeHead(404); res.end(); }
     });

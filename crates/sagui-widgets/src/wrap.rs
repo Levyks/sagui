@@ -174,6 +174,7 @@ impl Widget for WrapPanelWidget {
         self.child_sizes.clear();
         let max_w = (constraints.max.width - self.padding.x_value()).max(0.0);
         let child_constraints = BoxConstraints::loose(Size::new(max_w, f64::INFINITY));
+        let children = &crate::stack::measure_present(cx, children, child_constraints)[..];
 
         let mut line_w = 0.0_f64;
         let mut line_h = 0.0_f64;
@@ -220,6 +221,7 @@ impl Widget for WrapPanelWidget {
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        let children = &crate::stack::arrange_present(cx, children)[..];
         if let Some(line_up) = self.line_up {
             return (line_up.arrange)(self, cx, children, bounds);
         }

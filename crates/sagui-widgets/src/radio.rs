@@ -220,8 +220,7 @@ struct RadioButtonWidget<T: PartialEq + Clone + 'static> {
     font_size_prop: Option<ReactiveProp<f64>>,
     font_size: Option<f64>,
     layout_changed: bool,
-    text_size: Size,
-    scale: f64,
+    label: crate::chrome::Choice,
     hover: Transition,
     style: Restyle<Custom>,
 }
@@ -246,8 +245,7 @@ impl<T: PartialEq + Clone + 'static> View for RadioButton<T> {
                 font_size_prop: self.font_size,
                 font_size: None,
                 layout_changed: false,
-                text_size: Size::ZERO,
-                scale: 1.0,
+                label: Default::default(),
                 hover: Default::default(),
                 style: self.style,
             },
@@ -258,10 +256,6 @@ impl<T: PartialEq + Clone + 'static> View for RadioButton<T> {
 }
 
 impl<T: PartialEq + Clone + 'static> RadioButtonWidget<T> {
-    fn text_font(&self, theme: &Theme) -> f64 {
-        self.font_size
-            .unwrap_or_else(|| f64::from(theme.typography.body.size))
-    }
     fn choose(&mut self, cx: &mut Cx<'_>) {
         let chosen = self.selected.with(|v| *v == self.value);
         self.selected.set(self.value.clone());
@@ -310,16 +304,18 @@ impl<T: PartialEq + Clone + 'static> Widget for RadioButtonWidget<T> {
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        let theme = *cx.theme();
-        let d = f64::from(theme.check.size);
-        self.scale = cx.dpi_scale();
-        self.text_size = cx.measure_text(&self.text, self.text_font(&theme));
-        // Leaf-control contract: clamp desired size to the offered constraints;
-        // paint clips text overflow to the arranged bounds.
-        constraints.constrain(Size::new(
-            d + f64::from(theme.check.gap) + self.text_size.width,
-            crate::chrome::labelled_height(&theme, self.text_size.height.max(d), &self.text),
-        ))
+        let side = f64::from(cx.theme().check.size);
+        let mark = Size::new(side, side);
+        self.label
+            .measure(cx, &self.text, self.font_size, mark, constraints)
+    }
+
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        self.label.control_box(size)
+    }
+
+    fn unfit_width(&self) -> f64 {
+        self.label.unfit_width()
     }
 
     fn paint_bounds(&self, bounds: Rect) -> Rect {
@@ -327,33 +323,17 @@ impl<T: PartialEq + Clone + 'static> Widget for RadioButtonWidget<T> {
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
-        let theme = *cx.theme();
-        let d = f64::from(theme.check.size);
-        let disabled = state.contains(NodeFlags::DISABLED);
         let hover = self.hover.highlight(cx, state.contains(NodeFlags::HOVERED));
         radio_mark(
             cx,
-            crate::chrome::mark_center(bounds, d, d, self.scale),
+            self.label.mark_center(bounds),
             self.is_selected,
             state,
             hover,
             false,
             &self.style,
         );
-        let color = if disabled {
-            theme.colors.disabled_text
-        } else {
-            theme.colors.text
-        };
-        crate::chrome::choice_text(
-            cx,
-            bounds,
-            d + f64::from(theme.check.gap),
-            &self.text,
-            self.text_size,
-            self.text_font(&theme),
-            color,
-        );
+        self.label.paint_text(cx, bounds, state);
     }
 
     fn event(

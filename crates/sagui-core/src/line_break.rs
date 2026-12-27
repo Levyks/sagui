@@ -253,6 +253,11 @@ impl LineBreaks {
             }
             start = end;
         }
+        // The spaces a paragraph starts with stay before its first word.
+        let indent = chars.iter().take_while(|&&c| is_break_space(c)).count();
+        if indent < n {
+            ranks[indent] = ranks[indent].min(FORCED);
+        }
         Self { ranks }
     }
 
@@ -311,7 +316,8 @@ pub fn largest_fit(count: usize, guess: usize, fits: impl Fn(usize) -> bool) -> 
     lo
 }
 
-/// The byte ranges of the lines of one paragraph, without the spaces they end with.
+/// The byte ranges of the lines of one paragraph, without the spaces they end with. Those
+/// it starts with stay, unless not even a letter fits beside them.
 /// `fits` says whether a piece of it is narrow enough; `split` is as in
 /// [`LineBreaks::end`]. An empty paragraph is one empty line.
 pub fn wrap(paragraph: &str, split: bool, fits: &dyn Fn(&str) -> bool) -> Vec<Range<usize>> {

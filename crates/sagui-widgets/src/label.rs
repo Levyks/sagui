@@ -338,6 +338,8 @@ struct LabelWidget {
     /// Arranged width and the ellipsized text for it, when trimming applies.
     trimmed: Option<(f64, String)>,
     report: Option<CutTip>,
+    /// What the bounds cut off, without an ellipsis or a tooltip to say so.
+    unfit: f64,
 }
 
 impl Label {
@@ -370,6 +372,7 @@ impl View for Label {
                     trimming: crate::rich_text::TextTrimming::None,
                     trimmed: None,
                     report,
+                    unfit: 0.0,
                 },
                 SmallVec::new(),
             )
@@ -462,6 +465,12 @@ impl Widget for LabelWidget {
             self.drop = level(cx, self.font_size, &self.font, self.text_size.height);
         }
         self.trimmed = None;
+        let told = self.report.is_some() || self.trimming != crate::rich_text::TextTrimming::None;
+        self.unfit = if told {
+            0.0
+        } else {
+            cx.cut_off(self.text_size.width, constraints)
+        };
         // MewUI contract: never report a desired size larger than the offered
         // constraints; painting clips overflow so the label never inks outside its
         // arranged bounds.
@@ -494,6 +503,10 @@ impl Widget for LabelWidget {
                 self.text_size.width > width + 0.5 || self.text_size.height > bounds.height() + 0.5;
             report(cut.then_some(self.cached_text.as_str()));
         }
+    }
+
+    fn unfit_width(&self) -> f64 {
+        self.unfit
     }
 
     fn control_box(&self, size: Size) -> (f64, f64) {

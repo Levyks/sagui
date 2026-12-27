@@ -69,7 +69,7 @@ The button is busy until it is over, keeps the keyboard focus and cannot start i
 `load`, `task` and the tree's `await_children` cover most needs. For anything else, `start` runs a future without a runtime and gives its result to a closure on the UI thread, or `None` if it panicked. It returns the task, and dropping that stops the future:
 
 ```rust
-use sagui::core::task;
+use sagui::core::{reactive::on_cleanup, task};
 
 let dispatcher = ui_dispatcher().expect("a mounted view");
 let running = task::start(&dispatcher, save(draft), move |result| {

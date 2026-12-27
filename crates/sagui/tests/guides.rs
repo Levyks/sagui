@@ -1953,6 +1953,44 @@ mod following {
     }
 }
 
+/// docs/async-work.md, a future of your own, and docs/system.md, the user's clock
+mod by_hand {
+    use sagui::prelude::*;
+
+    async fn save(draft: String) -> Result<(), String> {
+        (!draft.is_empty()).then_some(()).ok_or_else(String::new)
+    }
+
+    fn saver(draft: String, saved: Signal<bool>) -> impl View {
+        use sagui::core::{reactive::on_cleanup, task};
+
+        let dispatcher = ui_dispatcher().expect("a mounted view");
+        let running = task::start(&dispatcher, save(draft), move |result| {
+            saved.set(matches!(result, Some(Ok(()))));
+        });
+        on_cleanup(move || drop(running));
+        text("Saving")
+    }
+
+    #[test]
+    fn a_future_is_started_by_hand() {
+        let saved = signal(false);
+        let _ui = sagui::headless::TestApp::builder().mount(move || saver("text".into(), saved));
+        assert!(saved.get());
+    }
+
+    #[test]
+    fn a_time_is_shown_on_the_clock_of_the_user() {
+        let _ui = sagui::headless::TestApp::builder()
+            .utc_offset(-3 * 3600)
+            .mount(|| text(""));
+        let at = 1_798_385_400;
+        let local = at + i64::from(sagui::utc_offset(at));
+        let (hour, minute) = (local.rem_euclid(86_400) / 3600, local.rem_euclid(3600) / 60);
+        assert_eq!((hour, minute), (12, 30));
+    }
+}
+
 /// The Rust in these files is copied above, so that it compiles. A change to one
 /// of the two without the other fails here. Spaces and line breaks do not count.
 #[test]
