@@ -120,8 +120,10 @@ fn build(languages: &[Language]) -> syn::Result<proc_macro2::TokenStream> {
             let found = loaded[0].0.differences(other);
             found.mistakes.into_iter().for_each(|e| fail(file, e));
             if !partial {
+                let default = &loaded[0].0.tag;
                 for (path, text) in found.missing {
-                    fail(file, format!("`{path}` is missing: {text:?}"));
+                    let there = format!("in {default} it is {text:?}");
+                    fail(file, format!("`{path}` is missing; {there}"));
                 }
             } else if !found.missing.is_empty() {
                 let paths = found.missing.into_iter().map(|(path, _)| path);
@@ -132,5 +134,31 @@ fn build(languages: &[Language]) -> syn::Result<proc_macro2::TokenStream> {
     match errors {
         Some(errors) => Err(errors),
         None => Ok(codegen::module(&loaded, &unfinished)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_message_is_told_with_the_text_of_the_default_language() {
+        let folder = std::env::temp_dir().join(format!("sagui-i18n-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = |name: &str, text: &str| {
+            let path = folder.join(name);
+            std::fs::write(&path, text).unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let default = file(
+            "pt-BR.toml",
+            "[status]\nsent = \"Enviado\"\ndelivered = \"Entregue\"",
+        );
+        let ja = file("ja.toml", "[status]\nsent = \"送信済み\"");
+        let Languages(all) = syn::parse_str(&format!("pt_br: {default:?}, ja: {ja:?}")).unwrap();
+        let error = build(&all).unwrap_err().to_string();
+        std::fs::remove_dir_all(&folder).unwrap();
+        let wanted = "`status.delivered` is missing; in pt-BR it is \"Entregue\"";
+        assert_eq!(error, format!("{ja}: {wanted}"));
     }
 }

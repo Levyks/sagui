@@ -1,5 +1,9 @@
 # Release notes
 
+## Unreleased
+
+- `sagui_i18n::load!` says which language the text beside a missing message is from: `` `status.delivered` is missing; in pt-BR it is "Entregue" ``.
+
 ## 0.6.3
 
 - The highlight and the focus ring of the pane button of a `navigation_view` with `.header_beside_button()` stay on the button. They were as wide as the pane, and the highlight hid the header.
