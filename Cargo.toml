@@ -27,7 +27,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.6.2"
+version = "0.6.3"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"
@@ -44,23 +44,23 @@ all = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
 # Internal crates
-sagui = { path = "crates/sagui", version = "0.6.2", default-features = false }
-sagui-android = { path = "crates/sagui-android", version = "0.6.2" }
-sagui-derive = { path = "crates/sagui-derive", version = "0.6.2" }
-sagui-core = { path = "crates/sagui-core", version = "0.6.2", default-features = false }
-sagui-widgets = { path = "crates/sagui-widgets", version = "0.6.2", default-features = false }
-sagui-i18n-macros = { path = "crates/sagui-i18n-macros", version = "0.6.2" }
-sagui-icons = { path = "crates/sagui-icons", version = "0.6.2" }
-sagui-headless = { path = "crates/sagui-headless", version = "0.6.2", default-features = false }
-sagui-winit = { path = "crates/sagui-winit", version = "0.6.2", default-features = false }
-sagui-wgpu = { path = "crates/sagui-wgpu", version = "0.6.2" }
-sagui-sw = { path = "crates/sagui-sw", version = "0.6.2" }
-sagui-canvas = { path = "crates/sagui-canvas", version = "0.6.2" }
-sagui-gdi = { path = "crates/sagui-gdi", version = "0.6.2" }
-sagui-d2d = { path = "crates/sagui-d2d", version = "0.6.2" }
-sagui-inspect = { path = "crates/sagui-inspect", version = "0.6.2", default-features = false }
-sagui-native = { path = "crates/sagui-native", version = "0.6.2" }
-tiny-gdi = { path = "crates/tiny-gdi", version = "0.6.2" }
+sagui = { path = "crates/sagui", version = "0.6.3", default-features = false }
+sagui-android = { path = "crates/sagui-android", version = "0.6.3" }
+sagui-derive = { path = "crates/sagui-derive", version = "0.6.3" }
+sagui-core = { path = "crates/sagui-core", version = "0.6.3", default-features = false }
+sagui-widgets = { path = "crates/sagui-widgets", version = "0.6.3", default-features = false }
+sagui-i18n-macros = { path = "crates/sagui-i18n-macros", version = "0.6.3" }
+sagui-icons = { path = "crates/sagui-icons", version = "0.6.3" }
+sagui-headless = { path = "crates/sagui-headless", version = "0.6.3", default-features = false }
+sagui-winit = { path = "crates/sagui-winit", version = "0.6.3", default-features = false }
+sagui-wgpu = { path = "crates/sagui-wgpu", version = "0.6.3" }
+sagui-sw = { path = "crates/sagui-sw", version = "0.6.3" }
+sagui-canvas = { path = "crates/sagui-canvas", version = "0.6.3" }
+sagui-gdi = { path = "crates/sagui-gdi", version = "0.6.3" }
+sagui-d2d = { path = "crates/sagui-d2d", version = "0.6.3" }
+sagui-inspect = { path = "crates/sagui-inspect", version = "0.6.3", default-features = false }
+sagui-native = { path = "crates/sagui-native", version = "0.6.3" }
+tiny-gdi = { path = "crates/tiny-gdi", version = "0.6.3" }
 
 # Core data structures & geometry
 bitflags = "2"
