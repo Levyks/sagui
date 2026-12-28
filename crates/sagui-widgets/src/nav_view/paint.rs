@@ -150,7 +150,10 @@ impl NavigationViewWidget {
 
         let rows_end = bounds.x0 + if narrow { pane_w.max(row_w) } else { pane_w };
         let widened = |rect: Rect| Rect::new(rect.x0, rect.y0, rows_end - look.margin, rect.y1);
-        button(cx, widened(self.toggle_rect(bounds)));
+        let toggle = self.toggle_rect(bounds);
+        // The rest of the row is the header's.
+        let beside = self.header_is_beside();
+        button(cx, if beside { toggle } else { widened(toggle) });
 
         // One icon column for all, so that the names line up.
         let icons = self.items.iter().any(|item| item.icon.is_some());

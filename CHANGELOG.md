@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.6.3
+
+- The highlight and the focus ring of the pane button of a `navigation_view` with `.header_beside_button()` stay on the button. They were as wide as the pane, and the highlight hid the header.
+
 ## 0.6.2
 
 - Copy and cut in a browser reach the system's clipboard on a page that is not served over HTTPS, from a button, a menu and the keyboard. The text stayed inside the application there, and nothing said so. See the [browser guide](crates/sagui/docs/wasm.md).

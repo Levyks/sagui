@@ -363,3 +363,58 @@ fn a_header_beside_the_button_saves_its_row() {
     let (mut under, mut ui) = (open(false, true), open(true, true));
     assert_eq!(centre(&mut ui, "Home"), centre(&mut under, "Home"));
 }
+
+#[test]
+fn the_pane_button_is_marked_beside_the_header_and_not_over_it() {
+    use sagui_core::render::RenderCommand;
+    // How far to the right anything around the middle of the button goes, but for the
+    // surfaces of the pane and the window.
+    let marked = |ui: &TestApp, at: Point| {
+        let commands = ui.commands().iter();
+        let rects = commands.filter_map(|command| match command {
+            RenderCommand::FillRoundedRect { rect, .. }
+            | RenderCommand::StrokeRoundedRect { rect, .. } => Some(rect.rect()),
+            _ => None,
+        });
+        let around = rects.filter(|rect| rect.contains(at));
+        around.map(|rect| rect.x1).reduce(f64::max)
+    };
+    for (width, compact) in [(1200.0, None), (1200.0, Some(64.0)), (420.0, None)] {
+        let view = acme_nav(signal(0))
+            .display_mode(PaneDisplayMode::Auto)
+            .header_beside_button();
+        let view = match compact {
+            Some(width) => view.compact_width(width),
+            None => view,
+        };
+        let mut ui = app(width, 700.0, view);
+        if width < 1000.0 {
+            // The pane opens over the page.
+            ui.button("Toggle navigation").click();
+        }
+        let name = ui.by_text("Acme").bounds();
+        let button = ui.button("Toggle navigation").center();
+        ui.move_to(button);
+        ui.pump_frame();
+        let hovered = marked(&ui, button).expect("a highlight");
+        assert!(
+            hovered <= name.x0,
+            "{width} {compact:?}: {hovered} {name:?}"
+        );
+
+        ui.move_to(Point::new(width - 10.0, 690.0));
+        if width > 1000.0 {
+            // The click above gave it the focus already.
+            ui.press_key(Key::Tab, NONE);
+        }
+        ui.press_key(Key::Home, NONE);
+        ui.press_key(Key::Up, NONE);
+        ui.pump_frame();
+        assert_eq!(current(&ui), "Toggle navigation");
+        let ring = marked(&ui, button).expect("a ring");
+        assert!(
+            ring <= name.x0 + 0.5,
+            "{width} {compact:?}: {ring} {name:?}"
+        );
+    }
+}
