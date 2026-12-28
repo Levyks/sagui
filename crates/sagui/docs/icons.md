@@ -9,7 +9,8 @@ Lucide 1.96.0, 2212 of them. Find them by name at
 sagui = { version = "0.6", features = ["icons"] }
 ```
 
-The feature is off by default.
+The feature is off by default. The icon of the application itself, in the title bar
+and the taskbar, is in [its own guide](app-icon.md).
 
 ```rust,ignore
 use sagui::icons;

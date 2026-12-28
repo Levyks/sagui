@@ -21,6 +21,7 @@ export const guides = [
     ['drag-and-drop', 'Drag and drop', 'Between views, and files from outside.'],
     ['phone', 'Views for phones', 'Pages, sheets, a bottom bar, gestures.'],
     ['desktop', 'Desktop applications', 'The window where it was, and one copy at a time.'],
+    ['app-icon', 'The application\'s icon', 'In the title bar, the taskbar and Explorer.'],
     ['system', 'System services', 'Notifications, sharing, files and folders.'],
     ['icons', 'Icons', 'The optional set, and your own.'],
     ['localization', 'Localization', 'Languages, dates and numbers.'],

@@ -125,6 +125,7 @@ fn increments() {
 | [Android](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/android.md) | build and run sagui on a phone |
 | [Views for phones](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/phone.md) | pages, sheets, a bottom bar and gestures |
 | [Desktop applications](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/desktop.md) | app id, remembered windows, one copy at a time, tray and closing |
+| [The application's icon](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/app-icon.md) | in the title bar, the taskbar and the list of applications |
 | [System services](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/system.md) | links, sharing, files, permissions and notifications on each platform |
 | [Accessibility](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/accessibility.md) | UIA/screen-reader integration — what works, what doesn't yet |
 | [Localization](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/localization.md) | live locale switching, custom catalogs, formatting rules |

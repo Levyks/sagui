@@ -252,7 +252,8 @@ impl App {
         self
     }
 
-    /// Sets the window icon from straight-alpha RGBA8 pixels.
+    /// Sets the icon of the windows from straight-alpha RGBA8 pixels, on Windows and X11.
+    /// Without it, windows on Windows show the icon of the program file.
     pub fn icon_rgba(mut self, rgba: Vec<u8>, width: u32, height: u32) -> Self {
         self.config.icon_rgba = Some((rgba, width, height));
         self

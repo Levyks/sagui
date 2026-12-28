@@ -3,6 +3,7 @@
 use super::dpi::{PhysicalPosition, PhysicalSize, Position, Size};
 use super::error::OsError;
 use super::event::KeyEvent;
+use super::icon::Icons;
 use super::keyboard::ModifiersState;
 use super::raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawWindowHandle,
@@ -32,18 +33,17 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, ReleaseCapture, SendInput, VK_MENU,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateIcon, CreateWindowExW, DestroyIcon,
-    DestroyWindow, FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx, GWL_EXSTYLE,
-    GWL_STYLE, GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowRect,
-    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, HTBOTTOM, HTBOTTOMLEFT,
-    HTBOTTOMRIGHT, HTCAPTION, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, ICON_SMALL,
-    IDC_APPSTARTING, IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW,
-    IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, IsIconic, IsWindowVisible, IsZoomed,
-    LoadCursorW, PostMessageW, RegisterClassExW, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
-    SW_SHOW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-    SetWindowTextW, ShowWindow, WM_NCLBUTTONDOWN, WM_SETICON, WNDCLASSEXW, WS_CAPTION,
-    WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DestroyWindow,
+    FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx, GWL_EXSTYLE, GWL_STYLE,
+    GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowTextLengthW,
+    GetWindowTextW, GetWindowThreadProcessId, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION,
+    HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IDC_APPSTARTING, IDC_ARROW, IDC_CROSS, IDC_HAND,
+    IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT,
+    IsIconic, IsWindowVisible, IsZoomed, LoadCursorW, PostMessageW, RegisterClassExW, SW_HIDE,
+    SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetCursor, SetForegroundWindow,
+    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, WM_NCLBUTTONDOWN, WNDCLASSEXW,
+    WS_CAPTION, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_SIZEBOX, WS_SYSMENU,
 };
 
@@ -87,29 +87,6 @@ impl CursorIcon {
         };
         // SAFETY: the name of a cursor of the system.
         unsafe { LoadCursorW(null_mut(), name) as isize }
-    }
-}
-
-impl Icon {
-    /// Zero if Windows does not take it.
-    fn load(mut self) -> isize {
-        let mut mask = Vec::with_capacity(self.rgba.len() / 4);
-        for pixel in self.rgba.as_chunks_mut::<4>().0 {
-            mask.push(!pixel[3]);
-            pixel.swap(0, 2);
-        }
-        // SAFETY: both have a value for each pixel, and are copied.
-        unsafe {
-            CreateIcon(
-                null_mut(),
-                self.width as i32,
-                self.height as i32,
-                1,
-                32,
-                mask.as_ptr(),
-                self.rgba.as_ptr(),
-            ) as isize
-        }
     }
 }
 
@@ -198,7 +175,9 @@ pub(super) struct Props {
     /// Showing it takes the focus.
     pub active: bool,
     pub cursor: isize,
-    pub icon: isize,
+    pub icons: Icons,
+    /// The icons are of the program file, which has them in several sizes.
+    pub own_icons: bool,
     pub preferred: Option<Theme>,
     pub theme: Theme,
     pub ime: bool,
@@ -294,6 +273,16 @@ impl State {
         })
     }
 
+    /// The icons of the program file in the sizes for `dpi`, unless the application gave
+    /// its own.
+    pub fn fit_icons(&self, dpi: u32) {
+        if self.with(|p| p.own_icons) {
+            let icons = Icons::of_program(dpi);
+            icons.show(self.window());
+            self.with(|p| std::mem::replace(&mut p.icons, icons)).free();
+        }
+    }
+
     /// The size of the window around content of `size`.
     pub fn outer(&self, size: PhysicalSize<u32>, dpi: u32) -> (i32, i32) {
         let (style, ex) = self.styles();
@@ -342,7 +331,10 @@ impl Window {
                 maximize: attributes.maximized,
                 active: attributes.active,
                 cursor: CursorIcon::Default.load(),
-                icon: attributes.window_icon.map_or(0, Icon::load),
+                own_icons: attributes.window_icon.is_none(),
+                icons: attributes
+                    .window_icon
+                    .map_or_else(Icons::default, Icons::given),
                 preferred: attributes.preferred_theme,
                 theme,
                 ime: true,
@@ -403,11 +395,8 @@ impl Window {
             this.resize(size);
         }
         theme::paint_title_bar(window, theme);
-        let icon = this.state.with(|p| p.icon);
-        if icon != 0 {
-            // SAFETY: an icon of this process, freed after the window.
-            unsafe { SendMessageW(window, WM_SETICON, ICON_SMALL as WPARAM, icon) };
-        }
+        this.state.with(|p| p.icons).show(window);
+        this.state.fit_icons(dpi_of(window));
         drop::accept(window);
         if attributes.fullscreen.is_some() {
             this.fill_monitor(attributes.fullscreen);
@@ -730,12 +719,9 @@ impl std::ops::Drop for Window {
         // SAFETY: a window is destroyed on the thread that made it, once: this is its
         // only owner, and other threads ask that one for it.
         unsafe {
-            let icon = self.state.with(|p| p.icon);
             if GetWindowThreadProcessId(window, null_mut()) == GetCurrentThreadId() {
                 DestroyWindow(window);
-                if icon != 0 {
-                    DestroyIcon(icon as _);
-                }
+                self.state.with(|p| std::mem::take(&mut p.icons)).free();
             } else {
                 PostMessageW(window, proc::DESTROY, 0, 0);
             }

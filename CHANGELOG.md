@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.6.1
+
+- A window on Windows shows the icon of its program file, as Explorer does, in the sizes for its monitor. It had the plain icon of Windows, unless `App::icon_rgba` gave another.
+- `App::icon_rgba` is the big icon too, in the taskbar and Alt+Tab.
+- A guide to [the application's icon](crates/sagui/docs/app-icon.md) on Windows and Linux.
+
 ## 0.6.0
 
 What people write before reading the guides now does what they meant, and programs are smaller. Some changes affect the layout of an application.

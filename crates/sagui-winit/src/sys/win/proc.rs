@@ -207,6 +207,7 @@ unsafe fn handle(
         WM_DPICHANGED => {
             let scale = f64::from(low(w)) / 96.0;
             state.with(|p| p.scale = scale);
+            state.fit_icons(u32::from(low(w)));
             tell(WindowEvent::ScaleFactorChanged {
                 scale_factor: scale,
             });

@@ -4,7 +4,7 @@ use super::application::ApplicationHandler;
 use super::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use super::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use super::keyboard::{Key, NamedKey};
-use super::window::{Window, WindowId};
+use super::window::{Icon, Window, WindowId};
 use web_time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -27,7 +27,10 @@ struct Log {
 
 impl ApplicationHandler<u32> for Log {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        let attributes = Window::default_attributes().with_visible(false);
+        let icon = Icon::from_rgba(vec![255; 32 * 32 * 4], 32, 32).unwrap();
+        let attributes = Window::default_attributes()
+            .with_visible(false)
+            .with_window_icon(Some(icon));
         self.window = Some(event_loop.create_window(attributes).unwrap());
     }
 
@@ -293,4 +296,72 @@ fn a_dead_key_waits_for_the_next() {
 
 thread_local! {
     static DEAD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn the_icons_are_the_first_of_a_program_in_the_sizes_of_the_monitor() {
+    use super::icon::Icons;
+    use windows_sys::Win32::Graphics::Gdi::{BITMAP, DeleteObject, GetObjectW};
+    use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_AS_DATAFILE, LoadLibraryExW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
+
+    fn width(icon: isize) -> i32 {
+        // SAFETY: plain data that the calls fill in, and the bitmaps are deleted.
+        unsafe {
+            let (mut info, mut bitmap): (ICONINFO, BITMAP) = std::mem::zeroed();
+            assert_ne!(GetIconInfo(icon as _, &mut info), 0, "not an icon");
+            let size = size_of::<BITMAP>() as i32;
+            GetObjectW(info.hbmColor, size, (&raw mut bitmap).cast());
+            DeleteObject(info.hbmColor);
+            DeleteObject(info.hbmMask);
+            bitmap.bmWidth
+        }
+    }
+
+    // SAFETY: read as data, and never let go.
+    let program = unsafe {
+        let name = super::wide(r"C:\Windows\explorer.exe");
+        LoadLibraryExW(
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_AS_DATAFILE,
+        )
+    };
+    assert!(!program.is_null());
+    for (dpi, small, big) in [(96, 16, 32), (144, 24, 48), (192, 32, 64)] {
+        let icons = Icons::of(program, dpi);
+        assert_eq!(
+            (width(icons.small), width(icons.big)),
+            (small, big),
+            "{dpi}"
+        );
+        icons.free();
+    }
+    // This test program has none.
+    assert!(Icons::of_program(96) == Icons::default());
+}
+
+#[test]
+fn an_icon_of_the_application_is_the_small_and_the_big_one() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        ICON_BIG, ICON_SMALL, WM_DPICHANGED, WM_GETICON,
+    };
+    run(|_, _, window| {
+        // SAFETY: a window of this thread; the rectangle lives through the call.
+        unsafe {
+            let of = |which: u32| SendMessageW(window, WM_GETICON, which as WPARAM, 0);
+            let before = (of(ICON_SMALL), of(ICON_BIG));
+            assert!(before.0 != 0 && before.1 != 0);
+            let place = windows_sys::Win32::Foundation::RECT {
+                left: 0,
+                top: 0,
+                right: 300,
+                bottom: 200,
+            };
+            let dpi = 144 | 144 << 16;
+            SendMessageW(window, WM_DPICHANGED, dpi, &raw const place as LPARAM);
+            assert_eq!((of(ICON_SMALL), of(ICON_BIG)), before);
+        }
+        true
+    });
 }

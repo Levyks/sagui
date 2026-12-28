@@ -1,6 +1,6 @@
 # Desktop applications
 
-What an application on Windows, macOS and Linux does besides drawing: it opens its window where it was, and runs once. Both go by the name of the application, `App::app_id`, and without one the application panics at start and says so.
+What an application on Windows, macOS and Linux does besides drawing: it opens its window where it was, and runs once. Both go by the name of the application, `App::app_id`, and without one the application panics at start and says so. Its icon is in [The application's icon](app-icon.md).
 
 ```rust,no_run
 use sagui::prelude::*;

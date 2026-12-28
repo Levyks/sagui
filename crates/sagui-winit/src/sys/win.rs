@@ -2,6 +2,7 @@
 
 mod drop;
 pub mod event_loop;
+mod icon;
 mod ime;
 mod keys;
 mod proc;
