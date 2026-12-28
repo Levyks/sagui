@@ -251,7 +251,7 @@ jobs:
         with:
           node-version: 24
       # The routes example of the build above, in the runner's own Chrome, headless.
-      - name: Address, history, mouse side buttons and a strict policy in a browser
+      - name: Address, history, mouse side buttons, copying and a strict policy in a browser
         run: |
           version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"/\1/p}' Cargo.lock)
           test -n "$version"
@@ -262,4 +262,6 @@ jobs:
           node scripts/routes-smoke.mjs
           wasm-bindgen --target web --no-typescript --out-dir target/web-tools/fields target/wasm32-unknown-unknown/release/examples/web_fields.wasm
           node scripts/policy-smoke.mjs
+          cp crates/sagui-wasm-demo/examples/web_fields.html target/web-tools/fields/index.html
+          node scripts/copy-smoke.mjs
       - run: cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo --examples --no-default-features --features sw

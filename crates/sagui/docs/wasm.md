@@ -139,7 +139,9 @@ The hidden field holds the text around your field's caret (all of it up to 2,000
 
 Tried with Gboard in Chrome on Android, and in Chrome and Firefox on Windows with touch and input methods simulated. **iPhone, iPad and Safari have never been tried**, nor has a desktop input method.
 
-Copy and cut, from the keyboard, a menu or the bar over selected text, write to the system's clipboard. Paste into a text field reads it. With the keyboard the browser brings the text itself. From a menu or the bar it is read with `navigator.clipboard`, which the browser may ask the reader to allow, and the text arrives a moment later. Where the browser refuses, or the page is not served over HTTPS or from localhost, paste gives what the application itself copied last. `Cx::clipboard_get` in your own code returns that too, never what another application copied.
+Copy and cut, from the keyboard, a menu or the bar over selected text, write to the system's clipboard. Paste into a text field reads it. With the keyboard the browser brings the text itself. From a menu or the bar it is read with `navigator.clipboard`, which the browser may ask the reader to allow, and the text arrives a moment later.
+
+Browsers have no `navigator.clipboard` on a page that is not served over HTTPS or from localhost. There copy and cut still reach the system during a press or a key, as `Cx::clipboard_set` does in `on_click_with`, but not from a timer or after a request. Paste with the keyboard works too. Where the browser refuses to be read, or has nothing to read with, paste from a menu or the bar gives what the application itself copied last. `Cx::clipboard_get` in your own code returns that too, never what another application copied.
 
 Browser input behavior may differ from desktop. Native OS dialogs, tray integration, desktop backends and a screen-reader DOM mirror are unavailable in this host. An application has one window here: `Cx::open_window` does nothing but write one warning to the console, so use a dialog instead. See [rendering](rendering.md) for text support and limitations.
 
@@ -156,11 +158,12 @@ node scripts/browser-smoke.mjs
 node scripts/ime-smoke.mjs
 node scripts/touch-smoke.mjs
 node scripts/policy-smoke.mjs
+node scripts/copy-smoke.mjs
 ```
 
 `browser-smoke.mjs` tests focus, typing, hover, idle behavior and partial presentation at 100% and 125%, and compares partial redraws with full ones. Pass `--renderer=sw` when the build has `--no-default-features --features sw`, and `--browser=firefox` to run in an installed Firefox, which gets a temporary profile under `target/`. Set `FIREFOX` if it is not in the default Windows location.
 
-`ime-smoke.mjs` replays what Gboard sends on Android, and checks that the page keeps the wheel, the finger (Chrome only) and the shortcuts the application does not use. `touch-smoke.mjs`, for Chrome only, holds a word with a finger and drags a handle of the selection, pinches a `zoomable` and the page around it, asks for a share, a file and a permission, and cuts, copies and pastes through the system's clipboard. `policy-smoke.mjs` serves the page with the [policy above](#put-it-on-a-page) and fails if the browser refuses anything. It takes `--browser=firefox` too, and also checks a web view if the example for `webview-smoke.mjs` is staged.
+`ime-smoke.mjs` replays what Gboard sends on Android, and checks that the page keeps the wheel, the finger (Chrome only) and the shortcuts the application does not use. `touch-smoke.mjs`, for Chrome only, holds a word with a finger and drags a handle of the selection, pinches a `zoomable` and the page around it, asks for a share, a file and a permission, and cuts, copies and pastes through the system's clipboard. `policy-smoke.mjs` serves the page with the [policy above](#put-it-on-a-page) and fails if the browser refuses anything. It takes `--browser=firefox` too, and also checks a web view if the example for `webview-smoke.mjs` is staged. `copy-smoke.mjs`, for both browsers, copies on a page without HTTPS and in a browser that refuses.
 
 The [routes](navigation.md) are checked on a second page, at the root and under a folder:
 

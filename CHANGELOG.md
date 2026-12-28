@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.6.2
+
+- Copy and cut in a browser reach the system's clipboard on a page that is not served over HTTPS, from a button, a menu and the keyboard. The text stayed inside the application there, and nothing said so. See the [browser guide](crates/sagui/docs/wasm.md).
+
 ## 0.6.1
 
 - A window on Windows shows the icon of its program file, as Explorer does, in the sizes for its monitor. It had the plain icon of Windows, unless `App::icon_rgba` gave another.

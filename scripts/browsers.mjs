@@ -7,18 +7,20 @@ import {resolve} from 'node:path';
 
 const tools = resolve('target/web-tools');
 
-export async function open(browser, {deviceScaleFactor = 1, width = 1400, height = 960, preload, touch = false} = {}) {
+export async function open(browser, {deviceScaleFactor = 1, width = 1400, height = 960, preload, touch = false, host} = {}) {
     return browser === 'firefox'
-        ? firefox({deviceScaleFactor, width, height, preload})
-        : chrome({deviceScaleFactor, width, height, preload, touch});
+        ? firefox({deviceScaleFactor, width, height, preload, host})
+        : chrome({deviceScaleFactor, width, height, preload, touch, host});
 }
 
-async function chrome({deviceScaleFactor, width, height, preload, touch}) {
+async function chrome({deviceScaleFactor, width, height, preload, touch, host}) {
     const {chromium} = createRequire(resolve(tools, 'package.json'))('playwright-core');
     const browser = await chromium.launch({
         channel: 'chrome', headless: true,
         // Headless Chrome rasterizes on the CPU unless asked for the GPU.
-        args: process.env.SMOKE_GPU ? ['--enable-gpu', '--use-angle=d3d11', '--ignore-gpu-blocklist'] : [],
+        args: [...process.env.SMOKE_GPU ? ['--enable-gpu', '--use-angle=d3d11', '--ignore-gpu-blocklist'] : [],
+            // A name for this computer that is not `localhost`, which browsers trust.
+            ...host ? [`--host-resolver-rules=MAP ${host} 127.0.0.1`] : []],
     });
     const page = await browser.newPage({deviceScaleFactor, viewport: {width, height}, reducedMotion: 'reduce',
         hasTouch: touch, isMobile: touch});
@@ -73,11 +75,12 @@ async function chrome({deviceScaleFactor, width, height, preload, touch}) {
 const KEYS = {Control: '\uE009', Shift: '\uE008', Home: '\uE011', End: '\uE010', ArrowLeft: '\uE012',
     ArrowRight: '\uE014', Backspace: '\uE003', Enter: '\uE007', Tab: '\uE004', Escape: '\uE00C', Space: ' '};
 
-async function firefox({deviceScaleFactor, width, height, preload}) {
+async function firefox({deviceScaleFactor, width, height, preload, host}) {
     const profile = resolve('target/ff-profile');
     await rm(profile, {recursive: true, force: true});
     await mkdir(profile, {recursive: true});
-    await writeFile(resolve(profile, 'user.js'), 'user_pref("ui.prefersReducedMotion", 1);\nuser_pref("ui.systemUsesDarkTheme", 0);\nuser_pref("privacy.reduceTimerPrecision", false);\n');
+    await writeFile(resolve(profile, 'user.js'), 'user_pref("ui.prefersReducedMotion", 1);\nuser_pref("ui.systemUsesDarkTheme", 0);\nuser_pref("privacy.reduceTimerPrecision", false);\n'
+        + (host ? `user_pref("network.dns.localDomains", "${host}");\n` : ''));
     const child = spawn(process.env.FIREFOX || 'C:/Program Files/Mozilla Firefox/firefox.exe',
         ['-headless', '-no-remote', '-profile', profile, '--remote-debugging-port', '0']);
     const endpoint = await new Promise((done, fail) => {

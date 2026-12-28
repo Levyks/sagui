@@ -86,23 +86,26 @@ try {
 // one text field.
 try {
     for (const touch of [true, false]) await extras(touch);
-    for (const allowed of [true, false]) await clipboard(allowed);
+    for (const mode of ['allowed', 'refused', 'plain']) await clipboard(mode);
     console.log('pinch, services and clipboard ok');
 } finally {
     server.close();
 }
 
 // The bar's Cut, Copy and Paste and the keyboard's reach the system's clipboard.
-async function clipboard(allowed) {
-    const page = await open('chrome', {width: 500, height: 900, touch: true, deviceScaleFactor: 2,
-        // A browser that refuses, or has none.
-        preload: allowed ? undefined : () => Object.defineProperty(navigator, 'clipboard', {value: {
+async function clipboard(mode) {
+    const allowed = mode === 'allowed';
+    // Without HTTPS, where the page has no `navigator.clipboard` at all.
+    const host = mode === 'plain' ? 'plain.test' : undefined;
+    const page = await open('chrome', {width: 500, height: 900, touch: true, deviceScaleFactor: 2, host,
+        preload: mode !== 'refused' ? undefined : () => Object.defineProperty(navigator, 'clipboard', {value: {
             writeText: () => Promise.reject(new Error('refused')),
             readText: () => Promise.reject(new Error('refused')),
         }})});
     try {
         if (allowed) await page.allow(['clipboard-read', 'clipboard-write']);
-        await page.goto(server.url + '/index.html?touch');
+        await page.goto(server.url.replace('127.0.0.1', host ?? '127.0.0.1') + '/index.html?touch');
+        if (host) assert.equal(await page.eval('typeof navigator.clipboard'), 'undefined');
         for (let i = 0; i < 100 && !await page.eval('window.zoomedWidth'); i++) await wait(100);
         await wait(300);
         const [left, top] = await page.eval(`(() => { const r = ${canvas}.getBoundingClientRect(); return [r.x, r.y]; })()`);

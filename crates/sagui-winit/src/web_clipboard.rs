@@ -1,16 +1,20 @@
 //! The browser's clipboard. What the application copies is written to it at once.
 //! It is read only for a paste into a text field, and answers later: that paste gets
 //! nothing, and the field is asked again, as by Ctrl+V, when the text is there.
-//! Where the browser refuses or has no clipboard, the application keeps its own.
+//! A page that is not served over HTTPS has no such clipboard. There the text goes out
+//! as by the browser's own Copy, and nothing can be read but by the browser's own Paste.
+//! Where the browser refuses that too, the application keeps its own.
 
+use crate::sys::dom::Listener;
 use sagui_core::event::DataObject;
 use sagui_core::id::NodeId;
 use sagui_core::platform::{Clipboard, MemoryClipboard};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::js_sys::{Array, Function, Promise, Reflect};
+use web_sys::{ClipboardEvent, HtmlDocument};
 
 #[derive(Default)]
 struct State {
@@ -66,6 +70,35 @@ fn ask(method: &str, argument: &JsValue, done: impl FnOnce(Option<JsValue>) + 's
     true
 }
 
+/// Has the browser copy `text` as if the user had chosen Copy, which it allows during a
+/// press or a key. `false` if it did not. It takes the text from the event and not from a
+/// selection, so the focus, what is selected and the keyboard of a phone stay as they are.
+fn copy_as_the_user(text: &str) -> bool {
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    let Some(document) = window.document() else {
+        return false;
+    };
+    let copied = Rc::new(Cell::new(false));
+    // Without a selection there is something to copy only if `beforecopy` is answered.
+    let _listeners = ["beforecopy", "copy"].map(|kind| {
+        let (text, copied) = (text.to_owned(), copied.clone());
+        Listener::new(&window, kind, true, move |event| {
+            event.prevent_default();
+            // Not for the listeners of the page, which would put in something else.
+            event.stop_immediate_propagation();
+            if kind == "copy"
+                && let Some(data) = event.unchecked_ref::<ClipboardEvent>().clipboard_data()
+            {
+                copied.set(data.set_data("text/plain", &text).is_ok());
+            }
+        })
+    });
+    let document = document.unchecked_ref::<HtmlDocument>();
+    document.exec_command("copy") == Ok(true) && copied.get()
+}
+
 pub(crate) struct WebClipboard {
     /// Makes the host come and [`take_read`].
     pub(crate) wake: Rc<dyn Fn()>,
@@ -81,9 +114,16 @@ impl Clipboard for WebClipboard {
             state.kept.set_text(text);
             state.unwritten = true;
         });
-        ask("writeText", &text.into(), |written| {
-            STATE.with_borrow_mut(|state| state.unwritten = written.is_none());
+        let asked = ask("writeText", &text.into(), |written| {
+            // What was copied last, which may be something newer by now.
+            let kept = STATE.with_borrow_mut(|state| state.kept.get_text());
+            let unwritten = written.is_none() && !kept.is_some_and(|text| copy_as_the_user(&text));
+            STATE.with_borrow_mut(|state| state.unwritten = unwritten);
         });
+        // Now, as it is too late once this event of the browser is over.
+        if !asked && copy_as_the_user(text) {
+            STATE.with_borrow_mut(|state| state.unwritten = false);
+        }
     }
 
     fn get_data(&mut self) -> DataObject {

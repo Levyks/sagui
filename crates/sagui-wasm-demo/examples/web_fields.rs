@@ -147,6 +147,8 @@ fn fields() -> impl View {
             .read_only(true)
             .width(300.0),
         button(find),
+        // For `scripts/copy-smoke.mjs`.
+        button("Copy").on_click_with(|cx| cx.clipboard_set("from a button")),
         // An empty label whose text is rebuilt on every change, to tell the page.
         text(move || {
             let values = format!(
