@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.6.4
 
 - `sagui_i18n::load!` says which language the text beside a missing message is from: `` `status.delivered` is missing; in pt-BR it is "Entregue" ``.
 
