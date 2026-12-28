@@ -3,6 +3,7 @@
 ## 0.6.2
 
 - Copy and cut in a browser reach the system's clipboard on a page that is not served over HTTPS, from a button, a menu and the keyboard. The text stayed inside the application there, and nothing said so. See the [browser guide](crates/sagui/docs/wasm.md).
+- The titles of `nav_section` in a `navigation_view` are semibold and stand near the rows they name, with more room above. They stood halfway between two groups. A pane with sections is a little taller for it, by 12 DIP for each.
 
 ## 0.6.1
 

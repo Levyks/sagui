@@ -72,6 +72,38 @@ fn the_parts_are_in_order_and_indices_count_items_only() {
 }
 
 #[test]
+fn a_title_is_nearer_to_the_rows_it_names() {
+    let mut ui = app(1200.0, 700.0, acme_nav(signal(0)));
+    let title = |ui: &TestApp, name: &str| {
+        let runs = ui.text_runs();
+        let run = runs.iter().find(|run| run.text == name);
+        run.expect("a title").bounds.center().y
+    };
+    for (before, name, after) in [("Home", "Data", "Meters"), ("Messages", "System", "Lines")] {
+        let at = title(&ui, name);
+        let (above, below) = (centre(&mut ui, before).y, centre(&mut ui, after).y);
+        assert!(
+            at - above > below - at + 8.0,
+            "{name}: {above} {at} {below}"
+        );
+    }
+
+    // With nothing above, it takes no more room than it needs.
+    let top = |header: bool| {
+        let items = nav_section("Data", [page("Meters")]).into_iter();
+        let view = navigation_view(signal(0), items.collect::<Vec<_>>());
+        let mut ui = if header {
+            app(1200.0, 700.0, view.header(|_| label("Acme")))
+        } else {
+            app(1200.0, 700.0, view)
+        };
+        let row = centre(&mut ui, "Meters").y;
+        row - title(&ui, "Data")
+    };
+    assert_eq!(top(false), top(true), "the title is as near to its row");
+}
+
+#[test]
 fn sections_are_named_groups() {
     let ui = app(1200.0, 700.0, acme_nav(signal(0)));
     let tree = ui.accessibility_tree();

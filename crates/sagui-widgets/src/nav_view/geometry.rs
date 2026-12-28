@@ -22,8 +22,11 @@ pub(super) struct NavLook {
     pub inset: f64,
     /// Height of the bar along the bottom.
     pub bar: f64,
-    /// Height of the title of a section, and of the gap it becomes.
+    /// Height of the title of a section, and of the gap it becomes. Most of it is above
+    /// the text, which belongs to the rows below.
     pub section: f64,
+    /// The same with nothing above to be set apart from.
+    pub first_section: f64,
 }
 
 impl NavLook {
@@ -35,6 +38,7 @@ impl NavLook {
         let icon = f64::from(m.icon_size);
         let space = f64::from(m.gap_label) * 0.5;
         let pane = control * 5.5;
+        let caption = f64::from(theme.typography.caption.line_height);
         let folded = compact.unwrap_or(icon + (pad_x + margin) * 2.0);
         Self {
             row: f64::from(m.row_height),
@@ -48,7 +52,8 @@ impl NavLook {
             pane,
             inset: f64::from(theme.container.padding),
             bar: f64::from(theme.bars.bottom_height),
-            section: (f64::from(theme.typography.caption.line_height) + space * 3.0).round(),
+            section: (caption + space * 9.0).round(),
+            first_section: (caption + space * 3.0).round(),
         }
     }
 }
@@ -58,8 +63,8 @@ const WHEEL_STEP: f64 = 36.0;
 
 /// Something between the rows.
 pub(super) enum Spot {
-    /// The title of a section, this far from the top of the rows.
-    Title(usize, f64),
+    /// The title of a section, from here to there below the top of the rows.
+    Title(usize, f64, f64),
 }
 
 impl NavigationViewWidget {
@@ -301,7 +306,7 @@ impl NavigationViewWidget {
         for &section in self.sections.iter().take(self.footer_from) {
             if section != before {
                 y += if section.is_some() {
-                    look.section
+                    self.title_height(self.tops.len())
                 } else {
                     look.margin * 2.0
                 };
@@ -313,13 +318,21 @@ impl NavigationViewWidget {
         self.content_h = (y - look.space).max(0.0);
     }
 
+    /// Height of the title over the row at `index`.
+    fn title_height(&self, index: usize) -> f64 {
+        match index {
+            0 if self.header.is_none() => self.look.first_section,
+            _ => self.look.section,
+        }
+    }
+
     pub(super) fn titles_between_rows(&self) -> impl Iterator<Item = Spot> + '_ {
         let mut before = None;
-        let rows = self.sections.iter().zip(&self.tops);
-        rows.filter_map(move |(&section, &top)| {
+        let rows = self.sections.iter().zip(&self.tops).enumerate();
+        rows.filter_map(move |(row, (&section, &top))| {
             let first = section.filter(|_| section != before);
             before = section;
-            first.map(|i| Spot::Title(i, top - self.look.section))
+            first.map(|i| Spot::Title(i, top - self.title_height(row), top))
         })
     }
 
@@ -431,7 +444,11 @@ impl NavigationViewWidget {
             let titled = self.sections[i].is_some()
                 && i.checked_sub(1)
                     .is_none_or(|b| self.sections[b] != self.sections[i]);
-            let start = if titled { top - self.look.section } else { top };
+            let start = if titled {
+                top - self.title_height(i)
+            } else {
+                top
+            };
             self.offset = self.offset.max(top + self.look.row - height).min(start);
         }
         self.offset = self.offset.clamp(0.0, self.max_offset(bounds));

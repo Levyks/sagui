@@ -232,13 +232,13 @@ impl NavigationViewWidget {
         let main = self.footer_from.min(self.titles.len());
         cx.with_clip(clip, |cx| {
             if labels {
-                for Spot::Title(at, top) in self.titles_between_rows() {
+                for Spot::Title(at, top, end) in self.titles_between_rows() {
                     let y = area.y0 + top - self.offset;
                     let rect = Rect::new(
                         bounds.x0 + look.margin + look.pad_x,
                         y,
                         (rows_end - look.margin - look.pad_x).max(bounds.x0),
-                        y + look.section,
+                        area.y0 + end - self.offset,
                     );
                     if let Some(section) = self.items[..main]
                         .iter()

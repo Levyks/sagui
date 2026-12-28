@@ -7,6 +7,7 @@ use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::NodeId;
 use sagui_core::reactive::{self, RwSignal};
 use sagui_core::render::{FLOATING_SHADOW, PaintCx};
+use sagui_core::style::FontWeight;
 use sagui_core::timer::{Debounced, debounce};
 use sagui_core::tree::{
     Anchor, Cx, NodeFlags, PopupFocus, PopupHandle, Side, TreeLayoutCx, UiTree, View, Widget,
@@ -33,9 +34,11 @@ impl Section {
 
 fn paint_title(cx: &mut PaintCx<'_>, rect: Rect, title: &str) {
     let theme = *cx.theme();
-    let style = theme.typography.caption;
+    let mut style = theme.typography.caption;
+    style.weight = FontWeight::Semibold;
     cx.with_clip(rect, |cx| {
-        let y = rect.y1 - f64::from(style.line_height) * 0.5 - 2.0;
+        let line = f64::from(style.line_height);
+        let y = rect.y1 - f64::from(theme.metrics.gap_label) - line * 0.5;
         chrome::text(cx, title, rect.x0, y, style, theme.colors.muted);
     });
 }
